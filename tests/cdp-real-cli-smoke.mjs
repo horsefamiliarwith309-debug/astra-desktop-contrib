@@ -67,7 +67,7 @@ try {
   })()`)
   await waitFor('window.astraDesktop.getSnapshot().then((value) => value.auth.signedIn)', 30_000)
   const initial = await evaluate('window.astraDesktop.getSnapshot()')
-  assert.equal(initial.build.appVersion, '0.1.7')
+  assert.equal(initial.build.appVersion, '0.1.8')
   assert(initial.models.some((model) => model.name === 'deepseek-v4.1-flash' && model.active !== false))
   const workspace = await evaluate(`window.astraDesktop.addWorkspace(${JSON.stringify(repo)})`)
   await evaluate(`window.astraDesktop.activateWorkspace(${JSON.stringify(workspace.id)})`)
@@ -75,7 +75,7 @@ try {
   const conversation = await evaluate('window.astraDesktop.newConversation()')
   await evaluate(`(() => {
     const input = document.querySelector('.composer-input')
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '只回复“Astra Desktop 0.1.7 首轮连接成功”，不要调用任何工具。')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '只回复“Astra Desktop 0.1.8 首轮连接成功”，不要调用任何工具。')
     input.dispatchEvent(new Event('input', { bubbles: true }))
     document.querySelector('.composer-send').click()
   })()`)

@@ -154,7 +154,7 @@ Astra Desktop 不把你锁死在某个固定模型入口里。模型与推理强
 
 ## 下载并开始使用
 
-Astra Desktop 当前版本为 **0.1.7**，仍在快速迭代，目前提供 **macOS** 版本。使用前需要安装 Astra CLI，并准备可用的模型账号或供应商配置。
+Astra Desktop 当前版本为 **0.1.8**，仍在快速迭代，目前提供 **macOS** 版本。使用前需要安装 Astra CLI，并准备可用的模型账号或供应商配置。
 
 1. 打开 [Astra Desktop 发布页](https://github.com/matrixorigin/astra-desktop/releases/latest)。
 2. 在 Assets 中下载对应芯片的 DMG：M 系列 Mac 选择 Apple Silicon（arm64），Intel Mac 选择 Intel（x86_64）。当前真实安装与验收环境为 Apple Silicon。
