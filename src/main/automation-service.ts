@@ -4,7 +4,7 @@ import type { DesktopCoordinateSpace } from '@shared/automation'
 
 export class AutomationService {
   constructor(
-    private readonly browser: BrowserManager,
+    private readonly browserForConversation: (id: string) => BrowserManager,
     private readonly desktop: DesktopAutomationDriver,
   ) {}
 
@@ -13,28 +13,28 @@ export class AutomationService {
     throwIfAborted(signal)
     switch (action) {
       case 'browser_open':
-        return this.browser.open(optionalUrl(args.url), signal, { visible: false })
+        return this.browserForConversation(conversationId).open(optionalUrl(args.url), signal, { visible: false })
       case 'browser_navigate':
-        return this.browser.navigateAndWait(requiredString(args.url, '网址'), signal, { visible: false })
+        return this.browserForConversation(conversationId).navigateAndWait(requiredString(args.url, '网址'), signal, { visible: false })
       case 'browser_read':
-        return this.browser.readPage(signal, { visible: false })
+        return this.browserForConversation(conversationId).readPage(signal, { visible: false })
       case 'browser_screenshot':
-        return this.browser.screenshot(signal, { visible: false })
+        return this.browserForConversation(conversationId).screenshot(signal, { visible: false })
       case 'browser_click':
-        return this.browser.click({
+        return this.browserForConversation(conversationId).click({
           selector: optionalString(args.selector),
           text: optionalString(args.text),
           x: optionalNumber(args.x),
           y: optionalNumber(args.y),
         }, signal, { visible: false })
       case 'browser_type':
-        return this.browser.type({
+        return this.browserForConversation(conversationId).type({
           selector: requiredString(args.selector, '选择器'),
           text: requiredString(args.text, '文本', 20_000, false),
           clear: args.clear === true,
         }, signal, { visible: false })
       case 'browser_download':
-        return this.browser.download({
+        return this.browserForConversation(conversationId).download({
           url: optionalUrl(args.url),
           selector: optionalString(args.selector),
         }, signal, { visible: false })

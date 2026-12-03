@@ -13,11 +13,17 @@ if (args[0] === 'auth' && args[1] === 'status') {
   process.exit(0)
 }
 if (args[0] === 'model' && args[1] === 'list') {
-  console.log(JSON.stringify({ items: [{ name: 'test-model', description: 'Notification acceptance model', context_window: 128000, is_active: true }] }))
+  console.log(JSON.stringify({
+    items: [
+      { name: 'test-model', description: 'Notification acceptance model', context_window: 128000, is_active: true },
+      { name: 'alternate-model', supported_reasoning_efforts: ['high'], context_window: 128000, is_active: true },
+    ],
+  }))
   process.exit(0)
 }
 
 let turnSequence = 0
+let activeTurn
 const pendingApprovals = new Map()
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
 const send = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`)
@@ -32,6 +38,9 @@ function complete(turnId, text) {
 input.on('line', (line) => {
   if (!line.trim()) return
   const frame = JSON.parse(line)
+  if (process.env.ASTRA_QA_RPC_LOG && ['turn/start', 'turn/interrupt'].includes(frame.method)) {
+    appendFileSync(process.env.ASTRA_QA_RPC_LOG, `${JSON.stringify(frame)}\n`)
+  }
   const gate = process.env.ASTRA_QA_BIND_GATE
   if (frame.method === 'thread/resume' && gate && existsSync(gate)) {
     const token = String(process.pid)
@@ -52,8 +61,10 @@ input.on('line', (line) => {
     turnSequence += 1
     const turnId = `fake-turn-${turnSequence}`
     const prompt = promptText(frame.params || {})
+    activeTurn = { turnId, threadId: frame.params.threadId }
     send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
     setTimeout(() => {
+      if (activeTurn?.turnId !== turnId) return
       if (prompt.includes('审批')) {
         for (const [id, command] of [['prepare', 'pwd'], ['inspect', 'git status --short']]) {
           const item = { id, type: 'dynamicToolCall', name: 'shell', arguments: { description: command } }
@@ -78,6 +89,18 @@ input.on('line', (line) => {
         complete(turnId, prompt.includes('协作') ? '协作结果已整理并返回。' : '任务已完成，通知验收消息已生成。')
       }
     }, 60)
+    return
+  }
+  if (frame.method === 'turn/interrupt') {
+    const { threadId, turnId } = frame.params
+    if (activeTurn?.threadId !== threadId || activeTurn?.turnId !== turnId) {
+      send({ jsonrpc: '2.0', id: frame.id, error: { message: 'Wrong turn to interrupt.' } })
+      return
+    }
+    activeTurn = undefined
+    pendingApprovals.delete(`approval-${turnId}`)
+    send({ jsonrpc: '2.0', id: frame.id, result: {} })
+    send({ jsonrpc: '2.0', method: 'turn/completed', params: { status: 'interrupted', turn: { id: turnId } } })
     return
   }
   if (frame.method === 'approval/respond') {

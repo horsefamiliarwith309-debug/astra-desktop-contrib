@@ -1,12 +1,12 @@
 import { BrowserWindow, WebContentsView, session } from 'electron'
+import { createHash } from 'node:crypto'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { BrowserBounds, BrowserSnapshot } from '@shared/types'
+import { conversationTargetKey, type BrowserBounds, type BrowserSnapshot, type ConversationTarget } from '@shared/types'
 import type { BrowserDownloadResult, BrowserPageContent, BrowserScreenshotResult } from '@shared/automation'
 import { automationDownloadRoot, automationScreenshotRoot } from './automation-paths'
 import { DEFAULT_BROWSER_URL, isAllowedBrowserUrl, normalizeBrowserUrl } from './browser-policy'
 
-const BROWSER_PARTITION = 'persist:astra-browser'
 const INITIAL_BOUNDS: BrowserBounds = { x: 0, y: 0, width: 800, height: 600 }
 const MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 const DOWNLOAD_TIMEOUT_MS = 30_000
@@ -44,13 +44,18 @@ export class BrowserManager {
   private view: WebContentsView | null = null
   private bounds = INITIAL_BOUNDS
   private attached = false
+  private disposed = false
   private visibilityVersion = 0
   private error = ''
   private queue: Promise<unknown> = Promise.resolve()
   private pendingDownload: PendingDownload | null = null
   private downloadHandler: ((event: Electron.Event, item: Electron.DownloadItem) => void) | null = null
 
-  constructor(private readonly owner: BrowserWindow) {}
+  private readonly partition: string
+
+  constructor(private readonly owner: BrowserWindow, private readonly scope: string) {
+    this.partition = `persist:astra-browser-${createHash('sha256').update(scope).digest('hex')}`
+  }
 
   async open(url = DEFAULT_BROWSER_URL, signal?: AbortSignal, options: BrowserActionOptions = {}): Promise<BrowserSnapshot> {
     const visibilityVersion = this.visibilityVersion
@@ -360,11 +365,12 @@ export class BrowserManager {
   }
 
   destroy(): void {
+    this.disposed = true
     const view = this.view
     this.view = null
     this.attached = false
     if (this.downloadHandler) {
-      session.fromPartition(BROWSER_PARTITION).removeListener('will-download', this.downloadHandler)
+      session.fromPartition(this.partition).removeListener('will-download', this.downloadHandler)
       this.downloadHandler = null
     }
     if (this.pendingDownload) {
@@ -400,10 +406,11 @@ export class BrowserManager {
   }
 
   private ensureView(): WebContentsView {
+    if (this.disposed) throw new Error('内置浏览器已关闭。')
     if (this.view) return this.view
     const view = new WebContentsView({
       webPreferences: {
-        partition: BROWSER_PARTITION,
+        partition: this.partition,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
@@ -412,7 +419,7 @@ export class BrowserManager {
     })
     this.view = view
     const contents = view.webContents
-    const browserSession = session.fromPartition(BROWSER_PARTITION)
+    const browserSession = session.fromPartition(this.partition)
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     browserSession.setPermissionCheckHandler(() => false)
     this.downloadHandler = (_event, item) => this.handleDownload(item)
@@ -540,6 +547,54 @@ export class BrowserManager {
 
   private emitState(): void {
     if (this.owner.isDestroyed()) return
-    this.owner.webContents.send('astra:browserState', this.state())
+    this.owner.webContents.send('astra:browserState', { scope: this.scope, state: this.state() })
+  }
+}
+
+export class ConversationBrowsers {
+  private readonly browsers = new Map<string, BrowserManager>()
+  private foreground: string | undefined
+
+  constructor(private readonly owner: BrowserWindow) {}
+
+  get(target: ConversationTarget): BrowserManager {
+    const key = conversationTargetKey(target)
+    let browser = this.browsers.get(key)
+    if (!browser) {
+      browser = new BrowserManager(this.owner, key)
+      this.browsers.set(key, browser)
+    }
+    return browser
+  }
+
+  async open(target: ConversationTarget, url?: string): Promise<BrowserSnapshot> {
+    this.hideOther(target)
+    this.foreground = conversationTargetKey(target)
+    return this.get(target).open(url)
+  }
+
+  async close(target: ConversationTarget): Promise<void> {
+    const key = conversationTargetKey(target)
+    if (this.foreground === key) this.foreground = undefined
+    await this.browsers.get(key)?.close()
+  }
+
+  hideOther(target: ConversationTarget): void {
+    if (!this.foreground || this.foreground === conversationTargetKey(target)) return
+    void this.browsers.get(this.foreground)?.close()
+    this.foreground = undefined
+  }
+
+  remove(target: ConversationTarget): void {
+    const key = conversationTargetKey(target)
+    if (this.foreground === key) this.foreground = undefined
+    this.browsers.get(key)?.destroy()
+    this.browsers.delete(key)
+  }
+
+  destroy(): void {
+    for (const browser of this.browsers.values()) browser.destroy()
+    this.browsers.clear()
+    this.foreground = undefined
   }
 }

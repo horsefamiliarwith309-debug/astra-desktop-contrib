@@ -99,7 +99,7 @@ function downloadItemMock() {
 const managers: BrowserManager[] = []
 
 function createManager(owner = ownerMock()): BrowserManager {
-  const manager = new BrowserManager(owner as unknown as Electron.BrowserWindow)
+  const manager = new BrowserManager(owner as unknown as Electron.BrowserWindow, 'test')
   managers.push(manager)
   return manager
 }
