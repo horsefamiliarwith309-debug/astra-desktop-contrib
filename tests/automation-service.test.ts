@@ -32,7 +32,7 @@ describe('AutomationService', () => {
   it('keeps model browser actions in the background', async () => {
     const browser = browserMock()
     const desktop = desktopMock()
-    const service = new AutomationService(browser as unknown as BrowserManager, desktop as unknown as DesktopAutomationDriver)
+    const service = new AutomationService(() => browser as unknown as BrowserManager, desktop as unknown as DesktopAutomationDriver)
     const signal = new AbortController().signal
 
     await service.execute('browser_navigate', { url: 'https://example.com' }, signal, 'conversation-a')
@@ -44,7 +44,7 @@ describe('AutomationService', () => {
   it('routes desktop input and takeover to the isolated conversation driver', async () => {
     const browser = browserMock()
     const desktop = desktopMock()
-    const service = new AutomationService(browser as unknown as BrowserManager, desktop as unknown as DesktopAutomationDriver)
+    const service = new AutomationService(() => browser as unknown as BrowserManager, desktop as unknown as DesktopAutomationDriver)
     const signal = new AbortController().signal
 
     await service.execute('desktop_activate', { app: 'TextEdit' }, signal, 'conversation-a')
@@ -58,7 +58,7 @@ describe('AutomationService', () => {
   it('does not start browser actions after cancellation', async () => {
     const browser = browserMock()
     const desktop = desktopMock()
-    const service = new AutomationService(browser as unknown as BrowserManager, desktop as unknown as DesktopAutomationDriver)
+    const service = new AutomationService(() => browser as unknown as BrowserManager, desktop as unknown as DesktopAutomationDriver)
     const controller = new AbortController()
     controller.abort()
 
@@ -68,7 +68,7 @@ describe('AutomationService', () => {
 
   it('forwards physical screenshot coordinates to the desktop driver', async () => {
     const desktop = desktopMock()
-    const service = new AutomationService(browserMock() as unknown as BrowserManager, desktop as unknown as DesktopAutomationDriver)
+    const service = new AutomationService(() => browserMock() as unknown as BrowserManager, desktop as unknown as DesktopAutomationDriver)
     const signal = new AbortController().signal
 
     await service.execute('desktop_click', { x: 2000, y: 1000, coordinateSpace: 'physical' }, signal, 'conversation-a')

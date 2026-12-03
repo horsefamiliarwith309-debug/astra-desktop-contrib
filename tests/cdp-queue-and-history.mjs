@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
+import { createServer as createHttpServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -16,6 +17,7 @@ const workspace = path.join(root, 'workspace')
 const stateRoot = path.join(root, 'astra')
 const gate = path.join(root, 'bind-gate')
 const turnLog = path.join(root, 'turns.jsonl')
+const rpcLog = path.join(root, 'rpc.jsonl')
 const astraSnapshots = path.join(userData, 'conversations', 'astra')
 await Promise.all([mkdir(workspace), mkdir(astraSnapshots, { recursive: true })])
 const git = (...args) => execFileSync('git', ['-C', workspace, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
@@ -31,9 +33,17 @@ await writeFile(reference.sourcePath, JSON.stringify({
   ...reference, version: 1,
   messages: [{ id: 'reference-response', role: 'assistant', text: referenceNeedle, status: 'completed', createdAt: now, tools: [] }],
 }))
+const otherChat = {
+  ...fixtureChat, id: 'other-chat', title: 'Other conversation',
+  sourcePath: path.join(astraSnapshots, 'other-chat.json'),
+}
+await writeFile(otherChat.sourcePath, JSON.stringify({
+  ...otherChat, version: 1,
+  messages: [{ id: 'other-seed', role: 'assistant', text: 'Independent history', status: 'completed', createdAt: now, tools: [] }],
+}))
 await writeFile(path.join(userData, 'workspace.json'), JSON.stringify({
   workspaces: [{ id: 'workspace', name: 'Test workspace', path: workspace }],
-  conversations: [fixtureChat, reference],
+  conversations: [fixtureChat, reference, otherChat],
   fileAccessGuideCompleted: true,
   settings: { model: 'test-model', permissionMode: 'prompt', activeWorkspaceId: 'workspace', activeConversationId: fixtureChat.id, notificationsEnabled: false },
 }))
@@ -43,13 +53,24 @@ listener.listen(0, '127.0.0.1')
 await once(listener, 'listening')
 const { port } = listener.address()
 await new Promise((resolve) => listener.close(resolve))
+const seenCookies = new Map()
+const web = createHttpServer((request, response) => {
+  const route = new URL(request.url, 'http://127.0.0.1').pathname
+  seenCookies.set(route, request.headers.cookie || '')
+  if (route === '/a' || route === '/b') response.setHeader('Set-Cookie', `chat=${route.slice(1)}; Path=/`)
+  response.setHeader('Content-Type', 'text/html; charset=utf-8')
+  response.end(`<!doctype html><title>Browser ${route}</title><h1>Browser ${route}</h1>`)
+})
+web.listen(0, '127.0.0.1')
+await once(web, 'listening')
+const browserUrl = `http://127.0.0.1:${web.address().port}`
 const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
   cwd: appRoot,
   env: {
     ...process.env, TMPDIR: root,
     ASTRA_DESKTOP_BIN: path.join(appRoot, 'tests', 'fixtures', 'fake-notifications-astra.mjs'),
     ASTRA_LOCAL_STATE_ROOT: stateRoot, CODEX_HOME: path.join(root, 'codex'),
-    ASTRA_QA_TURN_LOG: turnLog, ASTRA_QA_BIND_GATE: gate,
+    ASTRA_QA_TURN_LOG: turnLog, ASTRA_QA_BIND_GATE: gate, ASTRA_QA_RPC_LOG: rpcLog,
   },
   stdio: ['ignore', 'ignore', 'pipe'],
 })
@@ -114,8 +135,8 @@ try {
   await waitFor(async () => (await evaluate('window.astraDesktop?.getSnapshot().then((value) => value.auth.signedIn)')), 'connected CLI fixture')
   await call('sendMessage', '需要审批以保持第一轮运行')
   const approval = await waitFor(async () => (await snapshot()).approvals[0], 'first turn approval')
-  await call('sendMessage', '草稿甲，准备取消')
-  await call('sendMessage', '草稿乙的旧内容')
+  await call('sendMessage', '草稿甲，准备取消', [], { workspaceId: 'workspace', conversationId: fixtureChat.id }, 'queue')
+  await call('sendMessage', '草稿乙的旧内容', [], { workspaceId: 'workspace', conversationId: fixtureChat.id }, 'queue')
   const [cancelled, edited] = (await conversation()).messages.filter((message) => message.status === 'queued')
   assert.ok(cancelled && edited)
   const untracked = path.join(workspace, 'untracked.txt')
@@ -174,12 +195,134 @@ try {
   assert.ok(firstBranchInput.includes(referenceNeedle))
   assert.ok(firstBranchInput.includes('草稿乙的最新内容'))
   assert.ok(firstBranchInput.includes('这是分支首轮的用户输入'))
+  const targetFor = (chat) => ({ workspaceId: chat.workspaceId, conversationId: chat.id })
+  const scopeA = targetFor(fixtureChat)
+  const scopeB = targetFor(otherChat)
+  const query = (selector) => `document.querySelector(${JSON.stringify(selector)})`
+  const waitForUi = (expression, label) => waitFor(() => evaluate(expression), label)
+  const setInput = (selector, value) => evaluate(`(() => {
+    const element = ${query(selector)};
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), 'value').set.call(element, ${JSON.stringify(value)});
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`)
+  const switchTo = async (chat) => {
+    await evaluate(`${query(`button.conversation-select[title=${JSON.stringify(chat.title)}]`)}.click()`)
+    await waitForUi(`document.querySelector('.header-title h1').textContent === ${JSON.stringify(chat.title)}`, chat.title)
+  }
+  const click = (selector) => evaluate(`${query(selector)}.click()`)
+  const browserAddress = (suffix) => waitForUi(
+    `document.querySelector('[aria-label="浏览器地址"]')?.value === ${JSON.stringify(browserUrl + suffix)}`,
+    `browser address ${suffix}`,
+  )
+  const chatA = await conversation()
+  await switchTo(chatA)
+  await setInput('.composer-input', '只属于 A 的草稿')
+  await evaluate(`(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(['draft content'], 'draft-a.txt', { type: 'text/plain' }));
+    document.querySelector('.composer-input').dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: data }));
+  })()`)
+  await waitForUi("document.querySelector('.attachment-preview')?.textContent.includes('draft-a.txt')", 'attachment in A')
+  await switchTo(otherChat)
+  assert.equal(await evaluate("document.querySelector('.composer-input').value"), '')
+  assert.equal(await evaluate("Boolean(document.querySelector('.attachment-preview'))"), false)
+  await setInput('.composer-input', '只属于 B 的草稿')
+
+  // Change the bottom composer model and make sure it actually selects B's runtime model.
+  await evaluate("document.querySelector('.model-select').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))")
+  await waitForUi("Boolean(document.querySelector('.ant-select-item-option[title=alternate-model]'))", 'model dropdown open')
+  await click('.ant-select-item-option[title=alternate-model]')
+  await waitFor(async () => (await conversation(otherChat.id)).modelSelection?.model === 'alternate-model', 'B model selected')
+  assert.equal((await snapshot()).settings.model, 'test-model')
+  await call('updateConversationModel', scopeB, { reasoningEffort: 'high' })
+
+  // A hidden browser can load in its own partition while B has the only visible panel.
+  await call('browser.navigate', scopeA, browserUrl + '/a')
+  await call('browser.open', scopeB, browserUrl + '/b')
+  await click('button[aria-label="打开内置浏览器"]')
+  await browserAddress('/b')
+  assert.equal(seenCookies.get('/b'), '', 'B received cookies from A')
+  await call('browser.navigate', scopeA, browserUrl + '/a-next')
+  await waitFor(() => seenCookies.has('/a-next'), 'A navigation in background')
+  assert.equal(seenCookies.get('/a-next'), 'chat=a')
+  await browserAddress('/b')
+  await switchTo(chatA)
+  await browserAddress('/a-next')
+  assert.equal(await evaluate("document.querySelector('.composer-input').value"), '只属于 A 的草稿')
+  assert.ok(await evaluate("document.querySelector('.attachment-preview')?.textContent.includes('draft-a.txt')"))
+  assert.ok(await evaluate("document.querySelector('.model-select').textContent.includes('test-model')"))
+  await click('button[aria-label="浏览器后退"]')
+  await browserAddress('/a')
+  await switchTo(otherChat)
+  await browserAddress('/b')
+  await call('browser.navigate', scopeB, browserUrl + '/b-next')
+  await browserAddress('/b-next')
+  assert.equal(seenCookies.get('/b-next'), 'chat=b')
+  assert.equal(await evaluate("document.querySelector('.composer-input').value"), '只属于 B 的草稿')
+  assert.ok(await evaluate("document.querySelector('.model-select').textContent.includes('alternate-model')"))
+  await click('button[aria-label="关闭浏览器"]')
+
+  // Submit A explicitly while B is selected. Renaming A during its approval must preserve the live turn.
+  assert.deepEqual(await call('sendMessage', '等待审批以验证插话', [], scopeA), { ok: true })
+  const held = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'A is waiting for approval')
+  await switchTo(chatA)
+  await click(`button[aria-label=${JSON.stringify('会话菜单 ' + chatA.title)}]`)
+  await evaluate(`[...document.querySelectorAll('.ant-dropdown-menu-item')].find((item) => item.textContent.trim() === '重命名').click()`)
+  await waitForUi("Boolean(document.querySelector('[aria-label=会话名称]'))", 'rename dialog for running turn')
+  await setInput('input[aria-label=会话名称]', '运行时改名成功')
+  await evaluate(`[...document.querySelectorAll('.ant-modal button')].find((button) => button.textContent.replace(/\\s/g, '') === '保存').click()`)
+  await waitFor(async () => (await conversation()).title === '运行时改名成功', 'A renamed while running')
+  assert.ok((await snapshot()).approvals.some((item) => item.id === held.id))
+  await evaluate(`document.querySelector('.attachment-preview button').click()`)
+  await setInput('.composer-input', '请立即改为处理新方向')
+  await click('.composer-send')
+  const redirected = await finished(chatA.id, 3)
+  assert.ok(redirected.messages.some((item) => item.role === 'assistant' && item.status === 'interrupted'))
+  assert.ok(redirected.messages.some((item) => item.role === 'user' && item.text === '请立即改为处理新方向' && item.status === 'completed'))
+  assert.equal(redirected.title, '运行时改名成功')
+  const frames = async () => (await readFile(rpcLog, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
+  const requests = await frames()
+  const interruptIndex = requests.findIndex((item) => item.method === 'turn/interrupt' && item.params.turnId === held.turnId)
+  assert.ok(interruptIndex > 0)
+  assert.equal(requests[interruptIndex].params.threadId, held.threadId)
+  assert.equal(requests[interruptIndex + 1].params.threadId, held.threadId)
+  assert.equal(requests[interruptIndex + 1].params.input[0].text, '请立即改为处理新方向')
+
+  // The old checkpoint's Continue button must keep later messages and the original thread.
+  const beforeContinue = await snapshot()
+  const checkpointSelector = `[data-checkpoint-id=${JSON.stringify(checkpoint.id)}]`
+  if (!await evaluate(`Boolean(${query(checkpointSelector)})`)) {
+    await evaluate(`document.querySelectorAll('button[aria-label="展开任务检查点"]').forEach((button) => button.click())`)
+  }
+  await waitForUi(`Boolean(${query(checkpointSelector)})`, 'older checkpoint in the chat')
+  await evaluate(`[...${query(checkpointSelector)}.querySelectorAll('button')].find((button) => button.textContent.replace(/\\s/g, '') === '继续').click()`)
+  const resumed = await finished(chatA.id, 4)
+  const afterContinue = await snapshot()
+  assert.equal(afterContinue.settings.activeConversationId, chatA.id)
+  assert.equal(afterContinue.conversations.length, beforeContinue.conversations.length)
+  assert.ok(resumed.messages.some((item) => item.text === '请立即改为处理新方向'))
+  assert.ok(resumed.checkpoints.find((entry) => entry.id === checkpoint.id)?.resumedAt)
+  assert.equal((await frames()).at(-1).params.threadId, held.threadId)
+
+  await switchTo(otherChat)
+  await click('.composer-send')
+  await finished(otherChat.id, 2)
+  const lastTurn = (await frames()).at(-1).params
+  assert.equal(lastTurn.model, 'alternate-model(thinking:high)')
+  const stored = JSON.parse(await readFile(path.join(userData, 'workspace.json'), 'utf8'))
+  assert.equal(stored.conversations.find((item) => item.id === chatA.id).titleOverride, '运行时改名成功')
+  console.log(JSON.stringify({
+    isolatedBrowserCookiesAndHistory: true, isolatedComposerTextAndFiles: true,
+    conversationModelAppliedToCli: true, historicalCheckpointContinuedInPlace: true,
+    runningConversationRenamed: true, interjectionInterruptedExactTurn: true,
+  }))
   console.log(JSON.stringify({
     cancelledDraftNotSent: true, editedDraftSentOnce: true, reimportKeptCheckpoint: true,
     branchSentExplicitReference: true, untrackedBlobAbsentFromWorkspaceObjects: true,
   }))
 } finally {
   socket?.close()
+  web.close()
   if (child.exitCode === null && child.signalCode === null) {
     const exited = once(child, 'exit')
     child.kill('SIGTERM')
