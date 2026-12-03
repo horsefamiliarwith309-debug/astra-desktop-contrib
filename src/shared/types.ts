@@ -535,6 +535,7 @@ export interface Conversation {
   model: string
   modelSelection?: ConversationModelSelection
   messages: ChatMessage[]
+  snapshotMessageCount?: number
   messageCount?: number
   preview?: string
   collaborationNoticeIds?: string[]

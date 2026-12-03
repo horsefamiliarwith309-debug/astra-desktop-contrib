@@ -6,7 +6,7 @@ import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electron from 'electron'
-import { openAppNavigation } from './cdp-navigation.mjs'
+import { openAppNavigation, sendSelectedMessage } from './cdp-navigation.mjs'
 
 const worktree = fileURLToPath(new URL('../', import.meta.url))
 const repo = process.env.QA_REPO
@@ -16,7 +16,7 @@ assert(repo, 'QA_REPO must point to an isolated test workspace.')
 assert(evidence, 'QA_EVIDENCE must point to a new isolated evidence directory.')
 const userData = path.join(evidence, 'user-data')
 const stateRoot = path.join(evidence, 'local-state')
-const conversationRoot = path.join(stateRoot, 'conversations')
+const conversationRoot = path.join(userData, 'conversations', 'astra')
 const turnLog = path.join(evidence, 'turns.jsonl')
 const socketPath = path.join(userData, 'conversation-collaboration.sock')
 const fakeAstra = path.join(worktree, 'tests/fixtures/fake-astra.mjs')
@@ -260,7 +260,7 @@ try {
   assert.match(rejected.error, /身份验证失败/)
 
   await evaluate('window.astraDesktop.selectConversation("origin-a")')
-  await evaluate('window.astraDesktop.sendMessage("[collaboration-cli-list]")')
+  await sendSelectedMessage(evaluate, "[collaboration-cli-list]")
   await waitFor(`window.astraDesktop.getSnapshot().then((value) => {
     const conversation = value.conversations.find((item) => item.id === 'origin-a');
     return conversation?.messages.some((message) => message.role === 'assistant' && message.status === 'completed' && message.text.includes('"self": true'));
@@ -277,10 +277,14 @@ try {
     dispatch('origin-a', 'target-c', '同目标排队 A'),
     dispatch('origin-b', 'target-c', '同目标排队 B'),
   ])
-  assert.deepEqual([queuedA.status, queuedB.status].sort(), ['queued', 'running'])
+  await waitFor(`window.astraDesktop.getSnapshot().then((value) => {
+    const ids = ${JSON.stringify([queuedA.id, queuedB.id])};
+    const statuses = value.collaborationTasks.filter((task) => ids.includes(task.id)).map((task) => task.status).sort();
+    return statuses.join(',') === 'queued,running';
+  })`, 10_000, 'same-target tasks enter the CLI one at a time')
   await Promise.all([waitTask(queuedA.id, 'completed'), waitTask(queuedB.id, 'completed')])
 
-  await evaluate('window.astraDesktop.updateSettings({ model: "scheduled-model", reasoningEffort: "high" })')
+  await evaluate('window.astraDesktop.updateConversationModel({ workspaceId: "workspace", conversationId: "target-d" }, { model: "scheduled-model", reasoningEffort: "high" })')
   const alternate = await dispatch('origin-a', 'target-d', '备用模型协作')
   await waitTask(alternate.id, 'completed')
   const alternateTurn = (await turns()).find((turn) => turn.text.includes('备用模型协作'))

@@ -63,7 +63,7 @@ input.on('line', (line) => {
     const prompt = promptText(frame.params || {})
     activeTurn = { turnId, threadId: frame.params.threadId }
     send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
-    setTimeout(() => {
+    const completeTurn = () => {
       if (activeTurn?.turnId !== turnId) return
       if (prompt.includes('审批')) {
         for (const [id, command] of [['prepare', 'pwd'], ['inspect', 'git status --short']]) {
@@ -88,7 +88,17 @@ input.on('line', (line) => {
       } else {
         complete(turnId, prompt.includes('协作') ? '协作结果已整理并返回。' : '任务已完成，通知验收消息已生成。')
       }
-    }, 60)
+    }
+    const terminalGate = process.env.ASTRA_QA_TERMINAL_GATE
+    if (terminalGate && prompt === '草稿乙的最新内容') {
+      const timer = setInterval(() => {
+        if (!existsSync(terminalGate)) return
+        clearInterval(timer)
+        completeTurn()
+      }, 20)
+    } else {
+      setTimeout(completeTurn, 60)
+    }
     return
   }
   if (frame.method === 'turn/interrupt') {

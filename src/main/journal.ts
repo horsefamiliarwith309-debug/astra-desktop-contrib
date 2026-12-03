@@ -46,15 +46,17 @@ export async function findAstraJournal(sessionId: string): Promise<string | null
   let users: string[]
   try {
     users = await readdir(usersRoot)
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return null
   }
   for (const user of users) {
     const candidate = path.join(usersRoot, user, 'sessions', `${path.basename(sessionId)}.jsonl`)
     try {
-      if ((await stat(candidate)).isFile()) return candidate
-    } catch {
-      continue
+      if (!(await stat(candidate)).isFile()) throw new Error('Astra journal is not a regular file.')
+      return candidate
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code || '')) throw error
     }
   }
   return null
@@ -99,11 +101,15 @@ export function resolveAstraJournalSelection(available: string[], selected: unkn
   return available.filter((filePath) => selectedPaths.has(filePath))
 }
 
-export async function readAstraJournal(filePath: string): Promise<AstraJournal | null> {
+export async function readAstraJournal(
+  filePath: string,
+  { strict = false, includeEmptySession = false } = {},
+): Promise<AstraJournal | null> {
   let raw: string
   try {
     raw = await readFile(filePath, 'utf8')
-  } catch {
+  } catch (error) {
+    if (strict) throw error
     return null
   }
 
@@ -115,15 +121,24 @@ export async function readAstraJournal(filePath: string): Promise<AstraJournal |
   let title = `Astra ${id.slice(0, 8)}`
   let model = 'deepseek-v4.1-flash'
   let sawCompleteTurn = false
+  let sawMatchingHeader = false
+  let sawOtherEvent = false
 
   for (const line of raw.split(/\r?\n/)) {
     if (!line.trim()) continue
-    let event: Record<string, unknown>
+    let event: Record<string, unknown> | null
     try {
-      event = JSON.parse(line) as Record<string, unknown>
-    } catch {
+      event = record(JSON.parse(line))
+    } catch (error) {
+      if (strict) throw error
       continue
     }
+    if (!event) {
+      if (strict) throw new Error('Invalid Astra journal event.')
+      continue
+    }
+    if (event.type === 'session_start' && event.session_id === id) sawMatchingHeader = true
+    else sawOtherEvent = true
     const timestamp = stringValue(event.ts) || new Date().toISOString()
     if (timestamp) {
       if (createdAt.startsWith('1970-')) createdAt = timestamp
@@ -190,7 +205,7 @@ export async function readAstraJournal(filePath: string): Promise<AstraJournal |
     messages.push(message(`${id}-${messages.length + 1}-${role}`, role, content, timestamp))
   }
 
-  if (messages.length === 0) return null
+  if (messages.length === 0 && !(includeEmptySession && sawMatchingHeader && !sawOtherEvent)) return null
   return { id, title, model, createdAt, updatedAt, messages, sourcePath: filePath }
 }
 
