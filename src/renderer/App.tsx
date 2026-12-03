@@ -61,8 +61,9 @@ import {
 import zhCN from 'antd/locale/zh_CN'
 import { MAX_FILE_ATTACHMENTS } from '@shared/constants'
 import { classifyFile, FILE_ACCEPT, formatFileSize, maxBytesForFile } from '@shared/files'
-import type { AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, McpTestResult, NotificationTarget, PermissionMode, TaskCheckpoint, Workspace, WorkspaceMetadataPatch } from '@shared/types'
-import { MESSAGE_RECORDED_ERROR_CODE, VISIBLE_PERMISSION_MODES } from '@shared/types'
+import type { AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, Workspace, WorkspaceMetadataPatch } from '@shared/types'
+import { conversationTargetKey, VISIBLE_PERMISSION_MODES } from '@shared/types'
+import { conversationModel } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance, resolveThemeMode, type AppearancePreferences, type ResolvedThemeMode } from '@shared/appearance'
 import { AstraMark } from './AstraMark'
 import { AppearanceSettings } from './AppearanceSettings'
@@ -500,7 +501,7 @@ function Sidebar({
             ) : <h2>{group.label}</h2>}
             {group.items.map((conversation) => {
               const isRunning = snapshot.runningConversationIds.includes(conversation.id)
-              const rowClassName = `conversation-item ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
+              const rowClassName = `conversation-item ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === conversation.id ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
               const menuItems: MenuProps['items'] = [
                 { key: 'rename', label: '重命名', icon: <EditOutlined /> },
                 { key: 'batch', label: batchMode ? '退出批量操作' : '批量操作', icon: <CheckSquareOutlined /> },
@@ -808,14 +809,17 @@ interface WorkspaceAppProps {
   onAppearanceChange: (value: AppearancePreferences) => void
 }
 
+type ComposerDraft = { text: string; files: FileAttachmentInput[] }
+
+const EMPTY_COMPOSER: ComposerDraft = { text: '', files: [] }
+
 function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const { message, modal } = AntApp.useApp()
   const secrets = useWycccSecrets()
   const [snapshot, setSnapshot] = useState<DesktopSnapshot | null>(null)
-  const [draft, setDraft] = useState('')
-  // Selected or pasted files stay in the composer until the message is sent.
-  const [pendingFiles, setPendingFiles] = useState<FileAttachmentInput[]>([])
-  const [sending, setSending] = useState(false)
+  const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({})
+  const [sendingScopes, setSendingScopes] = useState<Set<string>>(() => new Set())
+  const submittingRef = useRef(new Set<string>())
   const [error, setError] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [workspaceCreatorOpen, setWorkspaceCreatorOpen] = useState(false)
@@ -942,7 +946,35 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const approval = snapshot?.approvals.find((item) => item.conversationId === conversation?.id) || null
   const scheduledApproval = snapshot?.approvals.find((item) => item.scheduledRunId && (view !== 'chat' || item.conversationId !== conversation?.id)) || null
   const activeWorkspace = snapshot?.workspaces.find((item) => item.id === snapshot?.settings.activeWorkspaceId)
-  const activeModel = snapshot?.models.find((item) => item.name === snapshot.settings.model)
+  const targetWorkspaceId = activeWorkspace?.id || ''
+  const targetConversationId = conversation?.id || null
+  const conversationTarget = useMemo<ConversationTarget>(() => ({
+    workspaceId: targetWorkspaceId,
+    conversationId: targetConversationId,
+  }), [targetWorkspaceId, targetConversationId])
+  const composerKey = conversationTargetKey(conversationTarget)
+  const { text: draft, files: pendingFiles } = drafts[composerKey] || EMPTY_COMPOSER
+  const sending = sendingScopes.has(composerKey)
+  const updateDraft = useCallback((update: (current: ComposerDraft) => ComposerDraft) => {
+    setDrafts((current) => {
+      const next = update(current[composerKey] || EMPTY_COMPOSER)
+      if (next.text || next.files.length) return { ...current, [composerKey]: next }
+      if (!(composerKey in current)) return current
+      const remaining = { ...current }
+      delete remaining[composerKey]
+      return remaining
+    })
+  }, [composerKey])
+  const setDraft = useCallback((value: string | ((current: string) => string)) => {
+    updateDraft((current) => ({ ...current, text: typeof value === 'function' ? value(current.text) : value }))
+  }, [updateDraft])
+  const setPendingFiles = useCallback((value: FileAttachmentInput[] | ((current: FileAttachmentInput[]) => FileAttachmentInput[])) => {
+    updateDraft((current) => ({ ...current, files: typeof value === 'function' ? value(current.files) : value }))
+  }, [updateDraft])
+  const modelSelection = snapshot ? conversationModel(conversation, snapshot.settings, snapshot.models) : undefined
+  const runningModel = running ? [...(conversation?.messages || [])].reverse().find((item) => item.role === 'assistant' && item.status === 'streaming')?.model : undefined
+  const displayedModel = runningModel || modelSelection?.model
+  const activeModel = snapshot?.models.find((item) => item.name === displayedModel)
   const conversationContext = conversation?.context
   const contextPressurePercent = contextPressure(
     conversationContext?.tokenPressure
@@ -970,7 +1002,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     setSelectedIds((current) => current.filter((id) => conversations.some((conversation) => conversation.id === id)))
   }, [conversations])
 
-  useEffect(() => setPendingFiles([]), [conversation?.id])
 
   const handleChatScroll = useCallback(() => {
     const element = scrollRef.current
@@ -1105,7 +1136,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     if (action === 'open-embedded') {
       closeDocument()
       setBrowserOpen(true)
-      void execute(() => window.astraDesktop.browser.navigate(href))
+      void execute(() => window.astraDesktop.browser.navigate(conversationTarget, href))
       return
     }
     if (action === 'copy-link') {
@@ -1133,7 +1164,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
         message.success('文件内容已复制')
       })
     } else if (action === 'reveal') void execute(() => window.astraDesktop.revealDocument(documentPath))
-  }, [closeDocument, execute, message])
+  }, [conversationTarget, closeDocument, execute, message])
 
   const updateMetadata = useCallback((ids: string[], patch: ConversationMetadataPatch) => {
     void execute(() => window.astraDesktop.updateConversationMetadata(ids, patch))
@@ -1205,10 +1236,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     if (!conversation || running || checkpointBusy) return
     const conversationId = conversation.id
     setCheckpointBusy(true)
-    void execute(async () => {
-      const target = await window.astraDesktop.resumeTaskCheckpoint(conversationId, checkpoint.id)
-      if (target.id !== conversationId) await window.astraDesktop.selectConversation(target.id)
-    }, '已从检查点继续')
+    void execute(() => window.astraDesktop.resumeTaskCheckpoint(conversationId, checkpoint.id), '已从检查点继续')
       .finally(() => setCheckpointBusy(false))
   }, [checkpointBusy, conversation, execute, running])
 
@@ -1257,7 +1285,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     setDraft(template.prompt)
     setSlashIndex(0)
     inputRef.current?.focus()
-  }, [])
+  }, [setDraft])
 
   const selectConversationById = useCallback((id: string) => {
     setView('chat')
@@ -1608,30 +1636,38 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     if (rejected?.status === 'rejected') message.error(rejected.reason instanceof Error ? rejected.reason.message : String(rejected.reason))
   }
 
-  async function submit() {
+  async function submit(mode: SendMessageMode = 'steer') {
     const text = draft.trim()
-    if (conversationReadOnly || (!text && pendingFiles.length === 0) || sending || checkpointBusy) return
+    if (conversationReadOnly || (!text && pendingFiles.length === 0) || submittingRef.current.has(composerKey) || checkpointBusy) return
     const files = pendingFiles
-    setDraft('')
-    setPendingFiles([])
-    setSending(true)
+    const restoreDraft = () => {
+      updateDraft((current) => ({
+        text: [draft, current.text].filter(Boolean).join('\n'),
+        files: [...files, ...current.files].slice(0, MAX_FILE_ATTACHMENTS),
+      }))
+    }
+    submittingRef.current.add(composerKey)
+    setSendingScopes(new Set(submittingRef.current))
+    updateDraft(() => EMPTY_COMPOSER)
     followLatestRef.current = true
+    inputRef.current?.focus()
+    let failure: string | undefined
     try {
-      await window.astraDesktop.sendMessage(text, files)
-    } catch (cause) {
-      const code = cause && typeof cause === 'object' && 'code' in cause
-        ? (cause as { code?: unknown }).code
-        : undefined
-      if (code !== MESSAGE_RECORDED_ERROR_CODE) {
-        setDraft(text)
-        setPendingFiles(files)
+      const result = await window.astraDesktop.sendMessage(text, files, conversationTarget, mode)
+      if (!result.ok) {
+        if (!result.recorded) restoreDraft()
+        failure = result.error
       }
-      const errorText = cause instanceof Error ? cause.message : String(cause)
-      setError(errorText)
-      message.error(errorText)
+    } catch (cause) {
+      restoreDraft()
+      failure = cause instanceof Error ? cause.message : String(cause)
     } finally {
-      setSending(false)
-      inputRef.current?.focus()
+      submittingRef.current.delete(composerKey)
+      setSendingScopes(new Set(submittingRef.current))
+    }
+    if (failure) {
+      setError(failure)
+      message.error(failure)
     }
   }
 
@@ -2140,7 +2176,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                 }
               }}
               disabled={conversationReadOnly}
-              placeholder={conversationReadOnly ? '此会话仅可查看' : running ? '输入插话，当前任务完成后自动发送…' : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? '发送消息将新建 Astra 会话…' : `给 ${activeWorkspace?.name || 'Astra'} 发送消息，可粘贴图片或拖拽文件…`}
+              placeholder={conversationReadOnly ? '此会话仅可查看' : running ? '输入新指令，停止当前执行后接着处理…' : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? '发送消息将新建 Astra 会话…' : `给 ${activeWorkspace?.name || 'Astra'} 发送消息，可粘贴图片或拖拽文件…`}
               autoSize={{ minRows: 2, maxRows: 7 }}
               aria-label="消息输入"
               className="composer-input"
@@ -2206,20 +2242,36 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                 </Tooltip>
                 <Select
                   size="small"
-                  value={snapshot.settings.model}
+                  value={displayedModel}
                   disabled={running || snapshot.models.length === 0}
                   loading={snapshot.models.length === 0}
                   options={snapshot.models.map((model) => ({ value: model.name, label: model.name }))}
-                  onChange={(model: string) => void execute(() => window.astraDesktop.updateSettings({ model }))}
+                  onChange={(model: string) => void execute(() => conversation
+                    ? window.astraDesktop.updateConversationModel(conversationTarget, { model })
+                    : window.astraDesktop.updateSettings({ model, reasoningEffort: '' }))}
                   aria-label="模型"
                   className="model-select"
                 />
                 {running && (
                   <Tooltip title="停止当前任务，排队插话会保留">
-                    <Button danger icon={<StopOutlined />} aria-label="停止当前任务" className="composer-stop" onClick={() => void execute(() => window.astraDesktop.interrupt())} />
+                    <Button danger icon={<StopOutlined />} aria-label="停止当前任务" className="composer-stop" onClick={() => void execute(() => window.astraDesktop.interrupt(conversation?.id))} />
                   </Tooltip>
                 )}
-                <Tooltip title={running ? '发送插话' : '发送消息'}>
+                {running && (
+                  <Dropdown
+                    trigger={['click']}
+                    menu={{ items: [{ key: 'queue', label: '排队发送' }], onClick: () => void submit('queue') }}
+                  >
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<DownOutlined />}
+                      aria-label="发送选项"
+                      disabled={conversationReadOnly || checkpointBusy || sending || (!draft.trim() && pendingFiles.length === 0)}
+                    />
+                  </Dropdown>
+                )}
+                <Tooltip title={running ? '停止当前执行并发送插话' : '发送消息'}>
                   <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || checkpointBusy || (!draft.trim() && pendingFiles.length === 0)} onClick={() => void submit()} aria-label="发送消息" className={running ? 'composer-send is-interjection' : 'composer-send'} />
                 </Tooltip>
               </div>
@@ -2229,7 +2281,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
         </div>
           </>
         )}
-        {browserOpen && view === 'chat' && <BrowserPanel onClose={() => setBrowserOpen(false)} />}
+        {browserOpen && view === 'chat' && <BrowserPanel key={composerKey} target={conversationTarget} onClose={() => setBrowserOpen(false)} />}
         {view === 'chat' && (documentPreview || documentLoading || documentError) && (
           <DocumentPanel
             document={documentPreview}
@@ -2247,11 +2299,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
             conversation={conversation}
             workspace={activeWorkspace}
             model={activeModel}
-            reasoningEffort={snapshot.settings.reasoningEffort}
+            reasoningEffort={modelSelection?.reasoningEffort}
             running={running}
             compacting={compacting}
             onReasoningEffortChange={(value) => void execute(
-              () => window.astraDesktop.updateSettings({ reasoningEffort: value }),
+              () => conversation
+                ? window.astraDesktop.updateConversationModel(conversationTarget, { reasoningEffort: value || '' })
+                : window.astraDesktop.updateSettings({ reasoningEffort: value }),
               value ? '推理强度已更新，下一次请求生效' : '已恢复模型默认推理强度',
             )}
             onCompact={() => {
@@ -2620,7 +2674,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
               value={snapshot.settings.model}
               disabled={running}
               options={snapshot.models.map((model) => ({ value: model.name, label: model.name }))}
-              onChange={(model: string) => void execute(() => window.astraDesktop.updateSettings({ model }))}
+              onChange={(model: string) => void execute(() => window.astraDesktop.updateSettings({ model, reasoningEffort: '' }))}
             />
             <p className="settings-help">{snapshot.models.find((model) => model.name === snapshot.settings.model)?.description || '模型由本机 Astra CLI 提供。'}</p>
           </section>

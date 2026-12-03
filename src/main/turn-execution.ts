@@ -1,4 +1,4 @@
-import type { Conversation, DesktopSnapshot, PermissionMode, ScheduledTask } from '@shared/types'
+import type { Conversation, ConversationModelSelection, DesktopSnapshot, PermissionMode, ScheduledTask } from '@shared/types'
 import type { AstraProcess } from './astra-process'
 import { canRestartUnrestorableThread } from './conversation-context'
 
@@ -43,11 +43,12 @@ export async function respondToApproval(
 export function resolveTurnExecutionContext(
   settings: DesktopSnapshot['settings'],
   execution?: TurnExecutionContext,
+  selection: ConversationModelSelection = settings,
 ): TurnExecutionContext {
   return execution || {
-    model: settings.model,
+    model: selection.model,
     permissionMode: settings.permissionMode,
-    reasoningEffort: settings.reasoningEffort,
+    reasoningEffort: selection.reasoningEffort,
   }
 }
 

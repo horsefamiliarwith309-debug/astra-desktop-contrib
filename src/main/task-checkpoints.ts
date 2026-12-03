@@ -65,9 +65,11 @@ export async function checkpointHistory(conversation: Conversation, checkpoint: 
   return history
 }
 
-export function checkpointContinuationPrompt(checkpoint: TaskCheckpoint): string {
+export function checkpointContinuationPrompt(checkpoint: TaskCheckpoint, anchorText = ''): string {
   return [
-    `请从任务检查点继续：${checkpoint.label}。`,
+    `请从任务检查点继续：${checkpoint.label}（${checkpoint.createdAt}）。`,
+    ...(anchorText.trim() ? [`检查点消息摘录：
+${anchorText.trim().slice(0, 1800)}`] : []),
     '先核对当前文件和已有结果，只继续未完成的部分；不要重复执行已经完成的工具或覆盖后续改动。',
     '如果检查点之后已有用户修改，请保留这些修改并说明冲突。',
   ].join('\n')

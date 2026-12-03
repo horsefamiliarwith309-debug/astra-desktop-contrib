@@ -185,7 +185,10 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .conversation-running { flex: 0 0 auto; margin-right: 4px; color: var(--color-accent); font-size: 11px; }
 .conversation-item time { display: none; flex: 0 0 auto; padding-right: 8px; color: var(--color-faint); font-size: 10px; }
 .conversation-menu-button { display: none; flex: 0 0 24px; margin-right: 4px; }
-.conversation-item:hover .conversation-menu-button, .conversation-item:focus-within .conversation-menu-button { display: inline-flex; }
+.conversation-item:hover .conversation-menu-button,
+.conversation-item:focus-within .conversation-menu-button,
+.conversation-item.active .conversation-menu-button,
+.conversation-item.menu-open .conversation-menu-button { display: inline-flex; }
 .conversation-item.is-selected { background: var(--color-accent-soft); }
 .conversation-item.is-unread .conversation-title { color: var(--color-text); font-weight: 600; }
 .conversation-unread-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--color-accent); }
