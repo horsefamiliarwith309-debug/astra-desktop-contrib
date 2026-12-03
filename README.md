@@ -6,13 +6,19 @@ Astra Desktop 是一个运行在 macOS 上的本地 Agent 工作台。它通过 
 
 ## 下载与安装
 
-登录 GitHub 后，从你有访问权限的仓库下载最新版安装包。[Matrix Origin 下载页](https://github.com/matrixorigin/astra-desktop/releases/latest) · [个人私有仓库下载页](https://github.com/horsefamiliarwith309-debug/astra-desktop/releases/latest)
+从 [Matrix Origin 公开发布页](https://github.com/matrixorigin/astra-desktop/releases/latest) 下载最新版安装包。
 
 1. 在发布页的 **Assets** 中选择对应的 macOS DMG。M 系列芯片选择 **Apple Silicon（arm64）**，Intel 芯片选择 **Intel（x86_64）**。
 2. 打开 DMG，将 **Astra Desktop** 拖到「应用程序」，再从「应用程序」打开。
 3. 安装 Astra CLI 0.2.15 或更新版本。打开桌面应用，点击「登录并连接」，在浏览器完成授权。也可以在终端运行 `astra login`，再到桌面「设置 → 连接」刷新状态。桌面显示连接成功后，选择工作区并新建对话。[运行要求](#运行要求)
 
 预览安装包使用临时签名，未通过 Apple 公证。首次打开时，macOS 可能拦截。确认安装包来自上方发布页后，可按 [Apple 的说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」中允许打开。
+
+## 问题反馈与参与贡献
+
+遇到故障、操作不顺手或有改进想法，请到 [Issues 提交反馈](https://github.com/matrixorigin/astra-desktop/issues/new/choose)。所有反馈与协作统一在仓库中进行。
+
+请先搜索重复项，按模板填写原始描述、环境、复现步骤、实际与期望、脱敏截图或日志。一件事一条 issue；开始修改前先建 issue，修复或优化通过关联 issue 的 PR 协作。具体要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 核心能力
 
@@ -213,13 +219,13 @@ docs/          发布与维护文档
 
 ## 版本管理
 
-私有源码仓库：[horsefamiliarwith309-debug/astra-desktop](https://github.com/horsefamiliarwith309-debug/astra-desktop)
+公开源码与协作仓库：[matrixorigin/astra-desktop](https://github.com/matrixorigin/astra-desktop)。
 
 推荐流程：
 
-1. 从最新 `main` 创建功能分支和独立 worktree。
+1. 先创建或复用对应 issue，再从最新 `main` 创建功能分支和独立 worktree。
 2. 完成实现、测试和真实界面验收。
 3. 推送分支并创建 PR，检查通过后合并。
 4. 基于合并提交生成发布清单和安装包。
 
-公开源码或安装包之前，应分别审查源码历史、个人化内容、私有路径、测试证据、签名和分发许可证，不要求为了分享应用而公开私有源码。
+发布安装包前，检查源码、测试证据和产物中没有凭据或私人数据，并核对签名与分发许可证。

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 提交与贡献规范（先读）
+    url: https://github.com/matrixorigin/astra-desktop/blob/main/CONTRIBUTING.md
+    about: 一件事一单，填写原始描述、环境、复现与证据；开始修改前先建 issue，PR 关联编号。

@@ -2,6 +2,8 @@
 
 ## 任务路由
 
+- 修复、优化或功能开发前，必须先创建或复用对应的公开 issue；按 [贡献与反馈规范](CONTRIBUTING.md) 一事一单、保留原始描述和证据，PR 关联编号。维护者自己的修改同样遵守。
+- 他人的 PR 必须由 `@horsefamiliarwith309-debug` 本人 review 批准后才能合并；Agent 不代替本人批准或合并，也不得启用自动合并或绕过仓库保护。
 - 任何源码、测试、脚本、配置、文档、Skill 或打包修改，编辑前必须加载 [astra-desktop-worktree](.agents/skills/astra-desktop-worktree/SKILL.md)，使用独立 worktree 和任务分支。
 - 修改 React/Ant Design 可见界面时，同时遵循 `frontend-ui-standards`。
 - 涉及本地运行、浏览器或真实 UI 验收时，为每个 worktree 使用独立运行数据目录。
