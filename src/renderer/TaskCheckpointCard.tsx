@@ -90,13 +90,13 @@ export function TaskCheckpointCard({
           {checkpoint.unavailableReason && <div className="task-checkpoint-warning">{checkpoint.unavailableReason}</div>}
         </div>
         <div className="task-checkpoint-actions">
-          <Tooltip title="保留当前文件，从这个检查点继续">
-            <Button size="small" type="primary" icon={<PlayCircleOutlined />} disabled={busy || checkpoint.status === 'running'} onClick={() => onResume(checkpoint)}>
+          <Tooltip title={checkpoint.unavailableReason || "留在当前对话，从这个检查点继续任务；保留后续聊天和当前文件"}>
+            <Button size="small" type="primary" icon={<PlayCircleOutlined />} disabled={busy || checkpoint.status === 'running' || Boolean(checkpoint.unavailableReason)} onClick={() => onResume(checkpoint)}>
               继续
             </Button>
           </Tooltip>
-          <Tooltip title="复制这个检查点之前的对话，创建独立分支">
-            <Button size="small" icon={<BranchesOutlined />} disabled={busy || checkpoint.status === 'running'} onClick={() => onBranch(checkpoint)}>
+          <Tooltip title={checkpoint.unavailableReason || "从这个检查点创建独立分支，并在新对话继续任务"}>
+            <Button size="small" icon={<BranchesOutlined />} disabled={busy || checkpoint.status === 'running' || Boolean(checkpoint.unavailableReason)} onClick={() => onBranch(checkpoint)}>
               分支
             </Button>
           </Tooltip>

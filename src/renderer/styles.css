@@ -1388,3 +1388,8 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Keep branch ancestry visible while retaining the normal conversation row layout. */
+.conversation-item.branch-depth-1 .conversation-select { padding-inline-start: 24px; }
+.conversation-item.branch-depth-2 .conversation-select { padding-inline-start: 40px; }
+.conversation-item.branch-depth-3 .conversation-select { padding-inline-start: 56px; }

@@ -397,6 +397,7 @@ export type ScheduledTaskRunTrigger = 'scheduled' | 'catch_up' | 'manual'
 
 export interface ScheduledTask {
   id: string
+  conversationId?: string
   name: string
   prompt: string
   workspaceId: string

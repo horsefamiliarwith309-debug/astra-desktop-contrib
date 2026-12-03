@@ -75,7 +75,7 @@ import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
 import { MessageView } from './ChatContent'
 import { isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
-import { buildConversationGroups, buildRecentConversationItems, buildWorkspaceConversationItems } from './conversation-groups'
+import { buildConversationGroups, buildRecentConversationItems, buildWorkspaceConversationItems, conversationBranchDepth } from './conversation-groups'
 import { UsageDashboard } from './UsageDashboard'
 import { WorkspaceAppearanceModal } from './WorkspaceAppearanceModal'
 import { WorkspaceIcon } from './WorkspaceIcon'
@@ -286,6 +286,7 @@ function Sidebar({
     setOpenMenuId(null)
     setOpenWorkspaceMenuId(null)
   }, [activeWorkspace?.id])
+  const conversationById = useMemo(() => new Map(conversations.map((item) => [item.id, item])), [conversations])
   const groups = useMemo(() => buildConversationGroups(conversations, activeWorkspace?.id, query, archivedView, searchIds), [conversations, activeWorkspace?.id, query, archivedView, searchIds])
   const groupedView = !query.trim() && !archivedView
   const recentItems = buildRecentConversationItems(conversations)
@@ -500,8 +501,10 @@ function Sidebar({
               </h2>
             ) : <h2>{group.label}</h2>}
             {group.items.map((conversation) => {
+              const branchDepth = group.workspace ? conversationBranchDepth(conversation, conversationById) : 0
+              const parent = conversation.parentId ? conversationById.get(conversation.parentId) : undefined
               const isRunning = snapshot.runningConversationIds.includes(conversation.id)
-              const rowClassName = `conversation-item ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === conversation.id ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
+              const rowClassName = `conversation-item branch-depth-${branchDepth} ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === conversation.id ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
               const menuItems: MenuProps['items'] = [
                 { key: 'rename', label: '重命名', icon: <EditOutlined /> },
                 { key: 'batch', label: batchMode ? '退出批量操作' : '批量操作', icon: <CheckSquareOutlined /> },
@@ -537,7 +540,7 @@ function Sidebar({
                     title={conversation.title}
                     aria-current={snapshot.settings.activeConversationId === conversation.id ? 'page' : undefined}
                   >
-                    {conversation.scheduledTaskId ? <ClockCircleOutlined title="定时任务" /> : conversation.sideTask ? <BranchesOutlined /> : <MessageOutlined />}
+                    {conversation.scheduledTaskId ? <ClockCircleOutlined title="定时任务" /> : conversation.sideTask ? <Tooltip title={parent ? `分支来源：${parent.title}` : '会话分支'}><BranchesOutlined aria-label={parent ? `分支来源：${parent.title}` : '会话分支'} /></Tooltip> : <MessageOutlined />}
                     <span className="conversation-title">{conversation.title}</span>
                     {(conversation.pinnedGlobal || conversation.pinnedWorkspace) && <PushpinOutlined className="conversation-pin" />}
                     {conversation.source === 'codex' && <small className="conversation-source">Codex</small>}
@@ -577,7 +580,7 @@ function Sidebar({
                     else if (key === 'delete') onDelete([conversation.id])
                   } }}
                 >
-                  <div className={rowClassName} onContextMenu={(event) => { event.preventDefault(); setOpenMenuId(conversation.id) }}>{content}</div>
+                  <div className={rowClassName} data-conversation-id={conversation.id} data-parent-conversation-id={branchDepth ? conversation.parentId : undefined} onContextMenu={(event) => { event.preventDefault(); setOpenMenuId(conversation.id) }}>{content}</div>
                 </Dropdown>
               )
             })}
@@ -1250,7 +1253,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     void execute(async () => {
       const target = await window.astraDesktop.branchFromTaskCheckpoint(conversationId, checkpoint.id)
       await window.astraDesktop.selectConversation(target.id)
-    }, '已从检查点创建分支')
+    }, '已创建分支并从检查点继续')
       .finally(() => setCheckpointBusy(false))
   }, [checkpointBusy, conversation, execute, running])
 

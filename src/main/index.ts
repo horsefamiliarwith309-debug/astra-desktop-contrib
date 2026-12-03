@@ -62,6 +62,7 @@ import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointH
 import { launchAstraWorkContinue, launchAstraWorkStart, showAstraWork } from './work'
 import { bindConversationThread, markQuietTurns, respondToApproval, resolveTurnExecutionContext, scheduledTaskExecution, TurnNotifications, type TurnExecutionContext } from './turn-execution'
 import { ScheduledTaskService } from './scheduled-task-service'
+import { findScheduledConversation } from './scheduled-conversation'
 import { VoiceInputService, openVoicePrivacySettings } from './speech-recognition'
 import { isThemeMode, isThemePreset } from '@shared/appearance'
 import { conversationTargetKey } from '@shared/types'
@@ -512,28 +513,33 @@ function waitForScheduledRun(runId: string): Promise<void> {
 }
 
 async function launchScheduledTask(task: ScheduledTask, run: ScheduledTaskRun): Promise<void> {
+  await conversationPersistence.hydrate()
   const data = await store.load()
   const workspace = data.workspaces.find((item) => item.id === task.workspaceId)
   if (!workspace) throw new Error('定时任务工作区不存在。')
   if (workspace.available === false) throw new Error(`项目目录不存在：${workspace.path}`)
   const execution = scheduledTaskExecution(task, run.id)
-  const threadId = await startNativeThreadId(workspace, execution)
-  assertScheduledRunActive(run.id)
-  const now = new Date().toISOString()
-  const conversation: Conversation = {
-    id: threadId,
-    workspaceId: workspace.id,
-    title: `定时 · ${task.name}`,
-    model: task.model,
-    messages: [],
-    createdAt: now,
-    updatedAt: now,
-    source: 'astra',
-    resumeUnavailable: false,
-    scheduledTaskId: task.id,
-    scheduledRunId: run.id,
+  const liveTask = data.scheduledTasks.find((item) => item.id === task.id)
+  const anchor = liveTask?.workspaceId === task.workspaceId ? liveTask.conversationId : task.conversationId
+  let conversation = findScheduledConversation({ ...task, conversationId: anchor }, data.conversations)
+  if (conversation?.snapshotReadError) throw new Error('定时任务的对话记录暂时无法读取，请先恢复该对话后重试。')
+  if (conversation?.resumeUnavailable) throw new Error('定时任务的对话暂时无法继续，请先检查该对话。')
+  if (conversation && isConversationBusy(conversation.id)) throw new Error('定时任务的对话仍在运行，请稍后重试。')
+  if (!conversation) {
+    const threadId = await startNativeThreadId(workspace, execution)
+    assertScheduledRunActive(run.id)
+    const now = new Date().toISOString()
+    conversation = {
+      id: threadId, workspaceId: workspace.id, title: `定时 · ${task.name}`, model: task.model,
+      messages: [], createdAt: now, updatedAt: now, source: 'astra', resumeUnavailable: false,
+      scheduledTaskId: task.id,
+    }
+    data.conversations.unshift(conversation)
   }
-  data.conversations.unshift(conversation)
+  assertScheduledRunActive(run.id)
+  delete conversation.archivedAt
+  conversation.scheduledRunId = run.id
+  if (liveTask?.workspaceId === task.workspaceId) liveTask.conversationId = conversation.id
   const persistedRun = data.scheduledRuns.find((item) => item.id === run.id)
   if (persistedRun) persistedRun.conversationId = conversation.id
   await conversationPersistence.save(conversation)
@@ -2524,12 +2530,14 @@ async function branchFromTaskCheckpoint(conversationId: string, checkpointId: st
   const conversation = data.conversations.find((item) => item.id === conversationId)
   const checkpoint = conversation?.checkpoints?.find((item) => item.id === checkpointId)
   if (!conversation || !checkpoint) throw new Error('没有找到这个检查点。')
-  await checkpointHistory(conversation, checkpoint)
+  if (isConversationBusy(conversationId)) throw new Error('请先停止当前任务，再从检查点创建分支。')
+  const history = await checkpointHistory(conversation, checkpoint)
   const messageSnapshot = await readTaskCheckpointMessage(checkpoint)
   const { conversation: branch } = await createMessageBranch(conversationId, checkpoint.messageId, 'branch', undefined, messageSnapshot || undefined)
   checkpoint.branchConversationId = branch.id
   checkpoint.updatedAt = new Date().toISOString()
   await persistCheckpointState(conversation)
+  await startTurn(branch, checkpointContinuationPrompt(checkpoint, messageSnapshot?.text || history.at(-1)?.text || ''), [])
   return branch
 }
 

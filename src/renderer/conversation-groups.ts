@@ -57,14 +57,12 @@ export function buildConversationGroups(
   const workspacePins = sorted(workspaceItems.filter((conversation) => conversation.pinnedWorkspace))
   if (workspacePins.length > 0) groups.push({ key: 'workspace-pins', label: '工作区置顶', items: workspacePins })
   const remaining = workspaceItems.filter((conversation) => !conversation.pinnedWorkspace)
-  const sideTasks = sorted(remaining.filter((conversation) => conversation.sideTask && !conversation.groupName))
-  if (sideTasks.length > 0) groups.push({ key: 'side-tasks', label: '侧边任务', items: sideTasks })
   const customNames = [...new Set(remaining.filter((conversation) => conversation.groupName).map((conversation) => conversation.groupName!))]
     .sort((a, b) => a.localeCompare(b, 'zh-CN'))
   for (const name of customNames) {
     groups.push({ key: `group:${name}`, label: name, items: sorted(remaining.filter((conversation) => conversation.groupName === name)) })
   }
-  const dated = remaining.filter((conversation) => !conversation.groupName && !conversation.sideTask)
+  const dated = remaining.filter((conversation) => !conversation.groupName)
   for (const [key, label] of [
     ['today', '今天'],
     ['yesterday', '昨天'],
@@ -82,8 +80,47 @@ export function buildWorkspaceConversationItems(
   workspaceId: string,
 ): Conversation[] {
   const workspaceConversations = conversations.filter((conversation) => conversation.workspaceId === workspaceId)
-  return buildConversationGroups(workspaceConversations, workspaceId, '', false)
+  const items = buildConversationGroups(workspaceConversations, workspaceId, '', false)
     .flatMap((group) => group.items)
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const children = new Map<string, Conversation[]>()
+  for (const item of items) {
+    const parent = branchParent(item, byId)
+    if (parent) children.set(parent.id, [...(children.get(parent.id) || []), item])
+  }
+  const ordered: Conversation[] = []
+  const visited = new Set<string>()
+  const append = (item: Conversation) => {
+    if (visited.has(item.id)) return
+    visited.add(item.id)
+    ordered.push(item)
+    for (const child of children.get(item.id) || []) append(child)
+  }
+  for (const item of items) if (!branchParent(item, byId)) append(item)
+  // Preserve malformed legacy cycles and orphans without hiding conversations.
+  for (const item of items) append(item)
+  return ordered
+}
+
+function branchParent(item: Conversation, byId: Map<string, Conversation>): Conversation | undefined {
+  if (!item.sideTask || !item.parentId || item.pinnedGlobal || item.pinnedWorkspace) return
+  const parent = byId.get(item.parentId)
+  if (!parent || parent.id === item.id || parent.archivedAt || parent.workspaceId !== item.workspaceId) return
+  if (item.groupName && item.groupName !== parent.groupName) return
+  return parent
+}
+
+export function conversationBranchDepth(item: Conversation, byId: Map<string, Conversation>): number {
+  const visited = new Set([item.id])
+  let depth = 0
+  let parent = branchParent(item, byId)
+  while (parent) {
+    if (visited.has(parent.id)) return 0
+    visited.add(parent.id)
+    depth += 1
+    parent = branchParent(parent, byId)
+  }
+  return Math.min(depth, 3)
 }
 
 export function buildRecentConversationItems(conversations: Conversation[], limit = 10): Conversation[] {

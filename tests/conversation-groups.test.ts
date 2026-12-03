@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Conversation } from '@shared/types'
-import { buildConversationGroups, buildRecentConversationItems, buildWorkspaceConversationItems } from '../src/renderer/conversation-groups'
+import { buildConversationGroups, buildRecentConversationItems, buildWorkspaceConversationItems, conversationBranchDepth } from '../src/renderer/conversation-groups'
 
 function conversation(id: string, overrides: Partial<Conversation> = {}): Conversation {
   return {
@@ -25,7 +25,7 @@ describe('conversation grouping', () => {
     expect(groups.flatMap((group) => group.items).filter((item) => item.id === 'global')).toHaveLength(1)
   })
 
-  it('separates workspace pins, custom groups, and side tasks', () => {
+  it('keeps explicit pins and custom groups while treating side tasks as normal dated conversations', () => {
     const items = [
       conversation('pinned', { pinnedWorkspace: true }),
       conversation('grouped', { groupName: '发布' }),
@@ -35,7 +35,8 @@ describe('conversation grouping', () => {
     const groups = buildConversationGroups(items, 'workspace-a', '', false)
     expect(groups.find((group) => group.key === 'workspace-pins')?.items.map((item) => item.id)).toEqual(['pinned'])
     expect(groups.find((group) => group.key === 'group:发布')?.items.map((item) => item.id)).toEqual(['grouped'])
-    expect(groups.find((group) => group.key === 'side-tasks')?.items.map((item) => item.id)).toEqual(['side'])
+    expect(groups.some((group) => group.key === 'side-tasks')).toBe(false)
+    expect(groups.find((group) => group.items.some((item) => item.id === 'side'))?.items.map((item) => item.id)).toEqual(['side', 'dated'])
   })
 
   it('keeps archived conversations out of normal groups and scopes the archive view', () => {
@@ -102,5 +103,38 @@ describe('conversation grouping', () => {
 
     expect(buildRecentConversationItems(items)).toHaveLength(10)
     expect(buildRecentConversationItems(items, 2).map((item) => item.id)).toEqual(['conversation-11', 'conversation-10'])
+  })
+
+  it('places each unpinned branch below its source rather than above unrelated newer conversations', () => {
+    const items = [
+      conversation('branch-a', { sideTask: true, parentId: 'a', updatedAt: '2026-12-03T12:00:00Z' }),
+      conversation('other', { updatedAt: '2026-12-03T11:00:00Z' }),
+      conversation('a', { updatedAt: '2026-12-03T10:00:00Z' }),
+      conversation('nested', { sideTask: true, parentId: 'branch-a', updatedAt: '2026-12-03T12:30:00Z' }),
+    ]
+    expect(buildWorkspaceConversationItems(items, 'workspace-a').map((item) => item.id)).toEqual(['other', 'a', 'branch-a', 'nested'])
+    const byId = new Map(items.map((item) => [item.id, item]))
+    expect(conversationBranchDepth(items[0], byId)).toBe(1)
+    expect(conversationBranchDepth(items[3], byId)).toBe(2)
+  })
+
+  it('honors explicitly pinned or separately grouped branches', () => {
+    const items = [conversation('parent'),
+      conversation('pinned', { parentId: 'parent', sideTask: true, pinnedWorkspace: true }),
+      conversation('grouped', { parentId: 'parent', sideTask: true, groupName: '单独整理' }),
+    ]
+    expect(buildWorkspaceConversationItems(items, 'workspace-a').map((item) => item.id)).toEqual(['pinned', 'grouped', 'parent'])
+    for (const item of items.slice(1)) expect(conversationBranchDepth(item, new Map(items.map((entry) => [entry.id, entry])))).toBe(0)
+  })
+
+  it('does not hide branches whose parents are archived, removed, or cyclic', () => {
+    const items = [conversation('archived', { archivedAt: '2026-12-01' }),
+      conversation('orphan', { sideTask: true, parentId: 'missing' }),
+      conversation('archived-child', { sideTask: true, parentId: 'archived' }),
+      conversation('cycle-a', { sideTask: true, parentId: 'cycle-b' }),
+      conversation('cycle-b', { sideTask: true, parentId: 'cycle-a' }),
+    ]
+    expect(buildWorkspaceConversationItems(items, 'workspace-a').map((item) => item.id).sort()).toEqual(['archived-child', 'cycle-a', 'cycle-b', 'orphan'])
+    expect(conversationBranchDepth(items[3], new Map(items.map((item) => [item.id, item])))).toBe(0)
   })
 })

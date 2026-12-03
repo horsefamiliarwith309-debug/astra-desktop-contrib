@@ -193,7 +193,7 @@ try {
   assert.deepEqual(await call('importHistory', [journal]), { imported: 0, updated: 1 })
   assert.deepEqual((await conversation()).messages.filter((message) => message.role !== 'system').slice(0, transcript.length).map((message) => message.id), transcript.map((message) => message.id))
 
-  const branch = await call('branchFromTaskCheckpoint', fixtureChat.id, checkpoint.id)
+  const branch = await call('branchFromMessage', fixtureChat.id, checkpoint.messageId)
   assert.equal(branch.messages.at(-1).id, checkpoint.messageId)
   await call('attachConversationReferences', branch.id, [reference.id])
   await sendSelectedMessage(evaluate, '这是分支首轮的用户输入')

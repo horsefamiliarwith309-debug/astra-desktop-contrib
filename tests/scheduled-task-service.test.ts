@@ -505,6 +505,32 @@ describe('approval lifecycle', () => {
 })
 
 describe('conversation settlement and timer lifecycle', () => {
+  it('settles successive interval runs independently while retaining one conversation anchor', async () => {
+    const anchors: Array<string | undefined> = []
+    const { service, store, clock, launcher } = setup({
+      launcher: async (currentTask, currentRun) => {
+        anchors.push(currentTask.conversationId)
+        store.data.conversations = [{ id: 'shared-chat', scheduledRunId: currentRun.id,
+          messages: [{ role: 'assistant', status: 'completed', text: `round-${anchors.length}` }] }]
+        await service.settleConversation('shared-chat')
+      },
+    })
+    store.data.scheduledTasks = [task({ conversationId: 'shared-chat', nextRunAt: clock.now().toISOString() })]
+    for (let index = 0; index < 3; index += 1) {
+      await service.tick()
+      await flush()
+      await flush()
+      clock.advance(60 * 60 * 1000)
+    }
+    expect(launcher).toHaveBeenCalledTimes(3)
+    expect(anchors).toEqual(['shared-chat', 'shared-chat', 'shared-chat'])
+    expect(new Set(service.listRuns().map((item) => item.id)).size).toBe(3)
+    expect(service.listRuns().every((item) => item.status === 'completed' && item.conversationId === 'shared-chat')).toBe(true)
+    expect(new Set(service.listRuns().map((item) => item.summary))).toEqual(new Set(['round-1', 'round-2', 'round-3']))
+    await service.update('task-a', { prompt: 'Updated prompt' })
+    expect(service.listTasks()[0].conversationId).toBe('shared-chat')
+  })
+
   it('settles the linked scheduled conversation from its terminal assistant message', async () => {
     const { service, store, pending } = setup()
     store.data.scheduledTasks = [task()]
