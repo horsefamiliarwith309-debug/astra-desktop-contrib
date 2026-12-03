@@ -30,7 +30,7 @@
 
 ## 检查清单
 
-- [ ] 等待 @horsefamiliarwith309-debug 本人 review 批准；不得自行或自动合并。
+- [ ] 他人 PR 等待 @horsefamiliarwith309-debug 本人 review；维护者本人 PR 按贡献指南完成自查后合并，不自动合并。
 - [ ] 修改前已创建对应 issue，一件事一单。
 - [ ] 已阅读 CONTRIBUTING.md 和 AGENTS.md。
 - [ ] 已完成适用检查，未完成项已说明。
