@@ -1,134 +1,134 @@
 # Astra Desktop
 
-Astra Desktop 是一个运行在 macOS 上的本地 Agent 工作台。它通过 Astra CLI 执行模型任务，把多工作区会话、文件修改、子智能体、浏览器与桌面自动化、资源导入和版本发布集中在一个 Electron 应用中。
+Astra Desktop is a local agent workspace for macOS. It uses the Astra CLI to run model tasks and brings sessions across multiple workspaces, file changes, subagents, browser and desktop automation, resource imports, and release tools into one Electron app.
 
-当前版本：`0.1.8`，仍在快速迭代。仓库访问权限与许可证以对应仓库页面为准。
+Astra Desktop is under active development. See the [latest release](https://github.com/matrixorigin/astra-desktop/releases/latest) for the current version. Refer to each repository for its access and licensing terms.
 
-## 下载与安装
+## Download and installation
 
-从 [Matrix Origin 公开发布页](https://github.com/matrixorigin/astra-desktop/releases/latest) 下载最新版安装包。
+Download the latest installer from the [Matrix Origin releases page](https://github.com/matrixorigin/astra-desktop/releases/latest).
 
-1. 在发布页的 **Assets** 中选择对应的 macOS DMG。M 系列芯片选择 **Apple Silicon（arm64）**，Intel 芯片选择 **Intel（x86_64）**。
-2. 打开 DMG，将 **Astra Desktop** 拖到「应用程序」，再从「应用程序」打开。
-3. 安装 Astra CLI 0.2.15 或更新版本。打开桌面应用，点击「登录并连接」，在浏览器完成 Astra CLI 授权。也可以在终端运行 `astra login`，再到桌面「设置 → 连接」刷新状态。桌面显示连接成功后，选择工作区并新建对话。[运行要求](#运行要求)
+1. Under **Assets**, choose the macOS DMG for your Mac. Choose **Apple Silicon (arm64)** for Apple M-series chips or **Intel (x86_64)** for Intel chips.
+2. Open the DMG, drag **Astra Desktop** to **Applications**, and open it from there.
+3. Install Astra CLI 0.2.15 or later. Open the desktop app, click **Sign in and connect** (登录并连接), and authorize the Astra CLI in your browser. You can also run `astra login` in a terminal and refresh the status under **Settings → Connection** (设置 → 连接). Once connected, select a workspace and start a conversation. See the [runtime requirements](#runtime-requirements).
 
-预览安装包使用临时签名，未通过 Apple 公证。首次打开时，macOS 可能拦截。确认安装包来自上方发布页后，可按 [Apple 的说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」中允许打开。
+Preview installers use temporary signing and have yet to be notarized by Apple. macOS may block the app the first time you open it. After confirming that the installer came from the release page above, follow [Apple's instructions](https://support.apple.com/en-us/102445) to allow it to open in **System Settings → Privacy & Security**.
 
-## 问题反馈与参与贡献
+## Feedback and contributions
 
-遇到故障、操作不顺手或有改进想法，请到 [Issues 提交反馈](https://github.com/matrixorigin/astra-desktop/issues/new/choose)。所有反馈与协作统一在仓库中进行。
+If you encounter a problem, find a workflow awkward, or have an idea for an improvement, [open an issue](https://github.com/matrixorigin/astra-desktop/issues/new/choose). Use the repository for feedback and collaboration.
 
-请先搜索重复项，按模板填写原始描述、环境、复现步骤、实际与期望、脱敏截图或日志。一件事一条 issue；开始修改前先建 issue，修复或优化通过关联 issue 的 PR 协作。具体要求见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+Search for duplicates first. Use the issue template to provide the original description, environment, steps to reproduce, actual and expected behavior, and redacted screenshots or logs. Open one issue per problem before making a change, then link it from the pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
-## 核心能力
+## Core capabilities
 
-### Agent 工作流
+### Agent workflows
 
-- 多工作区、多会话、消息排队、编辑重发、重新生成和会话分支。
-- 支持中文/英文本地语音转文字，录音结束后把可编辑文本插入当前输入栏。
-- 定时任务支持每日、每周和间隔执行，保存独立工作区、模型、权限与运行历史。
-- 子智能体活动展示、协作任务、工作区记忆和上下文压缩。新任务默认发送当前输入，工作区简报和记忆在本地展示。需要其他会话的上下文时，可以主动添加引用。
-- 实时展示命令、文件读取、工具调用和任务状态。
-- 支持 Astra CLI 提供的模型与推理强度，不把模型供应商写死在界面中。
+- Manage multiple workspaces and sessions. Queue messages, edit and resend them, regenerate responses, and branch conversations.
+- Transcribe Chinese and English speech locally. When recording ends, the app inserts editable text into the active input field.
+- Schedule daily, weekly, and interval tasks with their own workspace, model, permissions, and run history.
+- View subagent activity, collaborate across sessions, and use workspace memory and context compression. A new task sends the current input by default. Workspace briefs and memory are displayed locally. Add an explicit reference to include context from another session.
+- Follow commands, file reads, tool calls, and task status in real time.
+- Select the models and reasoning levels offered by the Astra CLI. The interface supports the providers exposed by the CLI.
 
-### 工作区变化与会话检查点
+### Workspace changes and conversation checkpoints
 
-- 任务结束后可以查看这段时间内的工作区变化和只读 Diff。变化可能包含用户、编辑器或其他会话的改动。Diff 超过 10 MB 时仍会显示文件列表和行数，可在工作区查看具体改动。
-- 任务起止和手动保存时记录会话检查点。检查点保存消息快照，Git 工作区和普通文件夹都可以用它在当前文件状态下继续聊天，或从历史检查点创建新会话。
-- 会话快照损坏或读取失败时，应用保留原文件。检查文件权限或从备份恢复后，可在受影响的会话中重试读取。
+- After a task ends, review workspace changes and a read-only diff. The changes can include edits made by you, your editor, or another session during the same period. For diffs over 10 MB, the app still shows the file list and line counts. Open the workspace to inspect the full changes.
+- Conversation checkpoints capture message snapshots at task start and end and when you save manually. In a Git workspace or a regular folder, you can use a checkpoint to continue chatting with the files in their current state or branch into a new session.
+- If a conversation snapshot is corrupt or unreadable, the app preserves the original file. Check file permissions or restore from a backup, then retry from the affected session.
 
-### 会话协作
+### Session collaboration
 
-- 每个 Astra 执行进程使用独立协作令牌，其他本机会话不能仅凭对话 ID 冒充来源。
-- 不同目标可以并行执行；同一目标的多来源任务按队列顺序执行，重复请求 ID 不会重复创建任务。
-- 应用重启后自动恢复尚未开始的协作队列；重启前已经运行的任务标记停止，由用户确认后重试，避免重复执行副作用。
-- 能力中心显示本机协作服务状态和失败原因，并支持手动重新启动。
+- Each Astra execution process gets its own collaboration token. A conversation ID alone cannot authenticate another local session as the source.
+- Tasks for different targets can run in parallel. Tasks sent to the same target by multiple sources run in queue order. Duplicate request IDs create only one task.
+- After a restart, the app restores queued collaboration tasks that have yet to start. It marks tasks that were running as stopped and asks you to confirm before retrying to avoid repeating side effects.
+- The capability center shows the local collaboration service status and failure details and lets you restart it manually.
 
-### 持久目标与 Work
+### Persistent goals and Work
 
-- 通过 `astra work` 启动跨会话持久目标，记录完成标准、Task Graph、交付分支、验收进度和产物。
-- 工作中心支持按工作区筛选、同步状态、查看时间线，并向运行中的目标补充说明继续执行。
-- Work 状态和失败原因来自 Astra CLI。桌面单独显示本地进程是否在运行。
-- 旧版索引缺少 `restrictWorkspaces` 时默认非受限。只有显式开启才应用工作区限制。
+- Use `astra work` to start persistent goals that span sessions and track completion criteria, the Task Graph, the delivery branch, verification progress, and artifacts.
+- The Work center lets you filter by workspace, sync status, view timelines, and add instructions to a goal in progress.
+- The Astra CLI reports Work status and failure reasons. The desktop app reports local process status separately.
+- Older indexes without `restrictWorkspaces` default to unrestricted. Workspace restrictions apply when explicitly enabled.
 
-### 定时任务
+### Scheduled tasks
 
-- 每日、每周和间隔任务使用独立会话执行，不改变当前工作区、对话或全局模型/权限设置。
-- 定时任务不提供“始终允许”；需要审批时只允许单次批准或拒绝，并在 120 秒无响应后自动拒绝。
-- 应用关闭时调度停止；重启后只合并执行最近 24 小时内遗漏的一次任务，更早的遗漏记为跳过。
+- Daily, weekly, and interval tasks run in dedicated sessions and preserve your current workspace, conversation, and global model and permission settings.
+- Approval prompts offer one-time approval or denial. An unanswered prompt automatically denies the request after 120 seconds.
+- Scheduling stops while the app is closed. On restart, the app runs one catch-up occurrence for runs missed in the past 24 hours and marks older occurrences as skipped.
 
-### Codex 能力对齐
+### Codex compatibility
 
-以下对齐状态基于本机 Codex CLI `0.171.0-alpha.13.2`（2026-11-28 核对）：
+The following comparison was checked against local Codex CLI `0.171.0-alpha.13.2` on November 28, 2026.
 
-- 已覆盖多工作区会话、子智能体、会话协作、消息排队与中断、MCP/OAuth、Skills 与插件诊断、内置浏览器、macOS 自动化、Codex 只读导入、检查点/继续/分支和本地发布。
-- Astra Desktop 当前通过 Astra CLI 的本地 stdio App Server 执行任务，不直接兼容 Codex App Server 协议。
-- 尚未对齐 Codex 的远程控制、Cloud Tasks、原生 fork/worktree、顶层 Agents 管理、独立 `review` 命令和 `migrate-rollouts`。
-- Codex Hooks 与 Apps 目前仅做兼容性诊断，尚未提供运行时执行。
-- 启用了 GitHub Releases 更新源的预览版和正式版支持「更新并重启」。旧预览版需先手动安装一次启用了更新源的 DMG。
+- Astra Desktop supports sessions across multiple workspaces, subagents, session collaboration, message queuing and interruption, MCP and OAuth, skill and plugin diagnostics, an embedded browser, macOS automation, read-only Codex import, conversation checkpoints with resume and branching, and local releases.
+- Astra Desktop runs tasks through the Astra CLI's local stdio App Server. The Codex App Server protocol is incompatible with this connection.
+- Codex features still pending include remote control, Cloud Tasks, native fork and worktree workflows, top-level agent management, the standalone `review` command, and `migrate-rollouts`.
+- Codex Hooks and Apps support compatibility diagnostics only.
+- Preview and stable builds with a GitHub Releases update feed offer **Update and restart** (更新并重启). Older preview builds require a one-time manual install of a DMG with the update feed enabled.
 
-### 自动化与资源兼容
+### Automation and resource compatibility
 
-- 内置浏览器支持后台读取、点击、输入、截图和下载。
-- macOS 桌面自动化支持人工接管。
-- 导入 Codex/Astra 会话、Skill、MCP 和插件资源。Codex 对话保存为 Astra 快照，普通工作区沿用原项目目录，续聊时的文件改动写入该目录。
-- Codex 会话来自 Git worktree 时，Astra 为该来源创建独立 worktree，共享 Git 对象库，保留暂存、未提交改动和未忽略的成果。未跟踪的常见运行产物和指向外部的符号链接会跳过。
-- 工作目录无法使用时，仍可查看已导入的对话。旧版已存在的 Astra 工作区副本继续可用，重新导入会沿用它们。
-- 插件兼容性按 Skills、MCP、Hooks、Apps 和内置替代能力逐项诊断。
+- The embedded browser supports reading pages, clicking, typing, taking screenshots, and downloading files in the background.
+- Users can take over macOS desktop automation manually.
+- Import Codex and Astra sessions, skills, MCP configurations, and plugins. Codex conversations are saved as Astra snapshots. Regular workspaces reuse the original project folder, where file edits from continued conversations are written.
+- When a Codex session comes from a Git worktree, Astra creates a separate worktree for that source. It shares the Git object database and preserves staged and uncommitted changes and non-ignored work. The import skips common untracked runtime outputs and symlinks pointing outside the workspace.
+- Imported conversations remain available when their working directory is unavailable. Existing workspace copies created by older Astra versions remain usable and are reused on reimport.
+- Plugin diagnostics check skills, MCP, Hooks, Apps, and built-in alternatives individually.
 
-### MCP 配置
+### MCP configuration
 
-- 支持项目级和用户级配置、连接测试、工具清单和启停。
-- 配置向导支持 API Key、Token、环境变量、请求头和 `auth_token`。
-- 支持 OAuth 2.0 授权码 + PKCE、随机 state、本地 loopback 回调和 Token 交换。
-- 高级 JSON 编辑保留脱敏字段，保存后不回显密钥。
+- Configure MCP at the project or user level, test connections, list tools, and enable or disable servers.
+- The configuration wizard supports API keys, tokens, environment variables, request headers, and `auth_token`.
+- OAuth 2.0 uses the authorization code flow with PKCE, a random state value, a local loopback callback, and token exchange.
+- The advanced JSON editor preserves values for redacted fields and keeps secrets hidden after saving.
 
-### 桌面体验与发布
+### Desktop experience and releases
 
-- 陶土、森林、薄荷、海洋四套主题，支持浅色、深色和跟随系统。
-- 本地发布清单记录提交、构建时间、DMG 与 `app.asar` 的 SHA-256。
-- 一键构建、备份、安装、运行版本核验和失败回滚。
-- 设置页直接显示应用版本和构建提交，便于识别旧安装包。
+- Choose from Clay, Forest, Mint, and Ocean themes in light, dark, or system mode.
+- The local release manifest records the commit, build time, and SHA-256 hashes of the DMG and `app.asar`.
+- Build, back up, install, verify the running version, and roll back on failure with one command.
+- Settings shows the app version and build commit so you can identify an older installation.
 
-## 运行要求
+## Runtime requirements
 
-- macOS。当前真实安装与验收环境为 Apple Silicon（arm64）。
-- 从源码构建需要 Node.js 26、pnpm 11 和 Xcode 命令行工具。
-- Git。
-- 可执行的 Astra CLI 0.2.15 或更新版本，以及可用的模型账号或供应商配置。
+- macOS. Installation and acceptance testing currently use Apple Silicon (arm64).
+- Node.js 26, pnpm 11, and the Xcode Command Line Tools to build from source.
+- Git.
+- An executable Astra CLI 0.2.15 or later and a working model account or provider configuration.
 
-使用 MOI 托管版时，使用部署提供的 Astra / MOI 安装程序，用 `astra --version` 检查版本。桌面会调用 `astra login` 并在授权完成后加载模型。也可在终端运行 `astra login`，再到「设置 → 连接」刷新状态。已有安装可用 `astra update check` 检查更新。安装方式见 [MOI CLI 文档](https://github.com/matrixorigin/moi-cli#requirements-and-installation)。
+For hosted MOI, use the Astra or MOI installer provided by your deployment and check the version with `astra --version`. The desktop app runs `astra login` and loads models after authorization. You can also run `astra login` in a terminal and refresh the status under **Settings → Connection** (设置 → 连接). On an existing installation, check for updates with `astra update check`. See the [MOI CLI installation instructions](https://github.com/matrixorigin/moi-cli#requirements-and-installation).
 
-桌面与终端共用一套本机登录凭据；两边都保留登录入口，切换账号或退出会影响另一边。桌面的一键登录直接运行 `astra login`，不再要求填写部署地址或升级配套 CLI。CLI 支持 `--expected-auth-generation` 时继续保留账号代际防护；不支持时自动省略该可选参数，沿用既有 Astra CLI 登录与执行方式。
+The desktop app and terminal share local credentials and both offer sign-in. Switching accounts or signing out in either one affects the other. One-click sign-in runs `astra login` directly without requesting a deployment URL or a separate CLI upgrade. The app keeps the account-generation check when the CLI supports `--expected-auth-generation`. With other compatible versions, it omits the optional argument and uses the existing CLI sign-in and execution flow.
 
-升级前尚未绑定 MOI 账号的 Astra 会话，可在「导入 Astra 历史」中选择标记为「待认领」的记录。确认导入后，它们才归属当前账号；不会在首次登录时自动认领所有历史。
+Astra sessions that were never linked to a MOI account before an upgrade appear as **Unclaimed** (待认领) under **Import Astra history** (导入 Astra 历史). Choose the sessions and confirm the import to link them to your current account. First sign-in leaves unclaimed history available for you to review.
 
-应用会自动搜索 CLI，也支持显式指定路径。找不到 CLI 或版本过低时，「设置 → 连接」会显示安装或配置提示：
+The app searches for the CLI automatically. If the CLI is missing or too old, **Settings → Connection** (设置 → 连接) shows setup guidance. You can also specify the executable explicitly.
 
 ```sh
 export ASTRA_DESKTOP_BIN=/absolute/path/to/astra
 ```
 
-## 本地开发
+## Local development
 
-安装依赖并确认 Electron 运行时：
+Install dependencies and check the Electron runtime.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm exec electron --version
 ```
 
-启动开发版：
+Start the development app.
 
 ```sh
 pnpm dev
 ```
 
-Electron 使用 `electron-vite` 构建，React 渲染进程通过 preload 暴露受控 IPC API；主进程负责 Astra CLI、文件、Git、MCP、自动化和本地数据。
+`electron-vite` builds the Electron app. The preload exposes a limited IPC API to the React renderer. The main process handles the Astra CLI, files, Git, MCP, automation, and local data.
 
-CLI 的 stdio 回执决定会话绑定和任务结果。桌面只保存本地对话视图、工作区和文件交互状态。主进程的通信、会话持久化和 IPC 分别位于 `src/main/turn-execution.ts`、`src/main/conversation-persistence.ts` 和 `src/main/desktop-ipc.ts`。
+The CLI's stdio responses determine session binding and task results. The desktop app stores the local conversation view, workspace state, and file interaction state. Main-process communication, conversation persistence, and IPC live in `src/main/turn-execution.ts`, `src/main/conversation-persistence.ts`, and `src/main/desktop-ipc.ts`, respectively.
 
-## 检查与测试
+## Checks and tests
 
 ```sh
 pnpm typecheck
@@ -136,19 +136,19 @@ pnpm test
 pnpm build
 ```
 
-功能分支可以一次运行全部常规检查：
+Run all routine checks together on a feature branch.
 
 ```sh
 ./scripts/check-worktree.sh
 ```
 
-该脚本故意拒绝在 `main` 上运行。主仓库合入后分别执行 `pnpm typecheck`、`pnpm test` 和 `pnpm build`。
+The script refuses to run on `main`. After merging, run `pnpm typecheck`, `pnpm test`, and `pnpm build` individually in the main checkout.
 
-真实 Electron/CDP 验收脚本位于 `tests/cdp-*.mjs`。并行验收必须为每个实例设置独立的 `--user-data-dir` 和 `ASTRA_LOCAL_STATE_ROOT`，不得共用正式应用的数据目录。
+Electron acceptance scripts using CDP are in `tests/cdp-*.mjs`. For parallel acceptance testing, give each instance its own `--user-data-dir` and `ASTRA_LOCAL_STATE_ROOT`, separate from the installed app's data directory.
 
-## Worktree 开发流程
+## Worktree development workflow
 
-所有源码、测试、文档和打包修改都在独立任务分支中完成：
+Make source, test, documentation, and packaging changes on a dedicated task branch.
 
 ```sh
 ./scripts/new-worktree.sh feat/my-feature --install
@@ -156,81 +156,79 @@ cd /path/to/astra-desktop-worktrees/feat/my-feature
 ./scripts/check-worktree.sh
 ```
 
-提交后合入 `main`，在主仓库重新运行检查，再清理已合并且干净的 worktree：
+After the PR is merged into `main`, rerun the checks in the main checkout, then clean up the merged worktree once it is clean.
 
 ```sh
 ./scripts/remove-worktree.sh feat/my-feature
 ```
 
-不要直接删除 Codex 管理的 `$CODEX_HOME/worktrees`。这些目录只能通过 Codex Handoff 或归档机制处理。
+Manage Codex-owned directories under `$CODEX_HOME/worktrees` through Codex Handoff or archiving.
 
-## 构建与更新安装版
+## Build and update an installed copy
 
-### 一键本地发布
+### One-command local release
 
 ```sh
 ASTRA_DESKTOP_PREVIEW_SIGNING=1 pnpm release:sync
 ```
 
-默认流程包括：
+The default workflow does the following.
 
-1. 要求 Git 工作区干净并记录发布提交。
-2. 执行类型检查和全部测试。
-3. 构建应用并只打包当前 Mac 架构的 DMG。
-4. 生成当前架构 DMG 和 `release/release-manifest.json`。
-5. 正常退出旧应用，备份后安装到 `/Applications/Astra Desktop.app`。
-6. 校验 DMG、安装文件、签名、运行提交和设置页。
-7. 失败时恢复旧版本；成功后正常重新打开应用。
+1. Requires a clean Git worktree and records the release commit.
+2. Runs type checks and the full test suite.
+3. Builds the app and packages a DMG for the current Mac architecture.
+4. Writes the architecture-specific DMG and `release/release-manifest.json`.
+5. Quits the existing app, backs it up, and installs the new build into `/Applications/Astra Desktop.app`.
+6. Verifies the DMG, installed files, signature, running build commit, and Settings page.
+7. Restores the previous version on failure or reopens the app on success.
 
-只打包、不替换正式应用：
+Package the app without replacing the installed copy.
 
 ```sh
 ASTRA_DESKTOP_PREVIEW_SIGNING=1 pnpm release:sync -- --no-install
 ```
 
-独立校验已有发布：
+Verify an existing release separately.
 
 ```sh
 pnpm release:verify
 ```
 
-标准 `pnpm dist` 会构建 Intel 与 Apple Silicon DMG，并生成发布清单。展开应用的清理、验收证据和发布检查清单见 [docs/RELEASE.md](docs/RELEASE.md)。
+The standard `pnpm dist` builds Intel and Apple Silicon DMGs and generates the release manifest. See the [release guide](docs/RELEASE.md) for cleanup of unpacked apps, acceptance evidence, and the pre-release checklist.
 
-### 分发新版
+### Distribution and updates
 
-仓库发布完整的 Latest Release 后，已配置更新源的安装版会在启动时和每小时检测新版，左下角出现小型「升级」提示。点击并确认后下载、校验、安装和重启。旧版首次接入需手动安装一次新版 DMG；之后按 [发布流程](docs/RELEASE.md#github-发布与自动更新) 将版本号变更合入主分支即可自动发布更新，未提升版本号的普通代码提交不会发布。
+Once the repository publishes a complete Latest Release, installed builds with an update feed check at startup and hourly. When an update is available, an **Upgrade** notice (升级) appears in the lower-left corner. Click and confirm to download, verify, install, and restart. For older builds, install a recent DMG manually to enable updates. After that, follow the [release process](docs/RELEASE.md#github-发布与自动更新) to publish automatically when a version bump is merged into the default branch. Publishing requires a version bump.
 
-## 配置与数据安全
+## Configuration and data security
 
-- 默认桌面数据：`~/Library/Application Support/astra-desktop/`。
-- 默认 Astra 状态：`~/.astra/`，可通过 `ASTRA_LOCAL_STATE_ROOT` 隔离。
-- MCP 配置写入当前用户可读的 `0600` 文件，敏感字段在读取和界面中脱敏。
-- OAuth 生产地址必须使用 HTTPS；HTTP 仅用于 `127.0.0.1`、`localhost` 或 `::1` 的本地测试。
-- 登录态、Token、私钥和用户会话不得提交到仓库、测试截图或日志。
-- Codex 导入保持来源只读，不回写原应用数据。
+- Default desktop data directory is `~/Library/Application Support/astra-desktop/`.
+- Default Astra state directory is `~/.astra/`. Set `ASTRA_LOCAL_STATE_ROOT` to isolate it.
+- MCP configuration is written to files with permissions `0600`. Sensitive fields are redacted when read and in the interface.
+- Use HTTPS for production OAuth URLs. HTTP is reserved for local tests on `127.0.0.1`, `localhost`, or `::1`.
+- Keep sign-in state, tokens, private keys, and user sessions out of the repository, test screenshots, and logs.
+- Codex imports read the source without writing back to the original application data.
 
-## 仓库结构
+## Repository layout
 
 ```text
 src/
-  main/        Electron 主进程、Astra CLI、Git、MCP、自动化与发布逻辑
-  preload/     受控 IPC API
-  renderer/    React/Ant Design 界面
-  shared/      主进程、preload 和 renderer 共享类型与协议
-scripts/       worktree、构建、发布、安装和验收脚本
-tests/         单元测试与真实 Electron/CDP 验收
-docs/          发布与维护文档
+  main/        Electron main process, Astra CLI, Git, MCP, automation, and releases
+  preload/     Restricted IPC API
+  renderer/    React and Ant Design interface
+  shared/      Types and protocols shared by main, preload, and renderer
+scripts/       Worktree, build, release, install, and acceptance scripts
+tests/         Unit tests and Electron/CDP acceptance tests
+docs/          Release and maintenance documentation
 ```
 
-## 版本管理
+## Version management
 
-公开源码与协作仓库：[matrixorigin/astra-desktop](https://github.com/matrixorigin/astra-desktop)。
+Source and collaboration repository is [matrixorigin/astra-desktop](https://github.com/matrixorigin/astra-desktop).
 
-推荐流程：
+1. Create or reuse an issue, then start a feature branch and a separate worktree from the latest `main`.
+2. Implement and test the change, including testing the running interface for UI changes.
+3. Push the branch, open a PR, and merge after checks pass.
+4. Build the release manifest and installer from the merged commit.
 
-1. 先创建或复用对应 issue，再从最新 `main` 创建功能分支和独立 worktree。
-2. 完成实现、测试和真实界面验收。
-3. 推送分支并创建 PR，检查通过后合并。
-4. 基于合并提交生成发布清单和安装包。
-
-发布安装包前，检查源码、测试证据和产物中没有凭据或私人数据，并核对签名与分发许可证。
+Before publishing an installer, check the source, test evidence, and release artifacts for credentials or private data, and verify the signing and distribution licenses.
