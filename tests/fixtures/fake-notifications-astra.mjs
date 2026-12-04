@@ -1,15 +1,23 @@
 #!/usr/bin/env node
-import { appendFileSync, existsSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import readline from 'node:readline'
 
 const args = process.argv.slice(2)
+for (const flag of ['--api-url', '--expected-auth-generation']) {
+  const index = args.indexOf(flag)
+  if (index >= 0) args.splice(index, 2)
+}
+if (args.includes('--help')) {
+  console.log('Usage: astra [--expected-auth-generation <GENERATION>]')
+  process.exit(0)
+}
 if (args.includes('--version')) {
   console.log('astra 0.2.15-notifications-test')
   process.exit(0)
 }
 if (args[0] === 'auth' && args[1] === 'status') {
-  console.log(JSON.stringify({ version: 1, state: 'signed_in' }))
+  console.log(process.env.ASTRA_FAKE_MOI_STATE ? readFileSync(process.env.ASTRA_FAKE_MOI_STATE, 'utf8') : JSON.stringify({ version: 1, state: 'not_configured' }))
   process.exit(0)
 }
 if (args[0] === 'model' && args[1] === 'list') {

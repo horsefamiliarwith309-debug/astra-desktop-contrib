@@ -85,6 +85,9 @@ describe('WorkspaceMemoryStore', () => {
     expect(current[0].snippet.length).toBeLessThanOrEqual(360)
     expect(store.searchConversations('工作区记忆', null).map((result) => result.conversationId).sort()).toEqual(['a', 'b'])
     expect(store.searchConversations('continu', 'workspace-a').map((result) => result.conversationId)).toEqual(['english'])
+    expect(store.searchConversations('工作区记忆', null, ['b']).map((result) => result.conversationId)).toEqual(['b'])
+    expect(store.searchConversations('', 'workspace-a', ['english']).map((result) => result.conversationId)).toEqual(['english'])
+    expect(store.searchConversations('', null, [])).toEqual([])
   })
 
   it('refreshes changed chunks and removes deleted conversations from the index', () => {

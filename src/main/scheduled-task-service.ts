@@ -66,6 +66,7 @@ export interface ScheduledTaskServiceOptions {
   clock?: ScheduledTaskClock
   launcher: ScheduledTaskLauncher
   busyChecker?: ScheduledTaskBusyChecker
+  authScope?: () => { owner?: string; generation?: string } | null
   randomId?: () => string
   callbacks?: ScheduledTaskServiceCallbacks
 }
@@ -287,7 +288,7 @@ export class ScheduledTaskService {
     return structuredClone(this.runs.filter((run) => taskId === undefined || run.taskId === taskId))
   }
 
-  async create(input: ScheduledTaskInput): Promise<ScheduledTask> {
+  async create(input: ScheduledTaskInput, moiOwner?: string): Promise<ScheduledTask> {
     return this.enqueue(async () => {
       this.validateInput(input)
       const now = this.nowIso()
@@ -304,6 +305,7 @@ export class ScheduledTaskService {
         nextRunAt: nextRunAfter(input.schedule, now),
         createdAt: now,
         updatedAt: now,
+        moiOwner,
       }
       this.tasks.push(task)
       await this.save()
@@ -375,6 +377,8 @@ export class ScheduledTaskService {
   async runNow(id: string): Promise<ScheduledTaskRun> {
     return this.enqueue(async () => {
       const task = this.requireTask(id)
+      const scope = this.options.authScope?.()
+      if (scope === null || (scope && task.moiOwner !== scope.owner)) throw new Error('定时任务不属于当前 MOI 账号。')
       this.requireWorkspace(task.workspaceId)
       if (this.activeRunId) throw new Error('Another scheduled task run is already active.')
       let busy = false
@@ -385,7 +389,7 @@ export class ScheduledTaskService {
       }
       if (busy) throw new Error('Workspace is busy; wait for the current task to finish.')
       const now = this.nowIso()
-      const run = this.makeRun(task, 'manual', undefined, now)
+      const run = this.makeRun(task, 'manual', undefined, now, scope?.generation)
       this.reserve(run)
       this.runs.push(run)
       try {
@@ -417,6 +421,8 @@ export class ScheduledTaskService {
         .sort((a, b) => Date.parse(a.nextRunAt) - Date.parse(b.nextRunAt))
       for (const task of due) {
         if (this.activeRunId) break
+        const scope = this.options.authScope?.()
+        if (scope === null || (scope && task.moiOwner !== scope.owner)) continue
         if (this.runs.some((run) => run.taskId === task.id && ACTIVE_STATUSES.has(run.status))) continue
         assertValidSchedule(task.schedule)
         const cursor = Date.parse(task.nextRunAt)
@@ -442,7 +448,7 @@ export class ScheduledTaskService {
         }
         const workspaceExists = this.data.workspaces.some((workspace) => workspace.id === task.workspaceId)
         if (slot.action === 'skip' || busy || !workspaceExists || task.permissionMode === 'deny') {
-          const skipped = this.makeRun(task, missed.count > 1 ? 'catch_up' : 'scheduled', slot.scheduledFor, nowIso)
+          const skipped = this.makeRun(task, missed.count > 1 ? 'catch_up' : 'scheduled', slot.scheduledFor, nowIso, scope?.generation)
           skipped.status = 'skipped'
           skipped.finishedAt = nowIso
           skipped.missedCount = slot.missedCount
@@ -461,7 +467,7 @@ export class ScheduledTaskService {
         }
 
         const trigger: ScheduledTaskRunTrigger = slot.scheduledFor === nowIso ? 'scheduled' : 'catch_up'
-        const run = this.makeRun(task, trigger, slot.scheduledFor, nowIso, slot.missedCount)
+        const run = this.makeRun(task, trigger, slot.scheduledFor, nowIso, scope?.generation, slot.missedCount)
         this.reserve(run)
         this.runs.push(run)
         try {
@@ -483,6 +489,7 @@ export class ScheduledTaskService {
     trigger: ScheduledTaskRunTrigger,
     scheduledFor: string | undefined,
     now: string,
+    moiGeneration?: string,
     missedCount?: number,
   ): ScheduledTaskRunSnapshot {
     return {
@@ -497,6 +504,7 @@ export class ScheduledTaskService {
       ...(missedCount === undefined ? {} : { missedCount }),
       status: 'queued',
       createdAt: now,
+      moiGeneration,
       taskSnapshot: immutableTaskSnapshot(task),
     }
   }

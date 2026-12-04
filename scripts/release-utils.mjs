@@ -13,6 +13,45 @@ export async function sha256File(filePath) {
   return digest.digest('hex')
 }
 
+async function createMacUpdateMetadata({ releaseDir, version, artifactPaths, builtAt, updateFeedUrl }) {
+  const zipPaths = artifactPaths.filter((artifactPath) => artifactPath.endsWith('.zip'))
+  if (zipPaths.length === 0) return []
+  let downloadBase
+  if (updateFeedUrl) {
+    const feed = new URL(updateFeedUrl)
+    const repository = /^\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/releases\/latest\/download\/?$/.exec(feed.pathname)?.[1]
+    if (feed.origin === 'https://github.com' && repository && !feed.search && !feed.hash && !feed.username && !feed.password) {
+      downloadBase = new URL(`/${repository}/releases/download/v${version}/`, feed.origin)
+    }
+  }
+  const files = await Promise.all(zipPaths.map(async (artifactPath) => {
+    const digest = createHash('sha512')
+    digest.update(await readFile(artifactPath))
+    const name = path.basename(artifactPath)
+    return {
+      url: downloadBase ? new URL(encodeURIComponent(name), downloadBase).href : name,
+      sha512: digest.digest('base64'),
+      size: (await stat(artifactPath)).size,
+    }
+  }))
+  const primary = files[0]
+  const lines = [
+    `version: ${version}`,
+    'files:',
+    ...files.flatMap((file) => [
+      `  - url: ${JSON.stringify(file.url)}`,
+      `    sha512: ${JSON.stringify(file.sha512)}`,
+      `    size: ${file.size}`,
+    ]),
+    `path: ${JSON.stringify(primary.url)}`,
+    `sha512: ${JSON.stringify(primary.sha512)}`,
+    `releaseDate: ${JSON.stringify(builtAt)}`,
+  ]
+  const metadataPath = path.join(releaseDir, 'latest-mac.yml')
+  await writeFile(metadataPath, `${lines.join('\n')}\n`, 'utf8')
+  return [metadataPath]
+}
+
 export function assertReleasableStatus(status, allowDirty = false) {
   if (status.trim() && !allowDirty) {
     throw new Error('发布要求干净的 Git 工作区。请先提交改动，或仅在开发验收时显式使用 --allow-dirty。')
@@ -37,17 +76,20 @@ export async function createReleaseManifest({
   artifactPaths,
   appEntries,
   commit,
+  updateFeedUrl,
   builtAt = new Date().toISOString(),
 }) {
   const packageJson = JSON.parse(await readFile(path.join(repoRoot, 'package.json'), 'utf8'))
   const manifestPath = path.join(releaseDir, RELEASE_MANIFEST)
+  const metadataPaths = await createMacUpdateMetadata({ releaseDir, version: packageJson.version, artifactPaths, builtAt, updateFeedUrl })
+  const releaseArtifacts = [...artifactPaths, ...metadataPaths]
   const manifest = {
     schemaVersion: 1,
     productName: packageJson.build.productName,
     version: packageJson.version,
     commit: { full: commit, short: commit.slice(0, 7) },
     builtAt,
-    artifacts: await Promise.all(artifactPaths.map(async (artifactPath) => {
+    artifacts: await Promise.all(releaseArtifacts.map(async (artifactPath) => {
       const details = await stat(artifactPath)
       return {
         file: path.basename(artifactPath),

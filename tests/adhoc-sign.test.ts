@@ -24,8 +24,8 @@ function runHook(details: string, status: number, preview = false) {
   return { result, execFileSync }
 }
 
-it.each([false, true])('preserves the existing Developer ID signature (preview=%s)', async (preview) => {
-  const { result, execFileSync } = runHook('Authority=Developer ID Application: Example\n', 0, preview)
+it('preserves the existing Developer ID signature in a signed build', async () => {
+  const { result, execFileSync } = runHook('Authority=Developer ID Application: Example\n', 0)
   await expect(result).resolves.toBeUndefined()
   expect(execFileSync).toHaveBeenCalledTimes(1)
   expect(execFileSync.mock.calls[0][1][0]).toBe('--verify')
@@ -47,8 +47,11 @@ it('fails inspection errors without touching the signature', async () => {
   expect(execFileSync).not.toHaveBeenCalled()
 })
 
-it('reseals a preview copied from an ad-hoc signed Electron bundle', async () => {
-  const { result, execFileSync } = runHook('Signature=adhoc\n', 0, true)
+it.each(['Signature=adhoc\n', 'Authority=Developer ID Application: Example\n'])('reseals a previously signed preview (%j)', async (signature) => {
+  const { result, execFileSync } = runHook(signature, 0, true)
   await result
-  expect(execFileSync.mock.calls.map(([, args]) => args[0])).toEqual(['--force', '--verify'])
+  expect(execFileSync.mock.calls.map(([, args]) => args.slice(0, -1))).toEqual([
+    ['--force', '--deep', '--sign', '-'],
+    ['--verify', '--deep', '--strict'],
+  ])
 })

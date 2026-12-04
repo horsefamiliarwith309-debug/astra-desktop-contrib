@@ -15,13 +15,17 @@ const workspace = path.join(root, 'workspace')
 const snapshots = path.join(userData, 'conversations', 'astra')
 const turnLog = path.join(root, 'turns.jsonl')
 const rpcLog = path.join(root, 'rpc.jsonl')
+const moiState = path.join(root, 'auth.json')
+const deployment = 'https://synthetic.example.test'
+const owner = JSON.stringify(['test-deployment', 'account-a'])
 const evidence = path.join(appRoot, 'test-evidence', 'conversation-continuity')
 await Promise.all([mkdir(workspace), mkdir(snapshots, { recursive: true }), mkdir(evidence, { recursive: true })])
+await writeFile(moiState, JSON.stringify({ version: 1, state: 'signed_in', environment: 'test-deployment', subject: 'account-a', generation: 'continuity-generation', astra_url: deployment }))
 const now = new Date().toISOString()
 const message = (id, role, text) => ({ id, role, text, status: 'completed', createdAt: now, tools: [] })
 const parent = {
   id: 'parent-a', workspaceId: 'workspace', runtimeId: 'runtime-parent-a', title: '来源会话 A', model: 'test-model',
-  createdAt: now, updatedAt: now, source: 'astra', sourcePath: path.join(snapshots, 'parent-a.json'),
+  createdAt: now, updatedAt: now, source: 'astra', moiOwner: owner, sourcePath: path.join(snapshots, 'parent-a.json'),
   messages: [message('a-user', 'user', 'Initial task at checkpoint'), message('a-answer', 'assistant', 'ANCHOR_CONTEXT_A')],
 }
 const other = { ...parent, id: 'normal-b', runtimeId: 'runtime-b', title: '普通会话 B', sourcePath: path.join(snapshots, 'normal-b.json'), messages: [message('b-answer', 'assistant', 'Normal unrelated task')] }
@@ -47,11 +51,12 @@ async function waitFor(test, label, timeout = 20_000) {
   throw new Error(`Timeout: ${label}\n${output}`)
 }
 async function launch() {
-  child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
+  child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`, '--disable-background-timer-throttling', '--disable-renderer-backgrounding'], {
     cwd: appRoot, stdio: ['ignore', 'ignore', 'pipe'],
     env: { ...process.env, ASTRA_DESKTOP_BIN: path.join(appRoot, 'tests/fixtures/fake-notifications-astra.mjs'),
       ASTRA_LOCAL_STATE_ROOT: path.join(root, 'astra'), CODEX_HOME: path.join(root, 'codex'),
-      ASTRA_QA_TURN_LOG: turnLog, ASTRA_QA_RPC_LOG: rpcLog },
+      ASTRA_QA_TURN_LOG: turnLog, ASTRA_QA_RPC_LOG: rpcLog, MOI_AUTH_DIR: path.join(root, 'moi'),
+      ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment },
   })
   child.stderr.on('data', (chunk) => { output = (output + chunk).slice(-5000) })
   const target = await waitFor(async () => {

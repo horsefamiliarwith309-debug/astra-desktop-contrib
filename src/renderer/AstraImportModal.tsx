@@ -7,16 +7,19 @@ const statusLabels: Record<AstraHistoryItem['status'], string> = {
   new: '新增',
   update: '更新',
   running: '运行中',
+  unclaimed: '待认领',
 }
 
 export function AstraImportModal({
   open,
   onClose,
   onImported,
+  authRevision,
 }: {
   open: boolean
   onClose: () => void
   onImported: (result: { imported: number; updated: number }) => void
+  authRevision: number
 }) {
   const [items, setItems] = useState<AstraHistoryItem[]>([])
   const [selected, setSelected] = useState<string[]>([])
@@ -73,7 +76,7 @@ export function AstraImportModal({
     setImporting(true)
     setError('')
     try {
-      onImported(await window.astraDesktop.importHistory(selected))
+      onImported(await window.astraDesktop.importHistory(selected, authRevision))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -87,6 +90,8 @@ export function AstraImportModal({
       open={open}
       onCancel={() => !importing && onClose()}
       width={760}
+      centered
+      classNames={{ body: 'astra-import-body' }}
       className="reference-modal astra-import-modal"
       closable={!importing}
       keyboard={!importing}
@@ -113,6 +118,9 @@ export function AstraImportModal({
         <Button icon={<ReloadOutlined />} loading={loading} disabled={importing} onClick={() => void load()}>刷新</Button>
       </div>
       {error && <Alert className="reference-error" type="error" showIcon title="Astra 历史操作失败" description={error} />}
+      {items.some((item) => item.status === 'unclaimed') && (
+        <Alert type="info" showIcon title="认领旧版历史" description="待认领的会话尚未绑定 MOI 账号。选中并导入后，它们将归属当前登录账号，其他账号不可见。请仅选择属于你的记录。" />
+      )}
       <div className="astra-import-selection">
         <Checkbox
           checked={selectablePaths.length > 0 && selectedFilteredCount === selectablePaths.length}

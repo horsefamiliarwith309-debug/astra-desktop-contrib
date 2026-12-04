@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -62,6 +63,27 @@ describe('release manifest and installation verification', () => {
     const persisted = JSON.parse(await readFile(manifestPath, 'utf8'))
     expect(persisted.productName).toBe('Astra Desktop')
     expect(persisted.artifacts.map((artifact) => artifact.file)).not.toContain('latest-mac.yml')
+  })
+
+  it('pins both ZIPs to the same GitHub release and lists the checksummed feed', async () => {
+    const zips = ['arm64', 'x64'].map((arch) => path.join(releaseDir, `astra-desktop-0.1.0-${arch}.zip`))
+    await Promise.all(zips.map((zip, index) => writeFile(zip, `update package ${index}`)))
+    const { manifest, manifestPath } = await createReleaseManifest({
+      repoRoot: root,
+      releaseDir,
+      artifactPaths: [artifactPath, ...zips],
+      appEntries: [{ arch: process.arch, appPath }],
+      commit: '1234567890abcdef',
+      updateFeedUrl: 'https://github.com/example/desktop/releases/latest/download',
+    })
+    const feed = await readFile(path.join(releaseDir, 'latest-mac.yml'), 'utf8')
+    for (const [index, zip] of zips.entries()) {
+      const checksum = createHash('sha512').update(`update package ${index}`).digest('base64')
+      expect(feed).toContain(`https://github.com/example/desktop/releases/download/v0.1.0/${path.basename(zip)}`)
+      expect(feed).toContain(checksum)
+    }
+    expect(manifest.artifacts.map((artifact) => artifact.file)).toContain('latest-mac.yml')
+    await expect(verifyReleaseManifest(manifestPath)).resolves.toMatchObject({ version: '0.1.0' })
   })
 
   it('rejects an app whose executable architecture does not match its release entry', async () => {

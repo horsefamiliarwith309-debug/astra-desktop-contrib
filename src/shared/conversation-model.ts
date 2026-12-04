@@ -3,12 +3,11 @@ import type { Conversation, ConversationModelSelection, ModelInfo } from './type
 export function conversationModel(
   conversation: Pick<Conversation, 'model' | 'modelSelection'> | null | undefined,
   defaults: ConversationModelSelection,
-  models: ModelInfo[],
+  _models: ModelInfo[],
 ): ConversationModelSelection {
   if (!conversation) return { model: defaults.model, reasoningEffort: defaults.reasoningEffort }
   const selection = conversation.modelSelection
   if (selection) return selection
-  // Imported history may name a model the current Astra catalog does not provide.
-  const model = models.some((entry) => entry.name === conversation.model) ? conversation.model : defaults.model
-  return { model }
+  // A temporarily unavailable catalog must not change an existing conversation's model.
+  return { model: conversation.model || defaults.model }
 }

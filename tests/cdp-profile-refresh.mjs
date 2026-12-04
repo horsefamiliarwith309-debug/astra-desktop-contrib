@@ -57,6 +57,7 @@ const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-d
     ...process.env,
     ASTRA_DESKTOP_BIN: path.join(root, 'tests', 'fixtures', 'fake-astra.mjs'),
     ASTRA_LOCAL_STATE_ROOT: stateRoot,
+    MOI_AUTH_DIR: path.join(temporary, 'moi-credentials'),
     CODEX_HOME: path.join(temporary, 'codex'),
     ASTRA_FAKE_PROFILE_STATE: profileState,
     ASTRA_FAKE_PROFILE_LOG: profileLog,
@@ -111,8 +112,8 @@ try {
 
   await send('Runtime.enable')
   const deadline = Date.now() + 30_000
-  while (!await evaluate('window.astraDesktop?.getSnapshot().then((snapshot) => Boolean(snapshot.astraVersion && snapshot.auth.signedIn))')) {
-    assert(Date.now() < deadline, 'Timed out waiting for the desktop CLI connection.')
+  while (!await evaluate('window.astraDesktop?.getSnapshot().then((snapshot) => snapshot.auth.state === "not_configured")')) {
+    assert(Date.now() < deadline, 'Timed out waiting for the desktop API.')
     await new Promise((resolve) => setTimeout(resolve, 200))
   }
   const conversation = await evaluate('window.astraDesktop.newConversation()')
@@ -120,7 +121,7 @@ try {
   const snapshot = await evaluate('window.astraDesktop.getSnapshot()')
   assert.equal(snapshot.settings.activeConversationId, conversation.id)
   assert.equal(snapshot.conversations.filter((item) => item.id === conversation.id).length, 1)
-  assert.equal(snapshot.auth.signedIn, true)
+  assert.equal(snapshot.auth.state, 'not_configured')
   assert.deepEqual((await readFile(profileLog, 'utf8')).trim().split('\n'), ['rejected', 'refresh', 'started'])
   assert.equal(await readFile(profileState, 'utf8'), 'ready')
   assert.deepEqual(errors, [])

@@ -72,20 +72,21 @@ export class TurnNotifications {
   private pending = Promise.resolve()
   private turnId = ''
   private disconnected = false
+  private exitError?: Error
   private settled = false
 
   constructor(
     private readonly handle: (method: string, params: Record<string, unknown>) => Promise<void>,
-    private readonly handleExit: () => Promise<void>,
+    private readonly handleExit: (error?: Error) => Promise<void>,
     private readonly trackSettlement: (settlement: Promise<void>) => void,
     private readonly onError: (error: unknown) => void,
   ) {}
 
   attach(process: Pick<AstraProcess, 'events'>, release: () => void): void {
     process.events.on('notification', (method: string, params: Record<string, unknown>) => this.receive(method, params))
-    process.events.once('exit', () => {
+    process.events.once('exit', (error?: Error) => {
       release()
-      this.exit()
+      this.exit(error)
     })
   }
 
@@ -93,7 +94,7 @@ export class TurnNotifications {
     this.turnId = turnId
     for (const { method, params } of this.buffered) this.receive(method, params)
     this.buffered.length = 0
-    if (this.disconnected) this.exit()
+    if (this.disconnected) this.exit(this.exitError)
   }
 
   receive(method: string, params: Record<string, unknown>): void {
@@ -109,10 +110,11 @@ export class TurnNotifications {
     this.enqueue(() => this.handle(method, params), terminal)
   }
 
-  exit(): void {
+  exit(error?: Error): void {
     if (this.settled) return
     this.disconnected = true
-    if (this.turnId) this.enqueue(this.handleExit, true)
+    this.exitError = error
+    if (this.turnId) this.enqueue(() => this.handleExit(error), true)
   }
 
   private enqueue(operation: () => Promise<void>, terminal: boolean): void {

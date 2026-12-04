@@ -21,6 +21,9 @@ const turnLog = path.join(root, 'turns.jsonl')
 const rpcLog = path.join(root, 'rpc.jsonl')
 const terminalGate = path.join(root, 'terminal-gate')
 const astraSnapshots = path.join(userData, 'conversations', 'astra')
+const moiState = path.join(root, 'auth.json')
+const deployment = 'https://synthetic.example.test'
+const owner = JSON.stringify(['test-deployment', 'account-a'])
 await Promise.all([mkdir(workspace), mkdir(astraSnapshots, { recursive: true })])
 const git = (...args) => execFileSync('git', ['-C', workspace, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
 git('init', '--quiet')
@@ -28,7 +31,8 @@ await writeFile(path.join(workspace, 'base.txt'), 'tracked baseline\n')
 git('add', 'base.txt')
 git('-c', 'user.name=Acceptance', '-c', 'user.email=acceptance@example.invalid', 'commit', '--quiet', '-m', 'Fixture')
 const now = '2026-12-02T00:00:00.000Z'
-const fixtureChat = { id: 'queue-chat', title: 'Queue regression', workspaceId: 'workspace', model: 'test-model', createdAt: now, updatedAt: now, messages: [], source: 'astra' }
+await writeFile(moiState, JSON.stringify({ version: 1, state: 'signed_in', environment: 'test-deployment', subject: 'account-a', generation: 'queue-generation', astra_url: deployment }))
+const fixtureChat = { moiOwner: owner, id: 'queue-chat', title: 'Queue regression', workspaceId: 'workspace', model: 'test-model', createdAt: now, updatedAt: now, messages: [], source: 'astra' }
 const referenceNeedle = 'explicit-reference-marker'
 const reference = { ...fixtureChat, id: 'reference-chat', title: 'Selected reference', archivedAt: now, sourcePath: path.join(astraSnapshots, 'reference-chat.json') }
 await writeFile(reference.sourcePath, JSON.stringify({
@@ -72,6 +76,7 @@ const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-d
     ...process.env, TMPDIR: root,
     ASTRA_DESKTOP_BIN: path.join(appRoot, 'tests', 'fixtures', 'fake-notifications-astra.mjs'),
     ASTRA_LOCAL_STATE_ROOT: stateRoot, CODEX_HOME: path.join(root, 'codex'),
+    MOI_AUTH_DIR: path.join(root, 'moi'), ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
     ASTRA_QA_TURN_LOG: turnLog, ASTRA_QA_BIND_GATE: gate, ASTRA_QA_RPC_LOG: rpcLog, ASTRA_QA_TERMINAL_GATE: terminalGate,
   },
   stdio: ['ignore', 'ignore', 'pipe'],
@@ -134,7 +139,7 @@ try {
   }, 'conversation finishing')
   const loggedTurns = async () => (await readFile(turnLog, 'utf8')).trim().split('\n').map((line) => JSON.parse(line)[0].text)
 
-  await waitFor(async () => (await evaluate('window.astraDesktop?.getSnapshot().then((value) => value.auth.signedIn)')), 'connected CLI fixture')
+  await waitFor(async () => (await evaluate('window.astraDesktop?.getSnapshot().then((value) => value.astraVersion && value.auth.state === "signed_in")')), 'ready CLI fixture')
   await sendSelectedMessage(evaluate, '需要审批以保持第一轮运行')
   const approval = await waitFor(async () => (await snapshot()).approvals[0], 'first turn approval')
   await call('sendMessage', '草稿甲，准备取消', [], { workspaceId: 'workspace', conversationId: fixtureChat.id }, 'queue')

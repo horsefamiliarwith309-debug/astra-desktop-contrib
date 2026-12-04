@@ -5,14 +5,64 @@ import { randomUUID } from 'node:crypto'
 import readline from 'node:readline'
 
 const args = process.argv.slice(2)
+const requestedDeployment = args[0] === '--api-url' ? args.splice(0, 2)[1] : undefined
+const deployment = requestedDeployment || process.env.ASTRA_FAKE_MOI_DEPLOYMENT
+const expectedGeneration = args[0] === '--expected-auth-generation' ? args.splice(0, 2)[1] : undefined
+const moiStatePath = process.env.ASTRA_FAKE_MOI_STATE
+if (args.includes('--help')) {
+  if (moiStatePath && JSON.parse(readFileSync(moiStatePath, 'utf8')).unsupportedGeneration) {
+    console.error("unexpected argument '--expected-auth-generation'")
+    process.exit(2)
+  }
+  console.log('Usage: astra [--expected-auth-generation <GENERATION>]')
+  process.exit(0)
+}
+const readMoi = () => moiStatePath ? JSON.parse(readFileSync(moiStatePath, 'utf8')) : { version: 1, state: 'not_configured' }
 if (args.includes('--version')) {
   console.log('astra 0.2.15-test')
   process.exit(0)
 }
-if (args[0] === 'auth' && args[1] === 'status') {
-  console.log(JSON.stringify({ version: 1, state: 'signed_in' }))
+if (args.join(' ') === 'auth status --json') {
+  console.log(JSON.stringify(readMoi()))
   process.exit(0)
 }
+if (args[0] === 'login' && moiStatePath) {
+  const before = readMoi()
+  process.stdin.resume()
+  process.stdin.once('end', () => setTimeout(() => {
+    if (before.deny) {
+      console.error('Open https://uc.example.test/authorize?code_challenge=fake-private-challenge')
+      console.error('UC authorization denied')
+      process.exit(7)
+    }
+    writeFileSync(moiStatePath, JSON.stringify({
+      version: 1, state: 'signed_in', astra_url: deployment,
+      environment: 'test-deployment', subject: before.nextSubject || 'account-a', generation: randomUUID(),
+      revokeError: before.revokeError,
+    }))
+    process.exit(0)
+  }, before.delay || 0))
+} else if (args[0] === 'logout' && moiStatePath) {
+  const before = readMoi()
+  writeFileSync(moiStatePath, JSON.stringify({ version: 1, state: 'signed_out' }))
+  if (before.revokeError) {
+    console.error('UC revocation unavailable')
+    process.exit(8)
+  }
+  process.exit(0)
+}
+const protectedCommand = ['refresh', 'work start', 'work continue', 'session save-continuation'].find(
+  (command) => args.slice(0, command.split(' ').length).join(' ') === command,
+) || (args.slice(-2).join(' ') === 'serve stdio' ? 'serve stdio' : undefined)
+if (protectedCommand) {
+  const status = readMoi()
+  if ((expectedGeneration !== undefined && expectedGeneration !== status.generation)
+    || (expectedGeneration !== undefined && status.astra_url !== deployment)) {
+    console.error('MOI account or environment changed; restart Astra')
+    process.exit(1)
+  }
+}
+
 if (args[0] === 'refresh') {
   if (process.env.ASTRA_FAKE_PROFILE_LOG) appendFileSync(process.env.ASTRA_FAKE_PROFILE_LOG, 'refresh\n')
   if (process.env.ASTRA_FAKE_PROFILE_STATE) writeFileSync(process.env.ASTRA_FAKE_PROFILE_STATE, 'ready')
@@ -96,6 +146,11 @@ if (args[0] === 'work') {
   } else {
     process.exit(1)
   }
+}
+
+if (args[0] === 'login') {
+  // Browser work is emulated above. Do not start the stdio RPC fixture.
+  await new Promise(() => {})
 }
 
 let turnSequence = 0

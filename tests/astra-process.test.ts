@@ -237,6 +237,45 @@ describe('AstraProcess', () => {
     await rejection
   })
 
+  it('passes the captured MOI generation before serve and preserves stderr received after exit', async () => {
+    const stdout = new PassThrough()
+    const stderr = new PassThrough()
+    const child = Object.assign(new EventEmitter(), {
+      stdout, stderr,
+      stdin: new Writable({
+        write: (_chunk, _encoding, callback) => callback(Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })),
+      }),
+    })
+    const launcher = vi.fn(() => child as unknown as ChildProcessWithoutNullStreams)
+    const client = new AstraProcess('/test/astra', '/tmp', 'test-model', launcher, [], {
+      moiSession: {
+        astraUrl: 'https://astra.example.test', environment: 'env-1', subject: 'account-a', generation: 'generation-1',
+      },
+    })
+    const starting = client.start()
+    expect(launcher.mock.calls).toEqual([[
+      '/test/astra',
+      ['--api-url', 'https://astra.example.test', '--expected-auth-generation', 'generation-1', '--model', 'test-model', 'serve', 'stdio'],
+      expect.objectContaining({ cwd: '/tmp' }),
+    ]])
+    child.emit('exit', 2, null)
+    stderr.write("error: unexpected argument '--expected-auth-generation' found\n")
+    child.emit('close', 2, null)
+    await expect(starting).rejects.toMatchObject({
+      message: expect.stringContaining("unexpected argument '--expected-auth-generation'"),
+      cause: { code: 2, signal: null, stderr: "error: unexpected argument '--expected-auth-generation' found\n" },
+    })
+  })
+
+  it('omits the optional MOI generation argument for an older Astra CLI', () => {
+    expect(serveArgs('test-model', [], {
+      moiSession: {
+        astraUrl: 'https://astra.example.test', environment: 'env-1', subject: 'account-a', generation: 'generation-1',
+        generationSupported: false,
+      },
+    })).toEqual(['--api-url', 'https://astra.example.test', '--model', 'test-model', 'serve', 'stdio'])
+  })
+
   it('waits for exit and escalates when the child ignores SIGTERM', async () => {
     vi.useFakeTimers()
     const child = new SlowExitChild()

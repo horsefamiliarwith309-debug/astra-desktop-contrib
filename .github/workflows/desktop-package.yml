@@ -1,0 +1,138 @@
+name: Package Astra Desktop
+
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      signing:
+        description: Build an ad-hoc preview or a notarized update bundle
+        type: choice
+        options:
+          - preview
+          - signed
+        default: preview
+
+      publish:
+        description: Publish a complete release after checks (reviewed main commits only)
+        type: boolean
+        default: false
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      commit: ${{ steps.release.outputs.commit }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.16.0'
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: '11.9.0'
+      - name: Install and check
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm typecheck
+          pnpm test
+      - name: Validate release version and source
+        id: release
+        env:
+          PUBLISH_RELEASE: ${{ inputs.publish }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node scripts/publish-desktop-release.mjs plan
+      - name: Package preview macOS update
+        if: inputs.signing != 'signed'
+        env:
+          ASTRA_DESKTOP_PREVIEW_SIGNING: '1'
+          ASTRA_DESKTOP_UPDATE_FEED_URL: ${{ github.server_url }}/${{ github.repository }}/releases/latest/download
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: pnpm dist --publish never --mac dmg zip --arm64 --x64
+      - name: Package signed macOS update
+        if: inputs.signing == 'signed'
+        env:
+          ASTRA_DESKTOP_UPDATE_FEED_URL: ${{ github.server_url }}/${{ github.repository }}/releases/latest/download
+          CSC_LINK: ${{ secrets.DESKTOP_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_CSC_KEY_PASSWORD }}
+          APPLE_NOTARY_KEY: ${{ secrets.DESKTOP_APPLE_NOTARY_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.DESKTOP_APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.DESKTOP_APPLE_API_ISSUER }}
+        run: |
+          for name in ASTRA_DESKTOP_UPDATE_FEED_URL CSC_LINK CSC_KEY_PASSWORD APPLE_NOTARY_KEY APPLE_API_KEY_ID APPLE_API_ISSUER; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing $name for signed Desktop packaging"
+              exit 1
+            fi
+          done
+          umask 077
+          notary_dir="$(mktemp -d "$RUNNER_TEMP/astra-notary.XXXXXX")"
+          export APPLE_API_KEY="$notary_dir/AuthKey.p8"
+          trap 'rm -f "$APPLE_API_KEY"; rmdir "$notary_dir"' EXIT
+          printf '%s\n' "$APPLE_NOTARY_KEY" > "$APPLE_API_KEY"
+          unset APPLE_NOTARY_KEY
+          pnpm dist --publish never --mac dmg zip --arm64 --x64 \
+            --config.forceCodeSigning=true --config.mac.hardenedRuntime=true --config.dmg.sign=true
+      - name: Upload preview update bundle
+        if: inputs.signing != 'signed'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: astra-desktop-preview
+          path: release/update-feed/
+          if-no-files-found: error
+          compression-level: 0
+      - name: Upload signed update bundle
+        if: inputs.signing == 'signed'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: astra-desktop-signed-update
+          path: release/update-feed/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: package
+    if: needs.package.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: desktop-publish-${{ needs.package.outputs.version }}
+      cancel-in-progress: false
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.package.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.16.0'
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: '11.9.0'
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: astra-desktop-*
+          merge-multiple: true
+          path: release/update-feed
+      - name: Verify all assets and publish Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/publish-desktop-release.mjs publish release/update-feed

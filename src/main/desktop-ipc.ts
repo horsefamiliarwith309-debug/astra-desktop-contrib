@@ -41,7 +41,7 @@ export class DesktopIpc {
         try {
           return await (command as (...input: unknown[]) => Promise<unknown>)(...args)
         } catch (error) {
-          throw new Error(error instanceof Error ? error.message : String(error))
+          throw new Error(error instanceof Error ? error.message : String(error), { cause: error })
         }
       })
     }

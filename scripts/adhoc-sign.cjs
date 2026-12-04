@@ -13,9 +13,8 @@ exports.default = async function adhocSign(context) {
   if (signature.error) throw signature.error
   const details = signature.stderr || ''
 
-  const previewNeedsSeal = preview && /^Signature=adhoc\s*$/m.test(details)
-  if (signature.status === 0 && !previewNeedsSeal) {
-    if (!preview && !/^Authority=Developer ID Application:/m.test(details)) {
+  if (signature.status === 0 && !preview) {
+    if (!/^Authority=Developer ID Application:/m.test(details)) {
       throw new Error('正式发布需要 Developer ID 签名。预览包请显式设置 ASTRA_DESKTOP_PREVIEW_SIGNING=1。')
     }
     execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' })
@@ -28,8 +27,7 @@ exports.default = async function adhocSign(context) {
   }
   if (!preview) throw new Error('找不到 Developer ID 签名。预览包请显式设置 ASTRA_DESKTOP_PREVIEW_SIGNING=1。')
 
-  // Electron can carry an ad-hoc signature over its original resources.
-  // A preview needs a seal covering the actual packaged resources.
+  // Explicit preview builds seal the packaged resources under an ad-hoc signature.
   execFileSync('codesign', ['--force', '--deep', '--sign', '-', appPath], { stdio: 'inherit' })
   execFileSync('codesign', ['--verify', '--deep', '--strict', appPath], { stdio: 'inherit' })
 }

@@ -86,7 +86,7 @@ export function WorkCenter({
         workspaceId: createWorkspaceId,
         goal: normalizedGoal,
         doneWhen: doneWhen.map((item) => item.trim()).filter(Boolean),
-      })
+      }, snapshot.authRevision)
       setWorkspaceFilter(work.workspaceId)
       setSelectedId(work.id)
       resetCreator()
@@ -124,7 +124,7 @@ export function WorkCenter({
     setBusyKey(`continue:${selected.id}`)
     setError('')
     try {
-      await window.astraDesktop.continueWork({ id: selected.id, message: continueText.trim() })
+      await window.astraDesktop.continueWork({ id: selected.id, message: continueText.trim() }, snapshot.authRevision)
       setContinueText('')
       await onRefreshSnapshot()
       message.success('已继续 Work')

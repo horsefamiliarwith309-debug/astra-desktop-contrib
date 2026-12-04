@@ -195,7 +195,7 @@ try {
     console.log(JSON.stringify({ routedToOriginalWorkspace: true, failedDraftAndAttachmentRestoredOnlyInOrigin: true }))
   }
 
-  await waitFor(async () => (await snapshot()).auth.signedIn, 'CLI fixture')
+  await waitFor(async () => (await snapshot()).auth.state === 'not_configured', 'local CLI fixture')
   await testSendRouting()
   if (!sendRoutingOnly) {
     await call('selectConversation', archived.id)
@@ -322,6 +322,8 @@ try {
 
     const workspaces = (await snapshot()).workspaces
     const lifecycleWorkspace = workspaces.find((item) => item.id === 'workspace')
+    const fastWork = await call('startWork', { workspaceId: lifecycleWorkspace.id, goal: '[exit-immediately]', doneWhen: [] })
+    await waitFor(async () => (await snapshot()).works.find((item) => item.id === fastWork.id)?.activity === 'idle', 'immediate Work exit settles instead of leaving a running record')
     const work = await call('startWork', { workspaceId: lifecycleWorkspace.id, goal: 'Hold work for removal guard', doneWhen: [] })
     assert.equal(work.activity, 'working')
     const observedWork = await call('refreshWork', work.id)

@@ -4,7 +4,7 @@ import { access } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type { AuthInfo, ModelInfo } from '@shared/types'
+import type { AuthInfo, ModelInfo, MoiSession } from '@shared/types'
 
 const execute = promisify(execFile)
 export const MINIMUM_ASTRA_CLI_VERSION = '0.2.15'
@@ -19,7 +19,9 @@ interface ThreadProcess {
 }
 
 export function runCli(executable: string, args: string[], cwd?: string, timeout = 15_000): Promise<CliResult> {
-  return execute(executable, args, { cwd, timeout, maxBuffer: 4 * 1024 * 1024 })
+  const pending = execute(executable, args, { cwd, timeout, maxBuffer: 4 * 1024 * 1024 })
+  pending.child.stdin?.end()
+  return pending
 }
 
 export async function findExecutable(): Promise<string> {
@@ -76,7 +78,7 @@ export function cliError(error: unknown): Error {
     ? String((error as { stderr: unknown }).stderr)
     : ''
   const message = stderr.trim() || (error instanceof Error ? error.message : 'Astra command failed.')
-  return new Error(message)
+  return new Error(message, { cause: error })
 }
 
 export function isProfileLoginError(error: unknown): boolean {
@@ -84,9 +86,28 @@ export function isProfileLoginError(error: unknown): boolean {
   return /profile '[^']+' is not logged in/i.test(message)
 }
 
-export async function refreshCredentials(executable: string, cwd: string): Promise<void> {
+export function moiCliArgs(session?: Pick<MoiSession, 'astraUrl' | 'generation' | 'generationSupported'>): string[] {
+  if (!session) return []
+  return [
+    '--api-url', session.astraUrl,
+    ...(session.generationSupported === false ? [] : ['--expected-auth-generation', session.generation]),
+  ]
+}
+
+export async function supportsMoiCliGeneration(executable: string): Promise<boolean> {
   try {
-    await runCli(executable, ['refresh'], cwd, 35_000)
+    // Help only parses arguments; it does not load credentials or send a request.
+    await runCli(executable, ['--expected-auth-generation', '00000000-0000-0000-0000-000000000000', '--help'])
+    return true
+  } catch (error) {
+    if (/unexpected argument.*--expected-auth-generation/.test(cliError(error).message)) return false
+    throw error
+  }
+}
+
+export async function refreshCredentials(executable: string, cwd: string, session?: MoiSession): Promise<void> {
+  try {
+    await runCli(executable, [...moiCliArgs(session), 'refresh'], cwd, 35_000)
   } catch (error) {
     throw cliError(error)
   }
@@ -107,47 +128,74 @@ export async function startThreadWithAuthRecovery(
   }
 }
 
-const unavailableAuthStatus: AuthInfo = {
-  signedIn: false,
-  summary: '无法读取 Astra CLI 登录状态。请重试登录，或在设置中刷新状态。',
-  loginState: 'idle',
+function authCommandError(operation: string, error: unknown): Error {
+  const failure = error as NodeJS.ErrnoException & { stderr?: string; signal?: string }
+  // Login prints the authorization URL on stderr. Retain CLI diagnostics without
+  // exposing the OAuth URL, credentials, or the captured process output in IPC.
+  const detail = (failure.stderr?.trim() || failure.message)
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/https?:\/\/[^\s"'<>]+[?#][^\s"'<>]*/gi, '[授权链接已隐藏]')
+    .replace(/\bBearer\s+[^\s"',;]+/gi, 'Bearer [已隐藏]')
+    .replace(/\b(access_token|refresh_token|id_token|client_secret|code_verifier)"?\s*[:=]\s*"?[^\s"',;]+/gi, '$1=[已隐藏]')
+    .trim()
+  const status = failure.code ?? failure.signal
+  return new Error(`${operation}${status === undefined ? '' : `（${status}）`}${detail ? `。${detail}` : ''}`, { cause: error })
+}
+
+export function moiDeploymentUrl(value: string): string {
+  let url: URL
+  try {
+    url = new URL(value.trim())
+  } catch (error) {
+    throw new Error('请输入完整的 Astra 部署地址，例如 https://astra.example.com。', { cause: error })
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error('Astra 部署地址必须只包含协议、主机、端口及部署路径。')
+  }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+    throw new Error('Astra 部署地址须使用 HTTPS，本机回环地址可以使用 HTTP。')
+  }
+  return url.href.replace(/\/+$/, '')
 }
 
 export async function readAuth(executable: string): Promise<AuthInfo> {
+  const { stdout } = await runCli(executable, ['auth', 'status', '--json'])
+    .catch((error) => { throw authCommandError('读取 astra auth status --json 失败', error) })
   try {
-    const { stdout } = await runCli(executable, ['auth', 'status', '--json'])
-    return parseAuthStatus(stdout)
-  } catch {
-    return unavailableAuthStatus
+    const status = JSON.parse(stdout)
+    if (status?.version !== 1) throw new Error('身份状态版本不受支持。')
+    const state = status.state
+    if (state === 'signed_out' || state === 'not_configured') return { state }
+    if (state !== 'signed_in' && state !== 'refresh_in_progress' && state !== 'reauthentication_required') {
+      throw new Error('身份状态字段不受支持。')
+    }
+    const { environment, astra_url: astraUrl, subject, generation } = status
+    if (![environment, astraUrl, subject, generation].every((value) => typeof value === 'string' && value.trim())) {
+      throw new Error('部署、账号或会话代际字段缺失。')
+    }
+    return { state, session: { environment, astraUrl: moiDeploymentUrl(astraUrl), subject, generation } }
+  } catch (error) {
+    // JSON parser diagnostics can echo invalid input, so keep the cause inside main.
+    const detail = error instanceof SyntaxError ? '响应不是有效的 JSON。' : error instanceof Error ? error.message : String(error)
+    throw new Error(`astra auth status --json 返回了无效的身份状态。${detail}`, { cause: error })
   }
 }
 
-export function parseAuthStatus(stdout: string): AuthInfo {
-  let report: { version?: unknown; state?: unknown } | null
-  try {
-    report = JSON.parse(stdout)
-  } catch {
-    return unavailableAuthStatus
-  }
-  if (report?.version !== 1) return unavailableAuthStatus
-
-  switch (report.state) {
-    case 'signed_in':
-      return { signedIn: true, summary: '已登录 MOI。', loginState: 'idle' }
-    case 'refresh_in_progress':
-      return { signedIn: true, summary: 'CLI 正在刷新登录状态。', loginState: 'idle' }
-    case 'reauthentication_required':
-      return { signedIn: false, summary: '登录已失效，请重新授权。', loginState: 'idle' }
-    case 'signed_out':
-    case 'not_configured':
-      return { signedIn: false, summary: '请登录 Astra 并连接到 MOI。', loginState: 'idle' }
-    default:
-      return unavailableAuthStatus
-  }
+export async function loginAstra(executable: string): Promise<void> {
+  await runCli(executable, ['login'], undefined, 0)
+    .catch((error) => { throw authCommandError('astra login 失败', error) })
 }
 
-export async function readModels(executable: string): Promise<ModelInfo[]> {
-  const { stdout } = await runCli(executable, ['model', 'list'])
+export async function logoutMoi(executable: string): Promise<void> {
+  await runCli(executable, ['logout'])
+    .catch((error) => { throw authCommandError('astra logout 失败', error) })
+}
+
+export async function readModels(executable: string, deployment?: string): Promise<ModelInfo[]> {
+  const args = ['model', 'list']
+  if (deployment) args.unshift('--api-url', deployment)
+  const { stdout } = await runCli(executable, args)
   const catalog = JSON.parse(stdout) as {
     items?: Array<{
       name: string

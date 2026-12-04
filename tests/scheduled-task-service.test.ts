@@ -109,6 +109,7 @@ function setup(options: {
   data?: Partial<ScheduledTaskStoreData>
   launcher?: (task: ScheduledTask, run: ScheduledTaskRun) => Promise<void>
   busyChecker?: (workspaceId: string) => boolean | Promise<boolean>
+  authScope?: () => { owner?: string; generation?: string } | null
 } = {}) {
   const clock = new FakeClock()
   const store = new FakeStore(options.data)
@@ -120,6 +121,7 @@ function setup(options: {
     clock,
     launcher,
     busyChecker: options.busyChecker,
+    authScope: options.authScope,
     randomId: () => `id-${String(++sequence).padStart(4, '0')}`,
   })
   return { service, store, clock, launcher, pending }
@@ -128,6 +130,28 @@ function setup(options: {
 async function flush(): Promise<void> {
   for (let index = 0; index < 12; index += 1) await Promise.resolve()
 }
+
+describe('ScheduledTaskService MOI ownership', () => {
+  it('keeps the old owner’s schedule and captures the current generation at reservation', async () => {
+    let scope: { owner: string; generation: string } | null = { owner: 'account-b', generation: 'login-b' }
+    const original = task({ moiOwner: 'account-a', nextRunAt: '2026-01-01T12:00:00.000Z' })
+    const { service, launcher, pending } = setup({
+      data: { scheduledTasks: [original] },
+      authScope: () => scope,
+    })
+    await expect(service.runNow(original.id)).rejects.toThrow('不属于当前 MOI 账号')
+    await service.tick()
+    expect(service.listTasks()[0].nextRunAt).toBe(original.nextRunAt)
+    expect(service.listRuns()).toEqual([])
+
+    scope = { owner: 'account-a', generation: 'login-a' }
+    await service.tick()
+    await flush()
+    expect(launcher).toHaveBeenCalledWith(expect.objectContaining({ moiOwner: 'account-a' }), expect.objectContaining({ moiGeneration: 'login-a' }))
+    pending.resolve()
+    await flush()
+  })
+})
 
 describe('ScheduledTaskService CRUD and validation', () => {
   it('creates local schedules and computes a strictly future next run', async () => {

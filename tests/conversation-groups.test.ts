@@ -9,6 +9,7 @@ function conversation(id: string, overrides: Partial<Conversation> = {}): Conver
     title: id,
     model: 'test',
     messages: [],
+    messageCount: 1,
     createdAt: '2026-11-27T00:00:00.000Z',
     updatedAt: '2026-11-27T00:00:00.000Z',
     source: 'astra',

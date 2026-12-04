@@ -22,6 +22,13 @@ function sorted(items: Conversation[]): Conversation[] {
   return items.slice().sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
 }
 
+export function isUnsentConversation(conversation: Conversation): boolean {
+  return conversation.source !== 'codex' && !conversation.scheduledTaskId && !conversation.sideTask
+    && !conversation.snapshotReadError && !conversation.checkpoints?.length
+    && (conversation.messageCount ?? conversation.snapshotMessageCount ?? conversation.messages.length) === 0
+    && conversation.messages.length === 0
+}
+
 export function buildConversationGroups(
   conversations: Conversation[],
   workspaceId: string | undefined,
@@ -29,6 +36,7 @@ export function buildConversationGroups(
   archived: boolean,
   searchIds?: Set<string> | null,
 ): ConversationGroup[] {
+  conversations = conversations.filter((conversation) => !isUnsentConversation(conversation))
   const search = query.trim().toLocaleLowerCase()
   const matches = (conversation: Conversation) => !search || (searchIds
     ? searchIds.has(conversation.id)
@@ -124,5 +132,5 @@ export function conversationBranchDepth(item: Conversation, byId: Map<string, Co
 }
 
 export function buildRecentConversationItems(conversations: Conversation[], limit = 10): Conversation[] {
-  return sorted(conversations.filter((conversation) => !conversation.archivedAt)).slice(0, limit)
+  return sorted(conversations.filter((conversation) => !conversation.archivedAt && !isUnsentConversation(conversation))).slice(0, limit)
 }

@@ -26,12 +26,18 @@ describe('scheduled task conversation ownership', () => {
   it('creates a replacement after the anchored conversation is removed, without resurrecting an old one', () => {
     expect(findScheduledConversation({ ...task, conversationId: 'deleted' }, [chat('old')])).toBeUndefined()
   })
+  it('does not adopt unclaimed or foreign history into an owned task', () => {
+    const owned = { ...task, moiOwner: 'account-a' }
+    expect(findScheduledConversation(owned, [chat('unclaimed'), chat('foreign', { moiOwner: 'account-b' })])).toBeUndefined()
+    const own = chat('own', { moiOwner: 'account-a' })
+    expect(findScheduledConversation(owned, [own])).toBe(own)
+  })
   it('keeps an archived anchor available for the next run to restore', () => {
     const archived = chat('anchor', { archivedAt: '2026-12-03T01:00:00Z' })
     expect(findScheduledConversation({ ...task, conversationId: 'anchor' }, [archived])).toBe(archived)
   })
   it.each([
-    { workspaceId: 'foreign-workspace' }, { scheduledTaskId: 'other-task' }, { source: 'codex' as const },
+    { workspaceId: 'foreign-workspace' }, { moiOwner: 'foreign-account' }, { scheduledTaskId: 'other-task' }, { source: 'codex' as const },
   ])('never reuses an unrelated conversation: %j', (extra) => {
     expect(findScheduledConversation({ ...task, conversationId: 'foreign' }, [chat('foreign', extra)])).toBeUndefined()
     expect(findScheduledConversation(task, [chat('foreign', extra)])).toBeUndefined()

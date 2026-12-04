@@ -11,7 +11,7 @@ if (args.includes('--version')) {
   process.exit(0)
 }
 if (args[0] === 'auth' && args[1] === 'status') {
-  console.log(JSON.stringify({ version: 1, state: 'signed_in' }))
+  console.log(JSON.stringify({ version: 1, state: 'not_configured' }))
   process.exit(0)
 }
 if (args[0] === 'model' && args[1] === 'list') {

@@ -398,10 +398,13 @@ export class WorkspaceMemoryStore {
     this.database.prepare('UPDATE conversation_index SET workspace_name = ? WHERE workspace_id = ?').run(name, workspaceId)
   }
 
-  searchConversations(query: string, workspaceId: string | null): ConversationSearchResult[] {
+  searchConversations(query: string, workspaceId: string | null, visibleIds?: string[]): ConversationSearchResult[] {
     const match = ftsQuery(query)
-    const scope = workspaceId ? 'AND conversation_index.workspace_id = ?' : ''
-    const parameters = workspaceId ? [workspaceId] : []
+    const scope = [
+      workspaceId ? 'AND conversation_index.workspace_id = ?' : '',
+      visibleIds ? 'AND conversation_index.conversation_id IN (SELECT value FROM json_each(?))' : '',
+    ].join(' ')
+    const parameters = [...(workspaceId ? [workspaceId] : []), ...(visibleIds ? [JSON.stringify(visibleIds)] : [])]
     let rows: Array<ConversationRow & { content: string; rank?: number }>
     if (match) {
       rows = this.database.prepare(`

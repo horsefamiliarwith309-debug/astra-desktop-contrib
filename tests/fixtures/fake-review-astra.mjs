@@ -9,7 +9,7 @@ if (args.includes('--version')) {
   process.exit(0)
 }
 if (args[0] === 'auth' && args[1] === 'status') {
-  console.log(JSON.stringify({ version: 1, state: 'signed_in' }))
+  console.log(JSON.stringify({ version: 1, state: 'not_configured' }))
   process.exit(0)
 }
 if (args[0] === 'model' && args[1] === 'list') {
@@ -17,8 +17,11 @@ if (args[0] === 'model' && args[1] === 'list') {
   process.exit(0)
 }
 if (args[0] === 'work' && args[1] === 'start') {
-  process.stderr.write('Work work-review-1 · branch branch-review-1\n')
-  setTimeout(() => process.exit(0), 60_000)
+  const fast = args.includes('[exit-immediately]')
+  process.stderr.write(`Work ${fast ? 'work-review-fast' : 'work-review-1'} · branch branch-review-1\n`)
+  if (fast) process.exit(0)
+  await new Promise((resolve) => setTimeout(resolve, 60_000))
+  process.exit(0)
 } else if (args[0] === 'work' && args[1] === 'show') {
   console.log(JSON.stringify({
     work: { overview: { work_id: 'work-review-1', goal: { goal: 'Hold work for removal guard' }, delivery_branch: { branch_id: 'branch-review-1' }, delivery: { status: 'verification_required' } } },

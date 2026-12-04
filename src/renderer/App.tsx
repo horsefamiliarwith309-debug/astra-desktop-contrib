@@ -61,7 +61,7 @@ import {
 import zhCN from 'antd/locale/zh_CN'
 import { MAX_FILE_ATTACHMENTS } from '@shared/constants'
 import { classifyFile, FILE_ACCEPT, formatFileSize, maxBytesForFile } from '@shared/files'
-import type { AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, Workspace, WorkspaceMetadataPatch } from '@shared/types'
+import type { AuthInfo, AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMetadataPatch } from '@shared/types'
 import { conversationTargetKey, VISIBLE_PERMISSION_MODES } from '@shared/types'
 import { conversationModel } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance, resolveThemeMode, type AppearancePreferences, type ResolvedThemeMode } from '@shared/appearance'
@@ -89,6 +89,7 @@ import { CollaborationCenter } from './CollaborationCenter'
 import { FileAccessControl } from './FileAccessControl'
 import { BuildFossil, WycccMoment, WycccObservatory } from './WycccSecrets'
 import { isWycccQuery, nextClickTimes, useWycccSecrets } from './wyccc-secrets'
+import { UpdateSettings } from './UpdateSettings'
 import { acceptSnapshot, applyMessageDelta } from './streamed-messages'
 import { MemoryCenter } from './MemoryCenter'
 import { NotificationButton, NotificationSettings } from './NotificationCenter'
@@ -173,7 +174,7 @@ async function readAttachment(file: File): Promise<FileAttachmentInput> {
 
 type WorkspaceAction = 'pin' | 'rename' | 'appearance' | 'open' | 'archive' | 'remove'
 
-const WORKSPACE_CONVERSATION_PREVIEW_COUNT = 5
+const WORKSPACE_CONVERSATION_PREVIEW_COUNT = 15
 
 type SidebarDisplayGroup = {
   key: string
@@ -185,6 +186,23 @@ type SidebarDisplayGroup = {
   collapsed?: boolean
   showAll?: boolean
 }
+
+const authLabels: Record<AuthInfo['state'], string> = {
+  checking: '正在检查 Astra CLI',
+  no_cli: '未找到 Astra CLI',
+  not_configured: '尚未登录 MOI',
+  signed_out: '已退出本机 MOI',
+  authorizing: '请在浏览器中完成登录',
+  signing_out: '正在退出本机 MOI',
+  signed_in: '已登录 MOI',
+  refresh_in_progress: '正在刷新 MOI 凭证',
+  reauthentication_required: '需要重新登录 MOI',
+  error: '无法读取 MOI 登录状态',
+}
+
+const moiLoginAvailable = (state: AuthInfo['state']) => (
+  state === 'not_configured' || state === 'signed_out' || state === 'reauthentication_required' || state === 'error'
+)
 
 function Sidebar({
   snapshot,
@@ -205,6 +223,11 @@ function Sidebar({
   onOpenWork,
   onOpenScheduled,
   onSettings,
+  onMoiLogin,
+  onMoiLogout,
+  update,
+  updating,
+  onUpdate,
   onCollapse,
   onClose,
   onLogo,
@@ -238,6 +261,11 @@ function Sidebar({
   onOpenWork: () => void
   onOpenScheduled: () => void
   onSettings: () => void
+  onMoiLogin: () => void
+  onMoiLogout: () => void
+  update?: UpdateSnapshot
+  updating: boolean
+  onUpdate: () => void
   onCollapse: () => void
   onClose?: () => void
   onLogo: () => void
@@ -258,7 +286,7 @@ function Sidebar({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [openWorkspaceMenuId, setOpenWorkspaceMenuId] = useState<string | null>(null)
   const [collapsedWorkspaceIds, setCollapsedWorkspaceIds] = useState<Set<string>>(new Set())
-  const [expandedWorkspaceIds, setExpandedWorkspaceIds] = useState<Set<string>>(new Set())
+  const [workspacePageSizes, setWorkspacePageSizes] = useState<Record<string, number>>({})
   const [recentCollapsed, setRecentCollapsed] = useState(false)
   const [searchIds, setSearchIds] = useState<Set<string> | null>(null)
   useEffect(() => {
@@ -303,7 +331,8 @@ function Sidebar({
       ...snapshot.workspaces.map((workspace) => {
         const allItems = buildWorkspaceConversationItems(conversations, workspace.id)
         const collapsed = !batchMode && collapsedWorkspaceIds.has(workspace.id)
-        const showAll = batchMode || expandedWorkspaceIds.has(workspace.id)
+        const visibleCount = workspacePageSizes[workspace.id] || WORKSPACE_CONVERSATION_PREVIEW_COUNT
+        const showAll = batchMode || visibleCount >= allItems.length
         return {
           key: `workspace:${workspace.id}`,
           label: workspace.name,
@@ -311,7 +340,7 @@ function Sidebar({
           totalItems: allItems.length,
           collapsed,
           showAll,
-          items: collapsed ? [] : showAll ? allItems : allItems.slice(0, WORKSPACE_CONVERSATION_PREVIEW_COUNT),
+          items: collapsed ? [] : showAll ? allItems : allItems.slice(0, visibleCount),
         }
       }),
       ...(recentItems.length > 0 ? [recentGroup] : []),
@@ -320,6 +349,11 @@ function Sidebar({
   const displayedIds = displayGroups.flatMap((group) => group.items.map((conversation) => conversation.id))
   const selected = new Set(selectedIds)
   const workspaceNames = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace.name]))
+  const restoreMenuFocus = (selector: string) => {
+    window.requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.querySelector<HTMLButtonElement>(selector)?.focus()
+    })
+  }
   const toggleSelection = (id: string) => {
     onSelectionChange(selected.has(id) ? selectedIds.filter((item) => item !== id) : [...selectedIds, id])
   }
@@ -367,22 +401,11 @@ function Sidebar({
       { key: 'archive', label: '归档工作区内会话', icon: <InboxOutlined />, disabled: running || !hasActiveConversations },
       { key: 'remove', label: '移除工作区', icon: <DeleteOutlined />, danger: true, disabled: running || snapshot.workspaces.length <= 1 },
     ]
-    return (
-      <Dropdown
-        open={openWorkspaceMenuId === workspace.id}
-        onOpenChange={(open) => setOpenWorkspaceMenuId(open ? workspace.id : null)}
-        trigger={['contextMenu']}
-        placement="bottomLeft"
-        classNames={{ root: `workspace-menu-overlay workspace-menu-${workspace.id}` }}
-        menu={{ items: menuItems, onClick: ({ key }) => {
-          setOpenWorkspaceMenuId(null)
-          onWorkspaceAction(workspace, key as WorkspaceAction)
-        } }}
-      >
+    const header = (
         <div
           className={`workspace-group-header ${active ? 'active' : ''} ${openWorkspaceMenuId === workspace.id ? 'menu-open' : ''}`}
           data-workspace-id={workspace.id}
-          onContextMenu={(event) => { event.preventDefault(); setOpenWorkspaceMenuId(workspace.id) }}
+          onContextMenu={(event) => { event.preventDefault(); setOpenMenuId(null); setOpenWorkspaceMenuId(workspace.id) }}
         >
           <Tooltip title={<span><strong>{workspace.name}</strong><br />{unavailable ? '目录不可用 · ' : ''}{workspace.path}</span>}>
             <Button
@@ -394,7 +417,7 @@ function Sidebar({
               onKeyDown={(event) => {
                 if (event.shiftKey && event.key === 'F10') {
                   event.preventDefault()
-                  setOpenWorkspaceMenuId(workspace.id)
+                  setOpenMenuId(null); setOpenWorkspaceMenuId(workspace.id)
                 }
               }}
               className="workspace-group-select"
@@ -414,7 +437,7 @@ function Sidebar({
             aria-haspopup="menu"
             aria-expanded={openWorkspaceMenuId === workspace.id}
             className="workspace-group-menu-button"
-            onClick={() => setOpenWorkspaceMenuId(workspace.id)}
+            onClick={() => { setOpenMenuId(null); setOpenWorkspaceMenuId(workspace.id) }}
           />
           <Button
             type="text"
@@ -423,9 +446,25 @@ function Sidebar({
             aria-label={`${collapsed ? '展开' : '收起'}工作区 ${workspace.name}`}
             aria-expanded={!collapsed}
             className="workspace-group-toggle"
-            onClick={() => toggleWorkspaceSet(setCollapsedWorkspaceIds, workspace.id)}
+            onClick={() => { toggleWorkspaceSet(setCollapsedWorkspaceIds, workspace.id); setWorkspacePageSizes((current) => ({ ...current, [workspace.id]: WORKSPACE_CONVERSATION_PREVIEW_COUNT })) }}
           />
         </div>
+    )
+    if (openWorkspaceMenuId !== workspace.id) return header
+    return (
+      <Dropdown
+        autoFocus
+        open={openWorkspaceMenuId === workspace.id}
+        onOpenChange={(open) => { if (open) setOpenMenuId(null); else restoreMenuFocus(`[data-workspace-id="${CSS.escape(workspace.id)}"] .workspace-group-menu-button`); setOpenWorkspaceMenuId((current) => open ? workspace.id : current === workspace.id ? null : current) }}
+        trigger={['contextMenu']}
+        placement="bottomLeft"
+        classNames={{ root: `workspace-menu-overlay workspace-menu-${workspace.id}` }}
+        menu={{ items: menuItems, onClick: ({ key }) => {
+          setOpenWorkspaceMenuId(null)
+          onWorkspaceAction(workspace, key as WorkspaceAction)
+        } }}
+      >
+        {header}
       </Dropdown>
     )
   }
@@ -503,8 +542,9 @@ function Sidebar({
             {group.items.map((conversation) => {
               const branchDepth = group.workspace ? conversationBranchDepth(conversation, conversationById) : 0
               const parent = conversation.parentId ? conversationById.get(conversation.parentId) : undefined
+              const menuId = `${group.key}:${conversation.id}`
               const isRunning = snapshot.runningConversationIds.includes(conversation.id)
-              const rowClassName = `conversation-item branch-depth-${branchDepth} ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === conversation.id ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
+              const rowClassName = `conversation-item branch-depth-${branchDepth} ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === menuId ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
               const menuItems: MenuProps['items'] = [
                 { key: 'rename', label: '重命名', icon: <EditOutlined /> },
                 { key: 'batch', label: batchMode ? '退出批量操作' : '批量操作', icon: <CheckSquareOutlined /> },
@@ -527,8 +567,8 @@ function Sidebar({
                 { type: 'divider' },
                 conversation.archivedAt
                   ? { key: 'restore-main', label: '恢复归档', icon: <RollbackOutlined /> }
-                  : { key: 'archive', label: '归档', icon: <InboxOutlined />, disabled: isRunning },
-                { key: 'delete', label: '永久删除', icon: <DeleteOutlined />, danger: true, disabled: isRunning },
+                  : { key: 'archive', label: isRunning ? '归档（请先停止任务）' : '归档', icon: <InboxOutlined />, disabled: isRunning },
+                { key: 'delete', label: isRunning ? '永久删除（请先停止任务）' : '永久删除', icon: <DeleteOutlined />, danger: true, disabled: isRunning },
               ]
               const content = (
                 <>
@@ -550,17 +590,20 @@ function Sidebar({
                   )}
                   </button>
                   {conversation.unread && <span className="conversation-unread-dot" aria-label="未读" />}
-                  {isRunning && <LoadingOutlined className="conversation-running" spin title="运行中" aria-label="运行中" />}
-                  {!batchMode && <Button type="text" size="small" icon={<MoreOutlined />} aria-label={`会话菜单 ${conversation.title}`} className="conversation-menu-button" onClick={(event) => { event.stopPropagation(); setOpenMenuId(conversation.id) }} />}
+                  {isRunning && <LoadingOutlined className="conversation-running" spin title={snapshot.reconnectingConversations?.some((item) => item.conversationId === conversation.id) ? '正在重连' : '运行中'} aria-label={snapshot.reconnectingConversations?.some((item) => item.conversationId === conversation.id) ? '正在重连' : '运行中'} />}
+                  {!batchMode && <Button type="text" size="small" icon={<MoreOutlined />} aria-label={`会话菜单 ${conversation.title}`} aria-haspopup="menu" aria-expanded={openMenuId === menuId} className="conversation-menu-button" onClick={(event) => { event.stopPropagation(); setOpenWorkspaceMenuId(null); setOpenMenuId(menuId) }} />}
                   <time>{timeLabel(conversation.updatedAt)}</time>
                 </>
               )
               if (batchMode) return <div key={conversation.id} className={rowClassName}>{content}</div>
+              const row = <div key={conversation.id} className={rowClassName} data-conversation-id={conversation.id} data-menu-id={menuId} data-parent-conversation-id={branchDepth ? conversation.parentId : undefined} onContextMenu={(event) => { event.preventDefault(); setOpenWorkspaceMenuId(null); setOpenMenuId(menuId) }}>{content}</div>
+              if (openMenuId !== menuId) return row
               return (
                 <Dropdown
                   key={conversation.id}
-                  open={openMenuId === conversation.id}
-                  onOpenChange={(open) => setOpenMenuId(open ? conversation.id : null)}
+                  autoFocus
+                  open={openMenuId === menuId}
+                  onOpenChange={(open) => { if (open) setOpenWorkspaceMenuId(null); else restoreMenuFocus(`[data-menu-id="${CSS.escape(menuId)}"] .conversation-menu-button`); setOpenMenuId((current) => open ? menuId : current === menuId ? null : current) }}
                   trigger={['contextMenu']}
                   classNames={{ root: 'conversation-menu-overlay' }}
                   menu={{ items: menuItems, onClick: ({ key }) => {
@@ -580,7 +623,7 @@ function Sidebar({
                     else if (key === 'delete') onDelete([conversation.id])
                   } }}
                 >
-                  <div className={rowClassName} data-conversation-id={conversation.id} data-parent-conversation-id={branchDepth ? conversation.parentId : undefined} onContextMenu={(event) => { event.preventDefault(); setOpenMenuId(conversation.id) }}>{content}</div>
+                  {row}
                 </Dropdown>
               )
             })}
@@ -588,9 +631,12 @@ function Sidebar({
               <div className="workspace-conversation-empty">暂无会话</div>
             )}
             {group.workspace && !group.collapsed && !batchMode && (group.totalItems || 0) > WORKSPACE_CONVERSATION_PREVIEW_COUNT && (
-              <button type="button" className="workspace-show-more" onClick={() => toggleWorkspaceSet(setExpandedWorkspaceIds, group.workspace!.id)}>
-                {group.showAll ? '收起' : `展开显示 (${(group.totalItems || 0) - group.items.length})`}
-              </button>
+              <Button type="text" className="workspace-show-more" onClick={() => setWorkspacePageSizes((current) => ({
+                ...current,
+                [group.workspace!.id]: group.showAll ? WORKSPACE_CONVERSATION_PREVIEW_COUNT : group.items.length + WORKSPACE_CONVERSATION_PREVIEW_COUNT,
+              }))}>
+                {group.showAll ? '收起到前 15 条' : `展示更多（还有 ${(group.totalItems || 0) - group.items.length} 条）`}
+              </Button>
             )}
           </section>
         ))}
@@ -603,11 +649,45 @@ function Sidebar({
         )}
       </nav>
       <div className="sidebar-footer">
-        <button type="button" className="account-row" onClick={onSettings}>
-          <span className={`account-dot ${snapshot.auth.signedIn ? 'online' : ''}`} />
-          <span>{snapshot.auth.signedIn ? 'Astra 已连接' : '需要登录'}</span>
-          <SettingOutlined />
-        </button>
+        {snapshot.auth.state === 'signed_in' ? (
+          <Dropdown trigger={['click']} placement="topLeft" menu={{
+            items: [
+              { key: 'switch', label: '切换 MOI 账号', onClick: onMoiLogin },
+              { key: 'settings', label: '连接设置', onClick: onSettings },
+              { key: 'logout', label: '退出本机 MOI 登录', danger: true, onClick: onMoiLogout },
+            ],
+          }}>
+            <button type="button" className="account-row" aria-label="MOI 账号菜单" title={snapshot.auth.session?.subject}>
+              <span className="account-dot online" />
+              <span>{snapshot.auth.session?.subject}</span>
+              <DownOutlined />
+            </button>
+          </Dropdown>
+        ) : (
+          <button type="button" className="account-row" onClick={moiLoginAvailable(snapshot.auth.state) ? onMoiLogin : onSettings}>
+            <span className="account-dot" />
+            <span>{moiLoginAvailable(snapshot.auth.state) ? '登录并连接' : authLabels[snapshot.auth.state]}</span>
+            <SettingOutlined />
+          </button>
+        )}
+        <div className="version-row desktop-version-row">
+          <span>Astra Desktop {snapshot.build?.appVersion || update?.currentVersion}</span>
+          {update && (update.canDownload || update.canInstall || updating) && (
+            <Tooltip title={updating ? '正在下载并准备更新' : `升级至 ${update.availableVersion}`}>
+              <Button
+                className="sidebar-update-hint"
+                type="text"
+                size="small"
+                icon={<DownloadOutlined />}
+                loading={updating}
+                aria-label={updating ? '正在升级' : `升级至 ${update.availableVersion}`}
+                onClick={onUpdate}
+              >
+                {updating ? (update.progress ? `${Math.floor(update.progress.percent)}%` : '升级中') : '升级'}
+              </Button>
+            </Tooltip>
+          )}
+        </div>
         <div className="version-row">Astra CLI {snapshot.astraVersion || '检测中'}</div>
       </div>
     </aside>
@@ -823,6 +903,15 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({})
   const [sendingScopes, setSendingScopes] = useState<Set<string>>(() => new Set())
   const submittingRef = useRef(new Set<string>())
+  const [updateState, setUpdateState] = useState<UpdateSnapshot>()
+  const [updateBusy, setUpdateBusy] = useState(false)
+  const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false)
+  const [updateActionError, setUpdateActionError] = useState('')
+  const [updateRestarting, setUpdateRestarting] = useState(false)
+  const updateClick = useRef(false)
+  const updateHandoff = useRef(false)
+  const composerDirty = useRef(false)
+  const attachmentReads = useRef(0)
   const [error, setError] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [workspaceCreatorOpen, setWorkspaceCreatorOpen] = useState(false)
@@ -884,6 +973,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const followLatestRef = useRef(true)
   const documentRequestRef = useRef(0)
+  const accountRevisionRef = useRef(0)
   const inputRef = useRef<ComponentRef<typeof Input.TextArea>>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const logoClickTimes = useRef<number[]>([])
@@ -898,8 +988,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     }
   }, [])
 
+  useEffect(() => window.astraDesktop.onUpdateState(setUpdateState), [])
+
   useEffect(() => {
-    const unsubscribe = window.astraDesktop.onSnapshot((next) => setSnapshot((current) => acceptSnapshot(current, next)))
+    const unsubscribe = window.astraDesktop.onSnapshot((next) => {
+      accountRevisionRef.current = Math.max(accountRevisionRef.current, next.authRevision)
+      setSnapshot((current) => acceptSnapshot(current, next))
+    })
     const unsubscribeEvents = window.astraDesktop.onEvent((event) => {
       if (event.messageDelta) setSnapshot((current) => applyMessageDelta(current, event))
     })
@@ -938,6 +1033,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     secrets.celebrateHandshake()
   }, [snapshot, secrets.celebrateHandshake])
 
+  useEffect(() => {
+    if (snapshot?.auth.state !== 'refresh_in_progress') return
+    const timer = window.setInterval(() => void window.astraDesktop.refreshAuth(), 3_000)
+    return () => window.clearInterval(timer)
+  }, [snapshot?.auth.state])
+
   const conversation = snapshot?.conversations.find((item) => item.id === snapshot.settings.activeConversationId) || null
   const codexHistoryOnly = conversation?.source === 'codex' && conversation.resumeUnavailable
   const conversationReadOnly = codexHistoryOnly || Boolean(conversation?.snapshotReadError)
@@ -946,9 +1047,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   ))
   const queuedMessages = conversation?.messages.filter((message) => message.role === 'user' && message.status === 'queued') || []
   const running = snapshot?.runningConversationIds.includes(conversation?.id || '') || false
-  const authWaiting = snapshot?.auth.loginState === 'waiting'
-  const authFailed = snapshot?.auth.loginState === 'error'
-  const loginLabel = authWaiting ? '等待授权' : authFailed ? '重新登录' : '登录并连接'
+  const reconnecting = snapshot?.reconnectingConversations?.find((item) => item.conversationId === conversation?.id)
   const approval = snapshot?.approvals.find((item) => item.conversationId === conversation?.id) || null
   const scheduledApproval = snapshot?.approvals.find((item) => item.scheduledRunId && (view !== 'chat' || item.conversationId !== conversation?.id)) || null
   const activeWorkspace = snapshot?.workspaces.find((item) => item.id === snapshot?.settings.activeWorkspaceId)
@@ -961,6 +1060,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const composerKey = conversationTargetKey(conversationTarget)
   const { text: draft, files: pendingFiles } = drafts[composerKey] || EMPTY_COMPOSER
   const sending = sendingScopes.has(composerKey)
+  composerDirty.current = Object.values(drafts).some((entry) => Boolean(entry.text || entry.files.length))
+    || sendingScopes.size > 0 || Boolean(queuedEditValue || messageEditValue)
   const updateDraft = useCallback((update: (current: ComposerDraft) => ComposerDraft) => {
     setDrafts((current) => {
       const next = update(current[composerKey] || EMPTY_COMPOSER)
@@ -1008,6 +1109,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     setSelectedIds((current) => current.filter((id) => conversations.some((conversation) => conversation.id === id)))
   }, [conversations])
 
+
+  useEffect(() => {
+    setDrafts({})
+    setAstraImportOpen(false)
+    setQueuedEditTarget(null)
+    setQueuedEditValue('')
+    setMessageEditTarget(null)
+    setMessageEditValue('')
+    setDispatchTarget(null)
+    setReferenceOpen(false)
+    setContextOpen(false)
+    setRenameTarget(null)
+    setGroupTarget(null)
+    setNotificationTarget(null)
+    setPaletteSearch([])
+    setError('')
+    documentRequestRef.current += 1
+    setDocumentPreview(null)
+    setDocumentLoading(false)
+    setDocumentError('')
+    setBrowserOpen(false)
+  }, [snapshot?.authRevision])
 
   const handleChatScroll = useCallback(() => {
     const element = scrollRef.current
@@ -1190,7 +1313,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const deleteConversations = useCallback((ids: string[]) => {
     modal.confirm({
       title: `永久删除 ${ids.length} 个会话？`,
-      content: '只删除 Astra Desktop 内的记录、快照和未共享附件，并阻止再次导入；不会修改 Codex 或 Astra 来源数据。',
+      content: `将永久删除：${(snapshot?.conversations || []).filter((item) => ids.includes(item.id)).map((item) => item.title).join('、')}。只删除 Astra Desktop 内的记录、快照和未共享附件，并阻止再次导入；不会修改 Codex 或 Astra 来源数据。`,
       okText: '永久删除',
       cancelText: '取消',
       okButtonProps: { danger: true },
@@ -1200,7 +1323,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
         return execute(() => window.astraDesktop.deleteConversations(ids), `已永久删除 ${ids.length} 个会话`)
       },
     })
-  }, [execute, modal])
+  }, [execute, modal, snapshot?.conversations])
 
   const startSideTask = useCallback((id: string) => {
     void execute(async () => {
@@ -1438,6 +1561,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (updateHandoff.current) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'n') {
         event.preventDefault()
         newConversation()
@@ -1628,25 +1752,35 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   }, [])
 
   async function addFiles(files: File[]) {
-    if (files.length === 0) return
+    if (files.length === 0 || updateHandoff.current) return
     const available = MAX_FILE_ATTACHMENTS - pendingFiles.length
     if (available <= 0) {
       message.warning('每条消息最多添加 4 个文件。')
       return
     }
     if (files.length > available) message.warning(`每条消息最多添加 4 个文件，已忽略多余文件。`)
+    const revision = accountRevisionRef.current
+    attachmentReads.current += 1
     const results = await Promise.allSettled(files.slice(0, available).map(readAttachment))
+    attachmentReads.current -= 1
+    if (revision !== accountRevisionRef.current) return
     const accepted = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
-    if (accepted.length) setPendingFiles((current) => [...current, ...accepted].slice(0, MAX_FILE_ATTACHMENTS))
+    if (accepted.length) {
+      composerDirty.current = true
+      setPendingFiles((current) => [...current, ...accepted].slice(0, MAX_FILE_ATTACHMENTS))
+    }
     const rejected = results.find((result) => result.status === 'rejected')
     if (rejected?.status === 'rejected') message.error(rejected.reason instanceof Error ? rejected.reason.message : String(rejected.reason))
   }
 
   async function submit(mode: SendMessageMode = 'steer') {
+    if (updateHandoff.current) return
     const text = draft.trim()
     if (conversationReadOnly || (!text && pendingFiles.length === 0) || submittingRef.current.has(composerKey) || checkpointBusy) return
     const files = pendingFiles
+    const revision = accountRevisionRef.current
     const restoreDraft = () => {
+      if (revision !== accountRevisionRef.current) return
       updateDraft((current) => ({
         text: [draft, current.text].filter(Boolean).join('\n'),
         files: [...files, ...current.files].slice(0, MAX_FILE_ATTACHMENTS),
@@ -1659,7 +1793,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     inputRef.current?.focus()
     let failure: string | undefined
     try {
-      const result = await window.astraDesktop.sendMessage(text, files, conversationTarget, mode)
+      const result = await window.astraDesktop.sendMessage(text, files, conversationTarget, mode, snapshot?.authRevision)
       if (!result.ok) {
         if (!result.recorded) restoreDraft()
         failure = result.error
@@ -1674,6 +1808,41 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     if (failure) {
       setError(failure)
       message.error(failure)
+    }
+  }
+
+  const update = updateState ?? snapshot?.update
+
+  function requestUpdate() {
+    if (!update || updateClick.current || !(update.canInstall || update.canDownload)) return
+    setNavigationOpen(false)
+    setSettingsOpen(false)
+    setUpdateConfirmOpen(true)
+  }
+
+  async function updateAndRestart() {
+    if (!update || updateClick.current || !(update.canInstall || update.canDownload)) return
+    updateClick.current = true
+    setUpdateConfirmOpen(false)
+    setUpdateActionError('')
+    setUpdateBusy(true)
+    try {
+      if (!update.canInstall) {
+        const downloaded = await window.astraDesktop.downloadUpdate()
+        if (!downloaded.canInstall) throw new Error(downloaded.error || '下载未返回可安装的更新包。')
+      }
+      if (composerDirty.current || attachmentReads.current) {
+        throw new Error('更新已下载。请先处理未发送的消息或附件，再更新并重启。')
+      }
+      updateHandoff.current = true
+      setUpdateRestarting(true)
+      await window.astraDesktop.installUpdate()
+    } catch (error) {
+      setUpdateActionError(error instanceof Error ? error.message : String(error))
+      updateHandoff.current = false
+      setUpdateRestarting(false)
+      updateClick.current = false
+      setUpdateBusy(false)
     }
   }
 
@@ -1784,6 +1953,33 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
       setWorkspaceMetadataBusy(false)
     })
   }
+  const { auth } = snapshot
+  const authBusy = auth.state === 'authorizing' || auth.state === 'signing_out'
+  const startAstraLogin = () => void execute(() => window.astraDesktop.startLogin())
+  const confirmMoiLogout = () => {
+    setSettingsOpen(false)
+    modal.confirm({
+      title: '退出本机 MOI 登录？',
+      content: 'Astra Desktop 和同一凭证目录下的本机 Astra CLI 都会退出此账号。',
+      okText: '退出本机登录',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: () => execute(async () => {
+        const result = await window.astraDesktop.logoutMoi()
+        if (result.operationError || result.state !== 'signed_out') {
+          throw new Error(result.operationError || result.summary || authLabels[result.state])
+        }
+      }),
+    })
+  }
+  const refreshMoiStatus = () => void execute(() => window.astraDesktop.refreshAuth())
+  const astraLoginButton = moiLoginAvailable(auth.state) || auth.state === 'authorizing'
+    ? (
+      <Button type="primary" icon={<LinkOutlined />} loading={auth.state === 'authorizing'} disabled={authBusy || !snapshot.astraVersion} onClick={startAstraLogin}>
+        {auth.state === 'authorizing' ? '等待授权' : auth.state === 'error' ? '重新登录' : '登录并连接'}
+      </Button>
+    )
+    : undefined
   const sidebarProps = {
     snapshot,
     activeWorkspace,
@@ -1810,6 +2006,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     onOpenWork: openWorkView,
     onOpenScheduled: openScheduledView,
     onSettings: () => setSettingsOpen(true),
+    onMoiLogin: startAstraLogin,
+    onMoiLogout: confirmMoiLogout,
+    update,
+    updating: updateBusy,
+    onUpdate: requestUpdate,
     onCollapse: () => setConversationPanelOpen(false),
     onToggleBatch: toggleBatch,
     onSelectionChange: setSelectedIds,
@@ -1831,17 +2032,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   }
 
   return (
-    <div className="desktop-shell">
+    <div className="desktop-shell" inert={updateRestarting || undefined}>
       <div className={`desktop-navigation ${conversationPanelOpen ? '' : 'is-collapsed'}`}>
         <div className="desktop-sidebar"><Sidebar {...sidebarProps} /></div>
       </div>
       <main className="main-panel">
+        {update && (updateActionError || update.error || update.restartError) && (
+          <Alert
+            className="update-banner"
+            showIcon
+            type={updateActionError || update.error || update.restartError ? 'error' : 'info'}
+            title={updateRestarting ? '正在准备更新并重启' : update.restartError ? '上次更新失败' : update.availableVersion ? `Astra Desktop ${update.availableVersion} 可更新` : '检查更新失败'}
+            description={updateActionError || update.restartError || update.error}
+            action={(update.canDownload || update.canInstall || updateBusy)
+              && <Button type="primary" loading={updateBusy} onClick={requestUpdate}>更新并重启</Button>}
+          />
+        )}
         {view === 'scheduled' ? (
-          <ScheduledTasksCenter snapshot={snapshot} onBack={() => setView('chat')} onRefreshSnapshot={refresh} />
+          <ScheduledTasksCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')} onRefreshSnapshot={refresh} />
         ) : view === 'work' ? (
-          <WorkCenter snapshot={snapshot} onBack={() => setView('chat')} onRefreshSnapshot={refresh} />
+          <WorkCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')} onRefreshSnapshot={refresh} />
         ) : view === 'memory' ? (
-          <MemoryCenter snapshot={snapshot} onBack={() => setView('chat')} />
+          <MemoryCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')} />
         ) : view === 'imports' ? (
           <DataImportView
             snapshot={snapshot}
@@ -1886,6 +2098,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           />
         ) : view === 'collaboration' ? (
           <CollaborationCenter
+            key={`collaboration:${snapshot.authRevision}`}
             snapshot={snapshot}
             onBack={() => setView('chat')}
             onRefresh={refresh}
@@ -1896,12 +2109,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           />
         ) : view === 'capabilities' ? (
           <CapabilityCenter
+            key={`capabilities:${snapshot.authRevision}`}
             snapshot={snapshot}
             onBack={() => setView('chat')}
             onRefreshSnapshot={refresh}
           />
         ) : view === 'usage' ? (
           <UsageDashboard
+            key={`usage:${snapshot.authRevision}`}
             snapshot={snapshot}
             onBack={() => setView('chat')}
             onRefresh={refresh}
@@ -1981,31 +2196,23 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           </div>
         </header>
 
-        {!snapshot.auth.signedIn && (
+        {(auth.state !== 'signed_in' || auth.operationError) && (
           <Alert
             className="connection-alert"
-            type={authFailed ? 'error' : 'warning'}
+            type={auth.state === 'error' || auth.operationError ? 'error' : authBusy || auth.state === 'refresh_in_progress' ? 'info' : 'warning'}
             showIcon
-            title={authWaiting ? '等待浏览器授权' : authFailed ? 'Astra 登录未完成' : 'Astra 尚未连接'}
-            description={snapshot.auth.summary}
-            action={(
-              <div className="connection-actions">
-                <Button
-                  type="primary"
-                  size="small"
-                  icon={<LinkOutlined />}
-                  loading={authWaiting}
-                  disabled={authWaiting || !snapshot.astraVersion}
-                  onClick={() => void execute(() => window.astraDesktop.startLogin())}
-                >
-                  {loginLabel}
-                </Button>
-                {!authWaiting && <Button className="connection-recheck" size="small" onClick={() => void execute(() => window.astraDesktop.refreshAuth(), '登录状态已刷新')}>重新检查</Button>}
-              </div>
-            )}
+            title={authLabels[auth.state]}
+            description={auth.operationError || auth.summary}
+            action={astraLoginButton || (auth.state === 'no_cli' || auth.state === 'refresh_in_progress'
+              ? <Button onClick={refreshMoiStatus}>重新检查</Button> : undefined)}
           />
         )}
         {error && <Alert className="error-alert" type="error" showIcon closable={{ onClose: () => setError('') }} title="操作失败" description={error} />}
+        {Boolean(snapshot.unclaimedConversationCount) && (
+          <Alert className="readonly-alert" type="info" showIcon title={`发现 ${snapshot.unclaimedConversationCount} 个升级前的本地会话`}
+            description="原有记录仍保存在本机。请确认要恢复的会话并关联当前账号，即可继续查看和使用。"
+            action={<Button onClick={() => setAstraImportOpen(true)}>恢复历史会话</Button>} />
+        )}
         <AutomationBar
           state={automation}
           busy={automationBusy}
@@ -2071,7 +2278,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                 />
                 )
               })}
-              {running && !approval && snapshot.quietConversationIds?.includes(conversation.id) && (
+              {reconnecting && (
+                <Alert className="turn-reconnect-alert" type="info" showIcon icon={<LoadingOutlined spin />}
+                  title={`连接暂时中断，正在重连 ${reconnecting.attempt}/${reconnecting.maxAttempts}`}
+                  description="正在恢复原任务的状态与输出，不会重复发送你的指令。你也可以停止任务。" />
+              )}
+              {running && !reconnecting && !approval && snapshot.quietConversationIds?.includes(conversation.id) && (
                 <Alert type="info" showIcon title="Astra 暂时没有新输出，任务仍在运行。你可以继续等待，或手动停止任务。" />
               )}
               {approval && <ApprovalCard approval={approval} busy={approvalBusy} onRespond={(decision) => {
@@ -2100,7 +2312,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
               </div>
               <div className="welcome-hint"><KeyOutlined /> Enter 发送 · Shift + Enter 换行 · 支持粘贴图片与拖拽文件 · ⌘N 新建会话</div>
             </div>
-            {activeWorkspace && <WorkspaceBriefingPanel workspaceId={activeWorkspace.id} compact />}
+            {activeWorkspace && <WorkspaceBriefingPanel key={`${snapshot.authRevision}:${activeWorkspace.id}`} workspaceId={activeWorkspace.id} compact />}
             </div>
           )}
         </div>
@@ -2303,6 +2515,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
         )}
         {view === 'chat' && (
           <ContextDrawer
+            key={`context:${snapshot.authRevision}`}
             open={contextOpen}
             onClose={() => setContextOpen(false)}
             conversation={conversation}
@@ -2330,6 +2543,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
       </main>
 
       <AstraImportModal
+        key={`astra-history:${snapshot.authRevision}`}
+        authRevision={snapshot.authRevision}
         open={astraImportOpen}
         onClose={() => setAstraImportOpen(false)}
         onImported={(result) => {
@@ -2340,6 +2555,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
 
       {activeWorkspace && (
         <ConversationReferenceModal
+          key={`references:${snapshot.authRevision}`}
           open={referenceOpen}
           workspace={activeWorkspace}
           currentConversationId={conversation?.id || ''}
@@ -2572,6 +2788,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
       </Modal>
       )}
 
+      <Modal
+        title="确认升级 Astra Desktop"
+        open={updateConfirmOpen}
+        onCancel={() => setUpdateConfirmOpen(false)}
+        onOk={() => void updateAndRestart()}
+        okText="确认更新并重启"
+        cancelText="暂不更新"
+        okButtonProps={{ disabled: updateBusy || !(update?.canDownload || update?.canInstall) }}
+      >
+        <p>当前版本 {update?.currentVersion} → 新版本 {update?.availableVersion}</p>
+        <p>{update?.canInstall ? '更新包已下载，确认后将安装并重启。' : '确认后将下载更新、验证并重启应用。'}请先完成运行中的任务，保存未发送的消息和附件。</p>
+        {update?.releaseNotes && <div className="update-confirm-notes">{update.releaseNotes}</div>}
+      </Modal>
+
       <Drawer open={navigationOpen} onClose={() => setNavigationOpen(false)} placement="left" size={360} closable={false} className="navigation-drawer">
         <div className="drawer-navigation">
           <Sidebar {...sidebarProps} onClose={() => setNavigationOpen(false)} />
@@ -2642,24 +2872,34 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           </section>
           <section className="settings-section">
             <h3>应用更新</h3>
-            <p className="settings-help">请退出应用，再手动安装发布渠道提供的新版 DMG。</p>
+            {update && (
+              <UpdateSettings
+                value={update}
+                updating={updateBusy}
+                actionError={updateActionError}
+                onCheck={() => window.astraDesktop.checkForUpdates()}
+                onUpdate={requestUpdate}
+              />
+            )}
           </section>
           <section className="settings-section settings-connection">
             <h3>连接</h3>
-            <div className="connection-status"><span className={`account-dot ${snapshot.auth.signedIn ? 'online' : ''}`} /><div><strong>{snapshot.auth.signedIn ? '已登录 MOI' : authWaiting ? '等待浏览器授权' : authFailed ? '登录未完成' : '未登录'}</strong><p>{snapshot.auth.summary}</p></div></div>
+            <div className="connection-status">
+              <span className={`account-dot ${auth.state === 'signed_in' ? 'online' : ''}`} />
+              <div>
+                <strong>{authLabels[auth.state]}</strong>
+                {auth.session && <p>{auth.session.subject}<br />{auth.session.astraUrl}</p>}
+                {auth.summary && <p>{auth.summary}</p>}
+              </div>
+            </div>
+            {auth.operationError && <Alert className="work-alert" type="error" showIcon title={auth.operationError} />}
             <div className="settings-button-row">
-              {!snapshot.auth.signedIn && snapshot.astraVersion && (
-                <Button
-                  type="primary"
-                  icon={<LinkOutlined />}
-                  loading={authWaiting}
-                  disabled={authWaiting || !snapshot.astraVersion}
-                  onClick={() => void execute(() => window.astraDesktop.startLogin())}
-                >
-                  {loginLabel}
-                </Button>
+              {astraLoginButton}
+              <Button icon={<ReloadOutlined />} disabled={authBusy || auth.state === 'checking'} onClick={refreshMoiStatus}>刷新登录状态</Button>
+              {auth.state === 'signed_in' && <Button disabled={authBusy} onClick={startAstraLogin}>切换 MOI 账号</Button>}
+              {auth.session && !authBusy && auth.state !== 'refresh_in_progress' && (
+                <Button danger onClick={confirmMoiLogout}>退出本机 MOI 登录</Button>
               )}
-              <Button icon={<ReloadOutlined />} disabled={authWaiting} onClick={() => void execute(() => window.astraDesktop.refreshAuth(), '登录状态已刷新')}>刷新登录状态</Button>
             </div>
             <button
               type="button"
@@ -2679,6 +2919,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           </section>
           <section className="settings-section">
             <h3>默认模型</h3>
+            {snapshot.modelError && <Alert className="work-alert" type="error" showIcon title="读取模型失败" description={snapshot.modelError} />}
             <Select
               value={snapshot.settings.model}
               disabled={running}

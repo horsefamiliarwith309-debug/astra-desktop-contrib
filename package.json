@@ -1,6 +1,6 @@
 {
   "name": "astra-desktop",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "description": "A native macOS workspace for the local Astra agent CLI",
   "private": true,
   "type": "module",
@@ -13,7 +13,7 @@
     "test": "vitest run",
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder",
-    "postdist": "node scripts/release-manifest.mjs && node scripts/cleanup-release.mjs",
+    "postdist": "node scripts/release-manifest.mjs && node scripts/build-update-feed.mjs && node scripts/cleanup-release.mjs",
     "release:sync": "node scripts/release-sync.mjs",
     "release:verify": "node scripts/release-sync.mjs --verify"
   },
@@ -21,6 +21,7 @@
     "@ant-design/icons": "6.3.4",
     "@iarna/toml": "2.2.5",
     "antd": "6.7.2",
+    "electron-updater": "6.8.11",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
@@ -36,6 +37,7 @@
     "electron": "45.5.0",
     "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
+    "js-yaml": "4.3.2",
     "typescript": "5.9.3",
     "vite": "8.3.8",
     "vitest": "4.0.18"
@@ -50,13 +52,17 @@
       "out/**/*",
       "package.json"
     ],
+    "extraResources": [{ "from": "app-update.yml", "to": "app-update.yml" }],
+    "publish": { "provider": "generic", "url": "https://updates.example.invalid/astra" },
     "asarUnpack": [
       "out/main/desktop-input",
-      "out/main/astra-speech.app/**/*"
+      "out/main/astra-speech.app/**/*",
+      "out/main/update-restart.mjs"
     ],
     "afterSign": "scripts/adhoc-sign.cjs",
     "mac": {
       "category": "public.app-category.developer-tools",
+      "artifactName": "${name}-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",

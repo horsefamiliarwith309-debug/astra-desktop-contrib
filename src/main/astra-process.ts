@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import type { PermissionMode } from '@shared/types'
+import type { MoiSession, PermissionMode } from '@shared/types'
+import { moiCliArgs } from './cli'
 
 interface PendingRequest {
   resolve: (value: Record<string, unknown>) => void
@@ -17,13 +18,14 @@ export class AstraProcess {
   private nextId = 1
   private buffer = ''
   private stderr = ''
+  private stdinError: NodeJS.ErrnoException | undefined
   private starting: Promise<void> | null = null
   readonly executable: string
   readonly cwd: string
   private readonly model: string
   private readonly launcher: Launcher
   private readonly additionalDirectories: readonly string[]
-  private readonly options: { instructionsEnabled?: boolean; environment?: Record<string, string> }
+  private readonly options: { instructionsEnabled?: boolean; moiSession?: MoiSession; environment?: Record<string, string> }
   private readonly environment: Record<string, string>
 
   constructor(
@@ -32,7 +34,7 @@ export class AstraProcess {
     model: string,
     launcher: Launcher = spawn,
     additionalDirectories: readonly string[] = [],
-    options: { instructionsEnabled?: boolean; environment?: Record<string, string> } = {},
+    options: { instructionsEnabled?: boolean; moiSession?: MoiSession; environment?: Record<string, string> } = {},
     environment: Record<string, string> = {},
   ) {
     this.executable = executable
@@ -64,18 +66,34 @@ export class AstraProcess {
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     this.child = child
+    this.stderr = ''
+    this.stdinError = undefined
     child.stdout.setEncoding('utf8')
     child.stderr.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => this.consume(chunk))
     child.stderr.on('data', (chunk: string) => {
-      this.stderr = (this.stderr + chunk).slice(-8_000)
+      this.stderr += chunk
+      if (!this.starting) this.stderr = this.stderr.slice(-8_000)
     })
-    child.on('error', (error) => this.failAll(error))
-    child.on('close', (code) => {
+    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+      if (this.child === child) this.stdinError = error
+    })
+    child.on('error', (error) => {
+      if (this.child === child) this.failAll(error)
+    })
+    // stderr can arrive after 'exit', including the CLI's argument and identity errors.
+    child.on('close', (code, signal) => {
       if (this.child !== child) return
       this.child = null
-      this.failAll(new Error(`Astra exited${code === null ? '' : ` with code ${code}`}.`))
-      this.events.emit('exit')
+      let exit = 'Astra exited'
+      if (code !== null) exit += ` with code ${code}`
+      else if (signal) exit += ` on ${signal}`
+      const diagnostic = this.stderr.trim()
+      const error = new Error(`${exit}.${diagnostic ? `\n${diagnostic}` : ''}`, {
+        cause: { code, signal, stderr: this.stderr, stdinError: this.stdinError },
+      })
+      this.failAll(error)
+      this.events.emit('exit', error)
     })
     await this.request('initialize', {})
   }
@@ -104,7 +122,7 @@ export class AstraProcess {
       clearTimeout(pending.timer)
       if (frame.error) {
         const error = frame.error as { message?: string }
-        pending.reject(new Error(error.message || 'Astra rejected the request.'))
+        pending.reject(new Error(error.message || 'Astra rejected the request.', { cause: frame.error }))
       } else {
         pending.resolve((frame.result as Record<string, unknown>) || {})
       }
@@ -130,11 +148,17 @@ export class AstraProcess {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error(`${method} timed out.`))
+        const detail = this.stdinError ? ` ${this.stdinError.message}` : ''
+        reject(new Error(`${method} timed out.${detail}`, { cause: this.stdinError }))
       }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
-      this.child!.stdin.write(`${JSON.stringify(message)}\n`, (error) => {
-        if (!error) return
+      this.child!.stdin.write(`${JSON.stringify(message)}\n`, (error: NodeJS.ErrnoException | null | undefined) => {
+        if (!error || !this.pending.has(id)) return
+        if (error.code === 'EPIPE' || error.code === 'ERR_STREAM_DESTROYED' || error.code === 'ERR_STREAM_WRITE_AFTER_END') {
+          // An early CLI exit can close stdin before its own diagnostic reaches stderr.
+          this.stdinError = error
+          return
+        }
         clearTimeout(timer)
         this.pending.delete(id)
         reject(error)
@@ -180,9 +204,10 @@ export interface TurnOptions {
 export function serveArgs(
   model: string,
   additionalDirectories: readonly string[] = [],
-  options: { instructionsEnabled?: boolean } = {},
+  options: { instructionsEnabled?: boolean; moiSession?: MoiSession } = {},
 ): string[] {
   return [
+    ...moiCliArgs(options.moiSession),
     '--model', model,
     ...additionalDirectories.flatMap((directory) => [`--add-dir=${directory}`]),
     ...(options.instructionsEnabled === false ? ['--no-instructions'] : []),
