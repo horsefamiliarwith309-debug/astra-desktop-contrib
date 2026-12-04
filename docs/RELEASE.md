@@ -33,7 +33,19 @@ ASTRA_DESKTOP_PREVIEW_SIGNING=1 pnpm release:sync -- --no-install
 | `DESKTOP_APPLE_API_KEY_ID` | 公证密钥 ID |
 | `DESKTOP_APPLE_API_ISSUER` | 公证密钥发行者 ID |
 
-日常发布：将 `package.json` 的版本提升为稳定的 `X.Y.Z`，通过 PR 合入 `main`。版本文件变更会自动触发 Action，无需再手动打包或上传；Action 创建对应的 `vX.Y.Z` tag，并自动以 `preview` 模式构建、校验双架构附件，上传到草稿 Release，再核对远端附件的数量、大小与 SHA-256，全部通过才公开为 Latest。构建或上传失败时不会公开不完整版本；修复后可重新运行。也支持推送与包版本一致的 `vX.Y.Z` tag 触发发布。已公开的版本不能覆盖，需提升版本号。
+日常发布先按下节自动准备版本，通过 PR 合入 `main`。版本文件变更会自动触发 Action，无需再手动打包或上传；Action 创建对应的 `vX.Y.Z` tag，并自动以 `preview` 模式构建、校验双架构附件，上传到草稿 Release，再核对远端附件的数量、大小与 SHA-256，全部通过才公开为 Latest。构建或上传失败时不会公开不完整版本；修复后可重新运行。也支持推送与包版本一致的 `vX.Y.Z` tag 触发发布。已公开的版本不能覆盖，需提升版本号。
+
+### 版本自动递增
+
+用户要求发布时，Agent 在独立任务分支中自动运行以下命令，不等待用户手动填写版本号：
+
+```sh
+pnpm release:prepare
+```
+
+命令查询目标仓库的 Releases（含草稿）和远端 tags，按数值比较稳定版本。包版本已高于所有占用版本时保留；否则把最高占用版本的 patch 加一，例如 `0.1.9` 自动变成 `0.1.10`。新版本尚未被远端占用时重复运行不会再次递增。远端查询失败或查询期间包文件发生其他修改时，不覆盖文件。`--dry-run` 只预览；`--repo OWNER/REPO` 可指定仓库，默认 `matrixorigin/astra-desktop`。
+
+把版本变更和适用测试结果提交到关联 issue 的 PR，review 无阻塞且获得合并授权后合入。随后确认打包 Action 成功、Latest 的版本和双架构附件完整，再报告发布完成。不要只合并源码就声称新版已可更新；也不要由 CI 修改未经 review 的源码版本。已经失败的 Action 可重跑同一版本及提交，不需要再次准备版本；准备下一次独立发布时再自动递增。
 
 手动运行默认只生成 Artifacts。勾选 `publish` 才会发布；提交必须已合入仓库默认分支，tag 若存在必须与包版本一致。需要正式签名时，选择 `signed` 并勾选 `publish`；不要为同一版本同时运行两种签名模式。发布任务使用最小范围的 `contents: write`，无需额外 GitHub Token。
 

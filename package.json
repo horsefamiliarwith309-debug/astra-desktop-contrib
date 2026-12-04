@@ -1,6 +1,6 @@
 {
   "name": "astra-desktop",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "description": "A native macOS workspace for the local Astra agent CLI",
   "private": true,
   "type": "module",
@@ -15,7 +15,8 @@
     "dist": "npm run build && electron-builder",
     "postdist": "node scripts/release-manifest.mjs && node scripts/build-update-feed.mjs && node scripts/cleanup-release.mjs",
     "release:sync": "node scripts/release-sync.mjs",
-    "release:verify": "node scripts/release-sync.mjs --verify"
+    "release:verify": "node scripts/release-sync.mjs --verify",
+    "release:prepare": "node scripts/prepare-desktop-release.mjs"
   },
   "dependencies": {
     "@ant-design/icons": "6.3.4",
@@ -52,8 +53,16 @@
       "out/**/*",
       "package.json"
     ],
-    "extraResources": [{ "from": "app-update.yml", "to": "app-update.yml" }],
-    "publish": { "provider": "generic", "url": "https://updates.example.invalid/astra" },
+    "extraResources": [
+      {
+        "from": "app-update.yml",
+        "to": "app-update.yml"
+      }
+    ],
+    "publish": {
+      "provider": "generic",
+      "url": "https://updates.example.invalid/astra"
+    },
     "asarUnpack": [
       "out/main/desktop-input",
       "out/main/astra-speech.app/**/*",

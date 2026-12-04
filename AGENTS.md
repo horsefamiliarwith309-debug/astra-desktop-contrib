@@ -7,6 +7,7 @@
 - 任何源码、测试、脚本、配置、文档、Skill 或打包修改，编辑前必须加载 [astra-desktop-worktree](.agents/skills/astra-desktop-worktree/SKILL.md)，使用独立 worktree 和任务分支。
 - 修改 React/Ant Design 可见界面时，同时遵循 `frontend-ui-standards`。
 - 涉及本地运行、浏览器或真实 UI 验收时，为每个 worktree 使用独立运行数据目录。
+- 用户要求发布新版本时，按 [发布指南](docs/RELEASE.md#版本自动递增) 自动准备版本递增及发版 PR，不让用户手工补版本号，不复用已占用的版本。
 - Skill 发现索引位于 [.agents/skills/README.md](.agents/skills/README.md)，索引只做跳转，不复制流程正文。
 
 ## 仓库不变量
