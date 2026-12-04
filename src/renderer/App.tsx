@@ -1067,8 +1067,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const queuedInterjectionCount = queuedMessages.filter((message) => message.interjection === true).length
   const queuedRegularCount = queuedMessages.length - queuedInterjectionCount
   const queuedSummary = [queuedInterjectionCount ? `${queuedInterjectionCount} 条插话` : '', queuedRegularCount ? `${queuedRegularCount} 条排队消息` : ''].filter(Boolean).join(' · ')
-  const lastUserIndex = conversation?.messages.reduce((index, message, current) => message.role === 'user' ? current : index, -1) ?? -1
-  const waitingForFirstResponse = Boolean(running && conversation && lastUserIndex >= 0
+  const lastUserIndex = conversation?.messages.reduce((index, message, current) => (
+    message.role === 'user' && message.status !== 'queued' ? current : index
+  ), -1) ?? -1
+  const waitingForFirstResponse = Boolean(running && conversation && (lastUserIndex >= 0 || queuedMessages.length > 0)
     && !conversation.messages.slice(lastUserIndex + 1).some((message) => message.role === 'assistant'))
   const reconnecting = snapshot?.reconnectingConversations?.find((item) => item.conversationId === conversation?.id)
   const approval = snapshot?.approvals.find((item) => item.conversationId === conversation?.id) || null

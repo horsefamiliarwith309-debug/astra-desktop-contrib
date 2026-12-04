@@ -50,6 +50,7 @@ const launch = () => spawn(electron, ['.', '--no-sandbox', '--disable-gpu', `--r
     ASTRA_LOCAL_STATE_ROOT: stateRoot, CODEX_HOME: path.join(root, 'codex'), MOI_AUTH_DIR: path.join(root, 'moi'),
     ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
     ASTRA_FAKE_TURN_LOG: turnLog, ASTRA_FAKE_TITLE: '自动生成的任务标题', ASTRA_FAKE_TITLE_DELAY_MS: '1200',
+    ASTRA_FAKE_SUBAGENT_STATE: path.join(root, 'subagent.json'),
   },
   stdio: ['ignore', 'ignore', 'pipe'],
 })
@@ -174,9 +175,16 @@ try {
   await waitFor(async () => (await readFile(turnLog, 'utf8')).includes('首条消息编辑后的受理验收'), 'edited first message reached CLI')
   await waitUi("Boolean(document.querySelector('.assistant-message .thinking-indicator')) && !document.querySelector('.first-response-thinking')", 'single thinking indicator after assistant appears')
   assert.equal(await evaluate("document.querySelectorAll('.assistant-message .thinking-indicator').length"), 1)
-  screenshots.thinking = await screenshot('first-response-thinking')
   await waitFor(async () => (await readFile(turnLog, 'utf8')).includes('[conversation-title]'), 'title helper started')
   await call('updateConversationMetadata', [first.id], { title: '手动标题优先' })
+  const queuedText = '普通排队消息不得重新触发思考提示'
+  const queued = await call('sendMessage', queuedText, [], { workspaceId: 'workspace', conversationId: first.id }, 'queue')
+  assert.equal(queued.ok, true)
+  await waitUi(`[...document.querySelectorAll('.queued-message')].some((item) => item.textContent.includes(${JSON.stringify(queuedText)}))`, 'queued follow-up rendered')
+  assert.equal(await evaluate("document.querySelectorAll('.thinking-indicator').length"), 1)
+  screenshots.thinking = await screenshot('first-response-thinking-with-queue')
+  const followUp = (await getConversation(first.id)).messages.find((message) => message.text === queuedText)
+  await call('cancelQueuedMessage', first.id, followUp.id)
   await delay(1800)
   assert.equal((await getConversation(first.id)).title, '手动标题优先')
   assert.equal((await getConversation(first.id)).titleOverride, '手动标题优先')
@@ -197,14 +205,28 @@ try {
   await waitFor(async () => (await getConversation(stepsConversation.id)).messages.find((message) => message.role === 'assistant')?.steps?.length >= 4, 'four streaming steps')
   await waitUi("document.querySelector('.run-steps-header')?.getAttribute('aria-expanded') === 'false'", 'steps collapsed by default')
   assert.match(await evaluate("document.querySelector('.run-steps-body .run-tool-group-header strong')?.textContent"), /3 次连续工具调用/)
+  await send('Page.bringToFront')
+  await evaluate("document.querySelector('.run-tool-group-header').focus()")
+  const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36 }
+  await send('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r', unmodifiedText: '\r' })
+  await send('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' })
+  await waitUi("document.querySelector('.run-tool-group-header')?.getAttribute('aria-expanded') === 'true'", 'tool group opened with the keyboard')
+  await waitUi("document.querySelector('.run-tool-group-latest')?.textContent === '桌面自动化'", 'visible tool group moved during streaming')
+  assert.equal(await evaluate("document.querySelector('.run-tool-group-header').getAttribute('aria-expanded')"), 'true')
   await evaluate("document.querySelector('.run-steps-header').click()")
   await waitUi("document.querySelector('.run-steps-header')?.getAttribute('aria-expanded') === 'true'", 'steps expanded by user')
   await waitFor(async () => (await getConversation(stepsConversation.id)).messages.find((message) => message.role === 'assistant')?.steps?.length >= 6, 'later streaming steps')
   await waitIdle(stepsConversation.id)
   assert.equal(await evaluate("document.querySelector('.run-steps-header')?.getAttribute('aria-expanded')"), 'true')
   assert.match(await evaluate("document.querySelector('.run-steps-body .run-tool-group-header strong')?.textContent"), /6 次连续工具调用/)
+  assert.equal(await evaluate("document.querySelector('.run-tool-group-header').getAttribute('aria-expanded')"), 'true')
   const runSteps = { collapsedLatestCount: 3, expandedCount: 6, expansionSurvivedStreaming: true }
   screenshots.runSteps = await screenshot('run-steps-expanded')
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+  await waitUi('window.innerWidth === 390', 'narrow renderer')
+  assert.equal(await evaluate("document.querySelector('.run-tool-group-header').getAttribute('aria-expanded')"), 'true')
+  screenshots.narrowRunSteps = await screenshot('run-steps-expanded-narrow')
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
 
   // #70: a meaningful edit -> verification boundary creates a frozen checkpoint before the turn completes.
   const checkpointConversation = await newTurn('[checkpoint] 长任务中间检查点验收')
@@ -223,8 +245,34 @@ try {
   assert.equal(branch.parentId, checkpointConversation.id)
   await waitIdle(branch.id)
   assert.ok((await getConversation(branch.id)).messages.some((item) => item.role === 'assistant' && item.status === 'completed'))
+  const frozen = JSON.parse(await readFile(stepCheckpoint.messageSnapshotPath, 'utf8'))
+  assert.equal(frozen.text, '')
+  assert.ok(completedCheckpointChat.messages.find((message) => message.id === frozen.id).text)
+  const logOffset = (await readFile(turnLog, 'utf8')).length
+  const resumed = await call('resumeTaskCheckpoint', checkpointConversation.id, stepCheckpoint.id)
+  assert.equal(resumed.id, checkpointConversation.id)
+  const turns = (await readFile(turnLog, 'utf8')).slice(logOffset).trim().split('\n').map((line) => JSON.parse(line))
+  const resumedTurn = turns.find((item) => item.text.includes('请从任务检查点继续'))
+  assert.ok(resumedTurn, 'Recorded an in-place continuation from the checkpoint')
+  assert.doesNotMatch(resumedTurn.text, /检查点消息摘录：/)
+  await waitIdle(checkpointConversation.id)
   const checkpoints = { whileRunning: true, frozenSnapshot: true, deduplicated: true, branchCreatedAndResumed: true }
+  await call('selectConversation', checkpointConversation.id)
+  await waitUi("Boolean(document.querySelector('.task-checkpoint-card'))", 'checkpoint card rendered')
   screenshots.checkpoint = await screenshot('intermediate-checkpoint')
+
+  // The delegated step started before the edit checkpoint and completes after it, with no later tool call.
+  const delegated = await newTurn('[subagent-checkpoint] 等待子智能体完成')
+  const delegatedCheckpoint = await waitFor(async () => {
+    const chat = await getConversation(delegated.id)
+    const completed = chat?.messages.flatMap((message) => message.steps || []).find((step) => step.kind === 'subagent' && step.status === 'completed')
+    if (!completed || !(await snapshot()).runningConversationIds.includes(delegated.id)) return undefined
+    return chat.checkpoints.find((checkpoint) => checkpoint.kind === 'step_completed' && checkpoint.stepId === completed.id)
+  }, 'completed subagent creates a checkpoint while the parent is still running', 10_000)
+  const delegatedSnapshot = JSON.parse(await readFile(delegatedCheckpoint.messageSnapshotPath, 'utf8'))
+  assert.equal(delegatedSnapshot.steps.find((step) => step.id === delegatedCheckpoint.stepId).status, 'completed')
+  await waitIdle(delegated.id)
+  assert.equal((await getConversation(delegated.id)).checkpoints.filter((item) => item.kind === 'step_completed').length, 2)
 
   // Restart the production app process and verify the generated title and intermediate checkpoint are persisted.
   const persistedTitle = (await getConversation(titled.id)).title

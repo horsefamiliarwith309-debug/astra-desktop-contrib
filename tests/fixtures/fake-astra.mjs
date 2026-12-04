@@ -80,6 +80,10 @@ if (args[0] === 'skill' && args[1] === 'list') {
   console.log(JSON.stringify({ skills: [], total: 0, next_cursor: null }))
   process.exit(0)
 }
+if (args[0] === 'session' && args[1] === 'show' && process.env.ASTRA_FAKE_SUBAGENT_STATE) {
+  console.log(readFileSync(process.env.ASTRA_FAKE_SUBAGENT_STATE, 'utf8'))
+  process.exit(0)
+}
 if (args[0] === 'permissions' && args[1] === 'trace') {
   process.exit(0)
 }
@@ -199,6 +203,25 @@ function emitStepScenario(turnId, checkpointOnly) {
   }, 1800)
 }
 
+function emitSubagentCheckpointScenario(turnId, statePath) {
+  const createdAt = new Date().toISOString()
+  const runs = [
+    { run_id: 'parent-run', depth: 0, status: 'running', created_at: createdAt },
+    { run_id: 'child-run', parent_run_id: 'parent-run', depth: 1, status: 'running', agent_name: 'Inspect layout', created_at: createdAt },
+  ]
+  const saveState = () => writeFileSync(statePath, JSON.stringify({ run_tree: { runs }, transcript: { items: [] } }))
+  saveState()
+  send({ jsonrpc: '2.0', method: 'turn/runtimeFeedback', params: { runtimeFeedback: { identity: { run_id: 'parent-run' } } } })
+  emitToolStep(turnId, 'agent', 'Spawn agent: Inspect layout', 30)
+  emitToolStep(turnId, 'write', 'Edit synthetic-preview.ts', 200)
+  emitToolStep(turnId, 'shell', 'pnpm test', 400)
+  setTimeout(() => {
+    runs[1].status = 'completed'
+    saveState()
+  }, 1200)
+  setTimeout(() => completeTurn(turnId), 6500)
+}
+
 function completeTurn(turnId, status = 'completed', responseText = '') {
   const text = responseText || (status === 'completed' ? '已完成测试任务。' : '定时任务审批被拒绝。')
   const prefix = streamingPrefixes.get(turnId) || ''
@@ -271,6 +294,10 @@ input.on('line', (line) => {
         reason: '需要确认工具调用。',
         args: { command: 'pnpm test' },
       } } }), process.env.ASTRA_FAKE_STREAM_CHUNKS === '1' ? 180 : 25)
+      return
+    }
+    if (prompt.includes('[subagent-checkpoint]') && !prompt.includes('[conversation-title]') && process.env.ASTRA_FAKE_SUBAGENT_STATE) {
+      emitSubagentCheckpointScenario(turnId, process.env.ASTRA_FAKE_SUBAGENT_STATE)
       return
     }
     if (prompt.includes('[steps]') || prompt.includes('[checkpoint]')) {

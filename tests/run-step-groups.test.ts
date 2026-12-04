@@ -7,6 +7,16 @@ function step(id: string, kind: RunStep['kind']): RunStep {
 }
 
 describe('groupConsecutiveToolSteps', () => {
+  it('keeps a tool group identifier as the visible preview moves', () => {
+    const tools = ['a', 'b', 'c', 'd', 'e'].map((id) => step(id, 'tool'))
+    expect(groupConsecutiveToolSteps(tools.slice(0, 4), 3)).toEqual([
+      { type: 'group', id: 'a', steps: tools.slice(1, 4) },
+    ])
+    expect(groupConsecutiveToolSteps(tools, 3)).toEqual([
+      { type: 'group', id: 'a', steps: tools.slice(2) },
+    ])
+  })
+
   it('collapses only contiguous runs of two or more tool steps', () => {
     const entries = groupConsecutiveToolSteps([
       step('read-1', 'read'),

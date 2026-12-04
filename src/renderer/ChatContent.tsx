@@ -284,7 +284,7 @@ function RunSteps({
         <span className="run-steps-count">步骤 {completed}/{steps.length}</span>
       </button>
       <div className="run-steps-body">
-          {groupConsecutiveToolSteps(expanded ? steps : steps.slice(-3)).map((entry) => {
+          {groupConsecutiveToolSteps(steps, expanded ? undefined : 3).map((entry) => {
             if (entry.type === 'group') return <ToolStepGroup key={entry.id} steps={entry.steps} />
             const step = entry.step
             if (step.kind === 'subagent') {

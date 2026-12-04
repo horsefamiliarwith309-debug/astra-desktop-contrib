@@ -192,7 +192,7 @@ const queuedTurnDrains = new Set<string>()
 const pendingConversationTitles = new Map<string, { messageId: string; text: string; fallbackTitle: string }>()
 const conversationTitleGenerations = new Map<string, Promise<void>>()
 const conversationTitleProcesses = new Map<string, AstraProcess>()
-const stepCheckpointCounts = new Map<string, number>()
+const checkpointedSteps = new WeakMap<ChatMessage, Set<string>>()
 const stepCheckpointQueues = new Map<string, Promise<void>>()
 const interjectionInterrupts = new WeakSet<ActiveTurn>()
 const oauthFlows = new Map<string, AbortController>()
@@ -918,9 +918,9 @@ function queueStepCheckpoint(conversation: Conversation, message: ChatMessage, s
   const snapshot = structuredClone(message)
   const previous = stepCheckpointQueues.get(conversation.id) || Promise.resolve()
   const operation = previous.catch(() => undefined).then(async () => {
-    const steps = messageSteps(message)
-    const previousCount = stepCheckpointCounts.get(message.id) || 0
-    if (!shouldCreateStepCheckpoint(steps, previousCount)) return
+    const recorded = checkpointedSteps.get(message) || new Set<string>()
+    const fresh = (snapshot.steps || []).filter((item) => item.status === 'completed' && !recorded.has(item.id))
+    if (!shouldCreateStepCheckpoint(fresh)) return
     await createTaskCheckpoint(conversation, {
       messageId: message.id,
       messageSnapshot: snapshot,
@@ -930,7 +930,8 @@ function queueStepCheckpoint(conversation: Conversation, message: ChatMessage, s
       status: 'completed',
       runtimeId: conversation.runtimeId,
     })
-    stepCheckpointCounts.set(message.id, steps.length)
+    for (const completed of fresh) recorded.add(completed.id)
+    checkpointedSteps.set(message, recorded)
     await persistCheckpointState(conversation)
   }).catch((error) => {
     console.error('Failed to save an intermediate task checkpoint.', error)
@@ -1153,7 +1154,14 @@ async function syncConversationSubagents(conversationId: string): Promise<void> 
       if (!subagent) continue
       matched.add(subagent.id)
       if (applySubagentInspection(subagent, run, messagesForRun(inspection, run.runId), observedAt)) changed = true
-      if (applySubagentStatusToParentStep(parent, subagent, observedAt)) changed = true
+      if (applySubagentStatusToParentStep(parent, subagent, observedAt)) {
+        changed = true
+        const message = streamingMessage(parent)
+        if (message?.status === 'streaming' && subagent.subagent?.status === 'completed') {
+          const step = message.steps?.find((item) => item.id === subagent.subagent?.stepId)
+          if (step) await queueStepCheckpoint(parent, message, step)
+        }
+      }
     }
     if (!changed) return
     await conversationPersistence.save(parent)
@@ -2404,7 +2412,6 @@ async function startTurn(
         runtimeId: conversation.runtimeId,
       })
       turnCheckpointId = checkpoint.id
-      stepCheckpointCounts.set(message.id, messageSteps(message).length)
       await conversationPersistence.save(conversation)
       await store.save()
       await broadcast()
@@ -3081,7 +3088,8 @@ async function resumeTaskCheckpoint(
   if (conversation.resumeUnavailable || conversation.snapshotReadError) throw new Error('此会话当前无法从检查点继续。')
   const message = conversation.messages.find((item) => item.id === checkpoint.messageId)
   if (!message) throw new Error('检查点对应的消息已不存在。')
-  await startTurn(conversation, checkpointContinuationPrompt(checkpoint, message.text), [])
+  const snapshot = await readTaskCheckpointMessage(checkpoint)
+  await startTurn(conversation, checkpointContinuationPrompt(checkpoint, snapshot?.text ?? message.text), [])
   checkpoint.resumedAt = new Date().toISOString()
   checkpoint.updatedAt = checkpoint.resumedAt
   await persistCheckpointState(conversation)

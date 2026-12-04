@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView, session } from 'electron'
+import { BrowserWindow, WebContentsView, nativeImage, session } from 'electron'
 import { createHash } from 'node:crypto'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -182,15 +182,16 @@ export class BrowserManager {
       throwIfAborted(signal)
       const contents = this.activeContents(options.visible !== false)
       await this.waitForLoad(15_000, signal, options.visible !== false)
-      const image = await this.withCaptureSurface(async () => {
-        await this.waitForViewport(contents, signal)
-        await this.waitForPaint(contents, signal)
-        return contents.capturePage({ x: 0, y: 0, width: this.bounds.width, height: this.bounds.height })
-      })
+      await this.waitForViewport(contents, signal)
+      await this.waitForPaint(contents, signal)
+      const png = await this.captureViewport(contents)
+      throwIfAborted(signal)
+      const image = nativeImage.createFromBuffer(png)
+      if (image.isEmpty()) throw new Error('浏览器截图为空。')
       const root = automationScreenshotRoot()
       await mkdir(root, { recursive: true })
       const filePath = path.join(root, `${crypto.randomUUID()}.png`)
-      await writeFile(filePath, image.toPNG())
+      await writeFile(filePath, png)
       const size = image.getSize()
       throwIfAborted(signal)
       return { path: filePath, width: size.width, height: size.height }
@@ -357,19 +358,18 @@ export class BrowserManager {
     }, signal)
   }
 
-  private async withCaptureSurface<T>(capture: () => Promise<T>): Promise<T> {
-    const view = this.view!
-    const wasAttached = this.owner.contentView.children.includes(view)
-    const wasVisible = view.getVisible()
-    if (!wasAttached) this.attach()
-    else if (!wasVisible) view.setVisible(true)
+  private async captureViewport(contents: Electron.WebContents): Promise<Buffer> {
+    // Capture the renderer's viewport while its view stays detached from the window.
+    const protocol = contents.debugger
+    const attach = !protocol.isAttached()
+    if (attach) protocol.attach('1.3')
     try {
-      return await capture()
+      const { data } = await protocol.sendCommand('Page.captureScreenshot', {
+        format: 'png', fromSurface: true, captureBeyondViewport: false,
+      }) as { data: string }
+      return Buffer.from(data, 'base64')
     } finally {
-      if (!this.owner.isDestroyed() && this.owner.contentView.children.includes(view)) {
-        if (!wasAttached) this.owner.contentView.removeChildView(view)
-        else if (!wasVisible) view.setVisible(false)
-      }
+      if (attach && !contents.isDestroyed() && protocol.isAttached()) protocol.detach()
     }
   }
 

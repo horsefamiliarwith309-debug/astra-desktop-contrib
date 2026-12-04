@@ -46,7 +46,7 @@ probe.listen(0, '127.0.0.1')
 await once(probe, 'listening')
 const { port } = probe.address()
 await new Promise((resolve) => probe.close(resolve))
-const child = spawn(electron, ['.', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
+const child = spawn(electron, ['.', '--inspect=127.0.0.1:0', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
   cwd: appRoot,
   env: {
     ...process.env, ELECTRON_RUN_AS_NODE: undefined, TMPDIR: root,
@@ -60,6 +60,7 @@ const child = spawn(electron, ['.', '--no-sandbox', '--disable-gpu', `--remote-d
 let output = ''
 child.stderr.on('data', (chunk) => { output = (output + chunk).slice(-4_000) })
 let socket
+let mainSocket
 const report = { appRoot, root, build: 'local', electron: process.versions.electron, checks: [] }
 const waitFor = async (read, label) => {
   const deadline = Date.now() + 30_000
@@ -116,19 +117,12 @@ const pixelAt = (image, x, y) => {
   const offset = (y * image.width + x) * image.channels
   return [...image.pixels.subarray(offset, offset + 3)]
 }
-let token
-try {
-  const target = await waitFor(async () => {
-    try {
-      const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json())
-      return pages.find((page) => page.type === 'page' && page.title === 'Astra Desktop')
-    } catch { return undefined }
-  }, 'desktop renderer')
-  socket = new WebSocket(target.webSocketDebuggerUrl)
-  await once(socket, 'open')
+const connectDebugger = async (url) => {
+  const connection = new WebSocket(url)
+  await once(connection, 'open')
   let sequence = 0
   const pending = new Map()
-  socket.addEventListener('message', (event) => {
+  connection.addEventListener('message', (event) => {
     const frame = JSON.parse(event.data)
     const resolve = pending.get(frame.id)
     if (!resolve) return
@@ -137,12 +131,26 @@ try {
   })
   const evaluate = async (expression) => {
     const frame = await new Promise((resolve) => {
-      const id = ++sequence; pending.set(id, resolve)
-      socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }))
+      const id = ++sequence
+      pending.set(id, resolve)
+      connection.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }))
     })
     if (frame.result?.exceptionDetails || frame.error) throw new Error(JSON.stringify(frame.result?.exceptionDetails || frame.error))
     return frame.result.result.value
   }
+  return { socket: connection, evaluate }
+}
+let token
+try {
+  const target = await waitFor(async () => {
+    try {
+      const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json())
+      return pages.find((page) => page.type === 'page' && page.title === 'Astra Desktop')
+    } catch { return undefined }
+  }, 'desktop renderer')
+  const renderer = await connectDebugger(target.webSocketDebuggerUrl)
+  socket = renderer.socket
+  const { evaluate } = renderer
   const call = (method, ...args) => evaluate(`window.astraDesktop.${method}(${args.map((arg) => JSON.stringify(arg)).join(',')})`)
   await waitFor(() => evaluate('window.astraDesktop?.getSnapshot().then((value) => value.astraVersion && value.auth.state === "signed_in")'), 'ready fixture')
   await call('sendMessage', '[hold] 浏览器截图验收', [], { workspaceId: 'workspace', conversationId: chat.id }, 'steer')
@@ -151,6 +159,22 @@ try {
   }, 'production automation credential')
   assert.equal(auth.conversationId, chat.id)
   token = auth.token
+
+  // Observe the native view tree. Renderer DOM alone cannot detect a WebContentsView covering the chat.
+  const inspector = await waitFor(() => output.match(/Debugger listening on (ws:\/\/127\.0\.0\.1:[^\s]+)/)?.[1], 'local main process inspector')
+  const main = await connectDebugger(inspector)
+  mainSocket = main.socket
+  await main.evaluate(`(() => {
+    const { BrowserWindow } = process.getBuiltinModule('module').createRequire(${JSON.stringify(path.join(appRoot, 'package.json'))})('electron')
+    const window = BrowserWindow.getAllWindows().find((item) => item.isVisible())
+    const content = window.contentView
+    const addChildView = content.addChildView.bind(content)
+    globalThis.screenshotTestAttachments = 0
+    content.addChildView = (view, ...args) => {
+      if (view.webContents) globalThis.screenshotTestAttachments += 1
+      return addChildView(view, ...args)
+    }
+  })()`)
 
   for (const route of ['a', 'b', 'c', 'a']) {
     await automate('browser_navigate', { url: `${browserUrl}/${route}` })
@@ -181,6 +205,17 @@ try {
   assert.equal(resizedPixel.indexOf(Math.max(...resizedPixel)), colors.a.indexOf(Math.max(...colors.a)), 'Resized viewport: wrong dominant color')
   assert.ok(Math.max(...resizedPixel.map((value, index) => Math.abs(value - colors.a[index]))) < 90, `Resized viewport: unexpected pixel ${resizedPixel}`)
   report.checks.push({ viewport: [320, 240], deviceScale, width: resizedImage.width, height: resizedImage.height })
+  assert.equal(await main.evaluate('globalThis.screenshotTestAttachments'), 0, 'Background capture attached a browser view to the visible window')
+  report.backgroundStayedDetached = true
+  const targetScope = { workspaceId: 'workspace', conversationId: chat.id }
+  await call('browser.open', targetScope)
+  assert.equal(await main.evaluate('globalThis.screenshotTestAttachments'), 1, 'The observer sees a foreground browser mount')
+  const foreground = await automate('browser_screenshot')
+  assert.deepEqual([foreground.width, foreground.height], [resized.width, resized.height])
+  assert.deepEqual(pixelAt(png(await readFile(foreground.path)), 10, 10), resizedPixel)
+  assert.equal(await main.evaluate('globalThis.screenshotTestAttachments'), 1, 'Capturing a visible browser should preserve its existing view')
+  await call('browser.close', targetScope)
+  report.foregroundCapturePreservedView = true
   await writeFile(evidence, JSON.stringify(report, null, 2))
   console.log(JSON.stringify(report, null, 2))
 } catch (error) {
@@ -191,6 +226,7 @@ try {
   throw error
 } finally {
   socket?.close()
+  mainSocket?.close()
   child.kill('SIGTERM')
   await Promise.race([once(child, 'exit'), delay(3_000)])
   if (child.exitCode === null) child.kill('SIGKILL')
