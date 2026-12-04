@@ -1,5 +1,6 @@
+import { ui } from '@shared/ui-language'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type TouchEvent, type WheelEvent } from 'react'
-import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Input, Listy, Modal, Progress, Select, Skeleton, Tooltip, type MenuProps } from 'antd'
+import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Input, Listy, Modal, Progress, Select, Skeleton, Tag, Tooltip, type MenuProps } from 'antd'
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -59,9 +60,11 @@ import {
   WarningFilled,
 } from '@ant-design/icons'
 import zhCN from 'antd/locale/zh_CN'
-import { MAX_FILE_ATTACHMENTS } from '@shared/constants'
+import enUS from 'antd/locale/en_US'
+import { getUiLanguage, productText, setUiLanguage, type UiLanguage } from '@shared/ui-language'
+import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS } from '@shared/constants'
 import { classifyFile, FILE_ACCEPT, formatFileSize, maxBytesForFile } from '@shared/files'
-import type { AuthInfo, AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMetadataPatch } from '@shared/types'
+import type { AuthInfo, AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
 import { conversationTargetKey, VISIBLE_PERMISSION_MODES } from '@shared/types'
 import { conversationModel } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance, resolveThemeMode, type AppearancePreferences, type ResolvedThemeMode } from '@shared/appearance'
@@ -73,7 +76,8 @@ import { BrowserPanel } from './BrowserPanel'
 import { ContextDrawer } from './ContextDrawer'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
-import { MessageView } from './ChatContent'
+import { MessageReferences, MessageView } from './ChatContent'
+import { conversationMentionAt } from './conversation-mentions'
 import { isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
 import { buildConversationGroups, buildRecentConversationItems, buildWorkspaceConversationItems, conversationBranchDepth } from './conversation-groups'
 import { UsageDashboard } from './UsageDashboard'
@@ -108,12 +112,12 @@ declare global {
 }
 
 const permissionLabels: Record<PermissionMode, string> = {
-  prompt: '每次询问',
-  accept_edits: '自动允许编辑',
-  plan: '只读规划',
-  deny: '禁止工具',
-  auto: '自动审批',
-  bypass: '完全访问',
+  get prompt() { return ui("每次询问") },
+  get accept_edits() { return ui("自动允许编辑") },
+  get plan() { return ui("只读规划") },
+  get deny() { return ui("禁止工具") },
+  get auto() { return ui("自动审批") },
+  get bypass() { return ui("完全访问") },
 }
 
 function contextPressure(value: number | undefined): number | undefined {
@@ -123,20 +127,25 @@ function contextPressure(value: number | undefined): number | undefined {
 }
 
 const permissionDescriptions: Record<PermissionMode, string> = {
-  prompt: '执行命令、修改文件或访问网络前始终询问',
-  accept_edits: '自动允许工作区编辑，shell 和外部写入仍确认',
-  plan: '只允许读取和调查，不修改文件',
-  deny: '只对话，不允许工具',
-  auto: '仅在检测到潜在风险时询问',
-  bypass: '不再询问，可自由访问文件、终端和网络',
+  get prompt() { return ui("执行命令、修改文件或访问网络前始终询问") },
+  get accept_edits() { return ui("自动允许工作区编辑，shell 和外部写入仍确认") },
+  get plan() { return ui("只允许读取和调查，不修改文件") },
+  get deny() { return ui("只对话，不允许工具") },
+  get auto() { return ui("仅在检测到潜在风险时询问") },
+  get bypass() { return ui("不再询问，可自由访问文件、终端和网络") },
+}
+
+function conversationDisplayTitle(conversation?: Conversation | null): string {
+  if (!conversation || (conversation.title === 'New conversation' && !conversation.titleOverride)) return ui('新会话')
+  return conversation.title
 }
 
 const promptTemplates = [
-  { command: '/review', label: '审查改动', prompt: '检查当前 Git 改动，找出潜在问题、边界缺陷和缺失测试，并给出修改建议。' },
-  { command: '/plan', label: '制定计划', prompt: '为这个项目制定一个可执行的小步改进计划，包含实现顺序和验证方式。' },
-  { command: '/tests', label: '补测试', prompt: '结合现有测试体系，为当前改动补充必要测试，并说明覆盖的边界。' },
-  { command: '/explain', label: '解释代码', prompt: '梳理这个项目的核心结构和入口，解释关键模块如何协作。' },
-  { command: '/fix', label: '修复问题', prompt: '定位当前问题，修改相关代码，并运行必要的验证；遇到不确定处先说明依据。' },
+  { command: '/review', get label() { return ui("审查改动") }, get prompt() { return ui("检查当前 Git 改动，找出潜在问题、边界缺陷和缺失测试，并给出修改建议。") } },
+  { command: '/plan', get label() { return ui("制定计划") }, get prompt() { return ui("为这个项目制定一个可执行的小步改进计划，包含实现顺序和验证方式。") } },
+  { command: '/tests', get label() { return ui("补测试") }, get prompt() { return ui("结合现有测试体系，为当前改动补充必要测试，并说明覆盖的边界。") } },
+  { command: '/explain', get label() { return ui("解释代码") }, get prompt() { return ui("梳理这个项目的核心结构和入口，解释关键模块如何协作。") } },
+  { command: '/fix', get label() { return ui("修复问题") }, get prompt() { return ui("定位当前问题，修改相关代码，并运行必要的验证；遇到不确定处先说明依据。") } },
 ] as const
 
 type PromptTemplate = (typeof promptTemplates)[number]
@@ -154,19 +163,19 @@ function timeLabel(value: string): string {
   const date = new Date(value)
   const today = new Date()
   return date.toDateString() === today.toDateString()
-    ? date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
+    ? date.toLocaleTimeString(getUiLanguage(), { hour: '2-digit', minute: '2-digit' })
+    : date.toLocaleDateString(getUiLanguage(), { month: '2-digit', day: '2-digit' })
 }
 
 async function readAttachment(file: File): Promise<FileAttachmentInput> {
   const definition = classifyFile(file.name, file.type)
-  if (!definition) throw new Error(`暂不支持此文件类型：${file.name}`)
+  if (!definition) throw new Error(ui`暂不支持此文件类型：${file.name}`)
   const maxBytes = maxBytesForFile(file.name, definition.mimeType)
-  if (file.size > maxBytes) throw new Error(definition.kind === 'image' ? '单张图片不能超过 5 MB。' : '单个文件不能超过 20 MB。')
+  if (file.size > maxBytes) throw new Error(definition.kind === 'image' ? ui("单张图片不能超过 5 MB。") : ui("单个文件不能超过 20 MB。"))
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error(`无法读取文件：${file.name}`))
+    reader.onerror = () => reject(new Error(ui`无法读取文件：${file.name}`))
     reader.readAsDataURL(file)
   })
   return { name: file.name || 'file', mimeType: definition.mimeType, size: file.size, dataUrl }
@@ -189,16 +198,16 @@ type SidebarDisplayGroup = {
 }
 
 const authLabels: Record<AuthInfo['state'], string> = {
-  checking: '正在检查 Astra CLI',
-  no_cli: '未找到 Astra CLI',
-  not_configured: '尚未登录 MOI',
-  signed_out: '已退出本机 MOI',
-  authorizing: '请在浏览器中完成登录',
-  signing_out: '正在退出本机 MOI',
-  signed_in: '已登录 MOI',
-  refresh_in_progress: '正在刷新 MOI 凭证',
-  reauthentication_required: '需要重新登录 MOI',
-  error: '无法读取 MOI 登录状态',
+  get checking() { return ui("正在检查 Astra CLI") },
+  get no_cli() { return ui("未找到 Astra CLI") },
+  get not_configured() { return ui("尚未登录 MOI") },
+  get signed_out() { return ui("已退出本机 MOI") },
+  get authorizing() { return ui("请在浏览器中完成登录") },
+  get signing_out() { return ui("正在退出本机 MOI") },
+  get signed_in() { return ui("已登录 MOI") },
+  get refresh_in_progress() { return ui("正在刷新 MOI 凭证") },
+  get reauthentication_required() { return ui("需要重新登录 MOI") },
+  get error() { return ui("无法读取 MOI 登录状态") },
 }
 
 const moiLoginAvailable = (state: AuthInfo['state']) => (
@@ -317,12 +326,12 @@ function Sidebar({
     setOpenWorkspaceMenuId(null)
   }, [activeWorkspace?.id])
   const conversationById = useMemo(() => new Map(conversations.map((item) => [item.id, item])), [conversations])
-  const groups = useMemo(() => buildConversationGroups(conversations, activeWorkspace?.id, query, archivedView, searchIds), [conversations, activeWorkspace?.id, query, archivedView, searchIds])
+  const groups = useMemo(() => buildConversationGroups(conversations, activeWorkspace?.id, query, archivedView, searchIds), [conversations, activeWorkspace?.id, query, archivedView, searchIds, getUiLanguage()])
   const groupedView = !query.trim() && !archivedView
   const recentItems = buildRecentConversationItems(conversations)
   const recentGroup: SidebarDisplayGroup = {
     key: 'recent',
-    label: '最近',
+    label: ui("最近"),
     recent: true,
     totalItems: recentItems.length,
     collapsed: !batchMode && recentCollapsed,
@@ -368,16 +377,16 @@ function Sidebar({
     })
   }
   const navigationItems: MenuProps['items'] = [
-    { key: 'work', label: '目标与任务', icon: <FlagOutlined /> },
-    { key: 'scheduled', label: '定时任务', icon: <ClockCircleOutlined /> },
-    { key: 'memory', label: '记忆中心', icon: <BookOutlined /> },
+    { key: 'work', label: ui("目标与任务"), icon: <FlagOutlined /> },
+    { key: 'scheduled', label: ui("定时任务"), icon: <ClockCircleOutlined /> },
+    { key: 'memory', label: ui("记忆中心"), icon: <BookOutlined /> },
     { type: 'divider' },
-    { key: 'import', label: '数据导入', icon: <ImportOutlined /> },
-    { key: 'import-astra', label: '导入 Astra 历史', icon: <DownloadOutlined /> },
+    { key: 'import', label: ui("数据导入"), icon: <ImportOutlined /> },
+    { key: 'import-astra', label: ui("导入 Astra 历史"), icon: <DownloadOutlined /> },
     { type: 'divider' },
-    { key: 'capabilities', label: '能力中心', icon: <AppstoreOutlined /> },
-    { key: 'collaboration', label: '协作中心', icon: <TeamOutlined /> },
-    { key: 'usage', label: 'Token 用量', icon: <BarChartOutlined /> },
+    { key: 'capabilities', label: ui("能力中心"), icon: <AppstoreOutlined /> },
+    { key: 'collaboration', label: ui("协作中心"), icon: <TeamOutlined /> },
+    { key: 'usage', label: ui("Token 用量"), icon: <BarChartOutlined /> },
   ]
   const openNavigationItem = (key: string) => {
     if (key === 'work') onOpenWork()
@@ -395,13 +404,13 @@ function Sidebar({
     const running = snapshot.runningConversationIds.some((id) => snapshot.conversations.find((conversation) => conversation.id === id)?.workspaceId === workspace.id)
     const hasActiveConversations = snapshot.conversations.some((conversation) => conversation.workspaceId === workspace.id && !conversation.archivedAt)
     const menuItems: MenuProps['items'] = [
-      { key: 'pin', label: workspace.pinned ? '取消置顶' : '置顶', icon: <PushpinOutlined /> },
-      { key: 'rename', label: '重命名', icon: <EditOutlined /> },
-      { key: 'appearance', label: '设置表情与外观', icon: <SmileOutlined /> },
-      { key: 'open', label: '在 Finder 中显示', icon: <FolderOpenOutlined />, disabled: unavailable },
+      { key: 'pin', label: workspace.pinned ? ui("取消置顶") : ui("置顶"), icon: <PushpinOutlined /> },
+      { key: 'rename', label: ui("重命名"), icon: <EditOutlined /> },
+      { key: 'appearance', label: ui("设置表情与外观"), icon: <SmileOutlined /> },
+      { key: 'open', label: ui("在 Finder 中显示"), icon: <FolderOpenOutlined />, disabled: unavailable },
       { type: 'divider' },
-      { key: 'archive', label: '归档工作区内会话', icon: <InboxOutlined />, disabled: running || !hasActiveConversations },
-      { key: 'remove', label: '移除工作区', icon: <DeleteOutlined />, danger: true, disabled: running || snapshot.workspaces.length <= 1 },
+      { key: 'archive', label: ui("归档工作区内会话"), icon: <InboxOutlined />, disabled: running || !hasActiveConversations },
+      { key: 'remove', label: ui("移除工作区"), icon: <DeleteOutlined />, danger: true, disabled: running || snapshot.workspaces.length <= 1 },
     ]
     const header = (
         <div
@@ -409,11 +418,11 @@ function Sidebar({
           data-workspace-id={workspace.id}
           onContextMenu={(event) => { event.preventDefault(); setOpenMenuId(null); setOpenWorkspaceMenuId(workspace.id) }}
         >
-          <Tooltip title={<span><strong>{workspace.name}</strong><br />{unavailable ? '目录不可用 · ' : ''}{workspace.path}</span>}>
+          <Tooltip title={<span><strong>{workspace.name}</strong><br />{unavailable ? ui("目录不可用 · ") : ''}{workspace.path}</span>}>
             <Button
               type="text"
               icon={<WorkspaceIcon workspace={workspace} />}
-              aria-label={`切换工作区 ${workspace.name}${unavailable ? '，目录不可用' : ''}`}
+              aria-label={ui`切换工作区 ${workspace.name}${unavailable ? ui("，目录不可用") : ''}`}
               aria-current={active ? 'page' : undefined}
               onClick={() => onWorkspace(workspace.id)}
               onKeyDown={(event) => {
@@ -428,14 +437,14 @@ function Sidebar({
             </Button>
           </Tooltip>
           <span className="workspace-group-status">
-            {workspace.pinned && <PushpinOutlined aria-label="已置顶" />}
-            {unavailable && <WarningFilled aria-label="目录不可用" />}
+            {workspace.pinned && <PushpinOutlined aria-label={ui("已置顶")} />}
+            {unavailable && <WarningFilled aria-label={ui("目录不可用")} />}
           </span>
           <Button
             type="text"
             size="small"
             icon={<MoreOutlined />}
-            aria-label={`工作区菜单 ${workspace.name}`}
+            aria-label={ui`工作区菜单 ${workspace.name}`}
             aria-haspopup="menu"
             aria-expanded={openWorkspaceMenuId === workspace.id}
             className="workspace-group-menu-button"
@@ -445,7 +454,7 @@ function Sidebar({
             type="text"
             size="small"
             icon={collapsed ? <RightOutlined /> : <DownOutlined />}
-            aria-label={`${collapsed ? '展开' : '收起'}工作区 ${workspace.name}`}
+            aria-label={ui`${collapsed ? ui("展开") : ui("收起")}工作区 ${workspace.name}`}
             aria-expanded={!collapsed}
             className="workspace-group-toggle"
             onClick={() => { toggleWorkspaceSet(setCollapsedWorkspaceIds, workspace.id); setWorkspacePageSizes((current) => ({ ...current, [workspace.id]: WORKSPACE_CONVERSATION_PREVIEW_COUNT })) }}
@@ -474,10 +483,10 @@ function Sidebar({
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
-        <button type="button" className="brand-mark brand-mark-button" aria-label="Astra 标记" onClick={onLogo}><AstraMark size={22} /></button>
+        <button type="button" className="brand-mark brand-mark-button" aria-label={ui("Astra 标记")} onClick={onLogo}><AstraMark size={22} /></button>
         <div className="sidebar-brand-copy">
           <strong>Astra</strong>
-          <span>{activeWorkspace?.name || '选择工作区'}</span>
+          <span>{activeWorkspace?.name || ui("选择工作区")}</span>
         </div>
         <Dropdown
           trigger={['click']}
@@ -485,48 +494,48 @@ function Sidebar({
           classNames={{ root: 'app-navigation-menu' }}
           menu={{ items: navigationItems, onClick: ({ key }) => openNavigationItem(key) }}
         >
-          <Tooltip title="应用功能"><Button type="text" icon={<AppstoreOutlined />} aria-label="打开应用功能" className="sidebar-app-menu" /></Tooltip>
+          <Tooltip title={ui("应用功能")}><Button type="text" icon={<AppstoreOutlined />} aria-label={ui("打开应用功能")} className="sidebar-app-menu" /></Tooltip>
         </Dropdown>
         {onClose
-          ? <Button type="text" icon={<CloseOutlined />} aria-label="关闭导航" onClick={onClose} className="mobile-close" />
-          : <Tooltip title="收起对话面板"><Button type="text" icon={<MenuFoldOutlined />} aria-label="收起对话面板" onClick={onCollapse} className="sidebar-collapse" /></Tooltip>}
+          ? <Button type="text" icon={<CloseOutlined />} aria-label={ui("关闭导航")} onClick={onClose} className="mobile-close" />
+          : <Tooltip title={ui("收起对话面板")}><Button type="text" icon={<MenuFoldOutlined />} aria-label={ui("收起对话面板")} onClick={onCollapse} className="sidebar-collapse" /></Tooltip>}
       </div>
       <div className="sidebar-actions">
-        <Button type="primary" block icon={<PlusOutlined />} onClick={onNew} className="new-chat-button">新建会话</Button>
+        <Button type="primary" block icon={<PlusOutlined />} onClick={onNew} className="new-chat-button">{ui("新建会话")}</Button>
         <Input
           size="small"
           allowClear
           prefix={<SearchOutlined />}
-          placeholder="搜索所有工作区会话"
-          aria-label="搜索所有工作区会话"
+          placeholder={ui("搜索所有工作区会话")}
+          aria-label={ui("搜索所有工作区会话")}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           className="conversation-search"
         />
       </div>
       <div className="conversation-heading">
-        <span>{archivedView ? '已归档' : query.trim() ? '搜索' : '项目'}</span>
+        <span>{archivedView ? ui("已归档") : query.trim() ? ui("搜索") : ui("项目")}</span>
         <div className="conversation-heading-actions">
           <span>{groupedView ? snapshot.workspaces.length : displayedIds.length}</span>
-          {!archivedView && <Tooltip title="批量操作"><Button type="text" size="small" icon={<CheckSquareOutlined />} aria-label="批量操作" onClick={onToggleBatch} /></Tooltip>}
-          <Tooltip title={archivedView ? '返回对话' : '查看已归档'}><Button type="text" size="small" icon={<InboxOutlined />} aria-label={archivedView ? '返回对话' : '查看已归档'} onClick={() => { if (batchMode) onToggleBatch(); setArchivedView((value) => !value); setOpenMenuId(null) }} /></Tooltip>
-          {groupedView && <Tooltip title="添加或新建工作区"><Button type="text" size="small" icon={<PlusOutlined />} aria-label="添加或新建工作区" onClick={onAdd} /></Tooltip>}
+          {!archivedView && <Tooltip title={ui("批量操作")}><Button type="text" size="small" icon={<CheckSquareOutlined />} aria-label={ui("批量操作")} onClick={onToggleBatch} /></Tooltip>}
+          <Tooltip title={archivedView ? ui("返回对话") : ui("查看已归档")}><Button type="text" size="small" icon={<InboxOutlined />} aria-label={archivedView ? ui("返回对话") : ui("查看已归档")} onClick={() => { if (batchMode) onToggleBatch(); setArchivedView((value) => !value); setOpenMenuId(null) }} /></Tooltip>
+          {groupedView && <Tooltip title={ui("添加或新建工作区")}><Button type="text" size="small" icon={<PlusOutlined />} aria-label={ui("添加或新建工作区")} onClick={onAdd} /></Tooltip>}
         </div>
       </div>
       {batchMode && !archivedView && (
-        <div className="batch-toolbar" aria-label="批量会话操作">
-          <span>已选 {selectedIds.length} 项</span>
-          <Button size="small" onClick={() => onSelectionChange([...new Set([...selectedIds, ...displayedIds])])}>全选</Button>
-          <Button size="small" onClick={() => onSelectionChange([])}>清空</Button>
-          <Button size="small" icon={<PushpinOutlined />} disabled={selectedIds.length === 0} onClick={() => onUpdateMetadata(selectedIds, { pinnedWorkspace: true })}>置顶</Button>
-          <Button size="small" icon={<InboxOutlined />} disabled={selectedIds.length === 0} onClick={() => onArchive(selectedIds)}>归档</Button>
-          <Button size="small" danger icon={<DeleteOutlined />} disabled={selectedIds.length === 0} onClick={() => onDelete(selectedIds)}>删除</Button>
-          <Button size="small" type="primary" onClick={onToggleBatch}>完成</Button>
+        <div className="batch-toolbar" aria-label={ui("批量会话操作")}>
+          <span>{ui("已选") + " "}{selectedIds.length}{" " + ui("项")}</span>
+          <Button size="small" onClick={() => onSelectionChange([...new Set([...selectedIds, ...displayedIds])])}>{ui("全选")}</Button>
+          <Button size="small" onClick={() => onSelectionChange([])}>{ui("清空")}</Button>
+          <Button size="small" icon={<PushpinOutlined />} disabled={selectedIds.length === 0} onClick={() => onUpdateMetadata(selectedIds, { pinnedWorkspace: true })}>{ui("置顶")}</Button>
+          <Button size="small" icon={<InboxOutlined />} disabled={selectedIds.length === 0} onClick={() => onArchive(selectedIds)}>{ui("归档")}</Button>
+          <Button size="small" danger icon={<DeleteOutlined />} disabled={selectedIds.length === 0} onClick={() => onDelete(selectedIds)}>{ui("删除")}</Button>
+          <Button size="small" type="primary" onClick={onToggleBatch}>{ui("完成")}</Button>
         </div>
       )}
       <nav
         className={`conversation-list ${groupedView ? 'workspace-group-list' : ''}`}
-        aria-label={groupedView ? '工作区与会话' : '会话列表'}
+        aria-label={groupedView ? ui("工作区与会话") : ui("会话列表")}
         onScroll={(event) => {
           const element = event.currentTarget
           if (!groupedView || batchMode || recentCollapsed || recentVisibleCount >= recentItems.length) return
@@ -543,7 +552,7 @@ function Sidebar({
                   type="text"
                   size="small"
                   icon={group.collapsed ? <RightOutlined /> : <DownOutlined />}
-                  aria-label={`${group.collapsed ? '展开' : '收起'}最近会话`}
+                  aria-label={ui`${group.collapsed ? ui("展开") : ui("收起")}最近会话`}
                   aria-expanded={!group.collapsed}
                   className="recent-conversation-toggle"
                   onClick={() => setRecentCollapsed((value) => !value)}
@@ -557,52 +566,52 @@ function Sidebar({
               const isRunning = snapshot.runningConversationIds.includes(conversation.id)
               const rowClassName = `conversation-item branch-depth-${branchDepth} ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === menuId ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
               const menuItems: MenuProps['items'] = [
-                { key: 'rename', label: '重命名', icon: <EditOutlined /> },
-                { key: 'batch', label: batchMode ? '退出批量操作' : '批量操作', icon: <CheckSquareOutlined /> },
-                { key: 'pin-global', label: conversation.pinnedGlobal ? '取消全局置顶' : '全局置顶', icon: <PushpinOutlined /> },
-                { key: 'pin-workspace', label: conversation.pinnedWorkspace ? '取消工作区置顶' : '工作区内置顶', icon: <PushpinOutlined /> },
-                { key: 'group', label: '移动到分组', icon: <FolderOutlined /> },
-                { key: 'unread', label: conversation.unread ? '标记为已读' : '标记为未读', icon: <MailOutlined /> },
-                { key: 'side-task', label: '开始侧边任务', icon: <BranchesOutlined /> },
-                { key: 'delegate', label: '向此会话派发任务', icon: <SendOutlined />, disabled: snapshot.settings.activeConversationId === conversation.id || Boolean(conversation.archivedAt) || Boolean(conversation.sideTask) },
+                { key: 'rename', label: ui("重命名"), icon: <EditOutlined /> },
+                { key: 'batch', label: batchMode ? ui("退出批量操作") : ui("批量操作"), icon: <CheckSquareOutlined /> },
+                { key: 'pin-global', label: conversation.pinnedGlobal ? ui("取消全局置顶") : ui("全局置顶"), icon: <PushpinOutlined /> },
+                { key: 'pin-workspace', label: conversation.pinnedWorkspace ? ui("取消工作区置顶") : ui("工作区内置顶"), icon: <PushpinOutlined /> },
+                { key: 'group', label: ui("移动到分组"), icon: <FolderOutlined /> },
+                { key: 'unread', label: conversation.unread ? ui("标记为已读") : ui("标记为未读"), icon: <MailOutlined /> },
+                { key: 'side-task', label: ui("开始侧边任务"), icon: <BranchesOutlined /> },
+                { key: 'delegate', label: ui("向此会话派发任务"), icon: <SendOutlined />, disabled: snapshot.settings.activeConversationId === conversation.id || Boolean(conversation.archivedAt) || Boolean(conversation.sideTask) },
                 {
                   key: 'more',
-                  label: '更多',
+                  label: ui("更多"),
                   icon: <MoreOutlined />,
                   children: [
-                    { key: 'copy-id', label: '复制会话 ID', icon: <CopyOutlined /> },
-                    ...(conversation.unread ? [{ key: 'mark-read', label: '清除未读', icon: <MailOutlined /> }] : []),
-                    ...(conversation.archivedAt ? [{ key: 'restore', label: '恢复归档', icon: <RollbackOutlined /> }] : []),
+                    { key: 'copy-id', label: ui("复制会话 ID"), icon: <CopyOutlined /> },
+                    ...(conversation.unread ? [{ key: 'mark-read', label: ui("清除未读"), icon: <MailOutlined /> }] : []),
+                    ...(conversation.archivedAt ? [{ key: 'restore', label: ui("恢复归档"), icon: <RollbackOutlined /> }] : []),
                   ],
                 },
                 { type: 'divider' },
                 conversation.archivedAt
-                  ? { key: 'restore-main', label: '恢复归档', icon: <RollbackOutlined /> }
-                  : { key: 'archive', label: isRunning ? '归档（请先停止任务）' : '归档', icon: <InboxOutlined />, disabled: isRunning },
-                { key: 'delete', label: isRunning ? '永久删除（请先停止任务）' : '永久删除', icon: <DeleteOutlined />, danger: true, disabled: isRunning },
+                  ? { key: 'restore-main', label: ui("恢复归档"), icon: <RollbackOutlined /> }
+                  : { key: 'archive', label: isRunning ? ui("归档（请先停止任务）") : ui("归档"), icon: <InboxOutlined />, disabled: isRunning },
+                { key: 'delete', label: isRunning ? ui("永久删除（请先停止任务）") : ui("永久删除"), icon: <DeleteOutlined />, danger: true, disabled: isRunning },
               ]
               const content = (
                 <>
-                  {batchMode && <Checkbox checked={selected.has(conversation.id)} aria-label={`选择会话 ${conversation.title}`} onClick={(event) => event.stopPropagation()} onChange={() => toggleSelection(conversation.id)} />}
+                  {batchMode && <Checkbox checked={selected.has(conversation.id)} aria-label={ui`选择会话 ${conversation.title}`} onClick={(event) => event.stopPropagation()} onChange={() => toggleSelection(conversation.id)} />}
                   <button
                     type="button"
                     className="conversation-select"
                     onClick={() => batchMode ? toggleSelection(conversation.id) : onSelect(conversation.id)}
-                    title={conversation.title}
+                    title={conversationDisplayTitle(conversation)}
                     aria-current={snapshot.settings.activeConversationId === conversation.id ? 'page' : undefined}
                   >
-                    {conversation.scheduledTaskId ? <ClockCircleOutlined title="定时任务" /> : conversation.sideTask ? <Tooltip title={parent ? `分支来源：${parent.title}` : '会话分支'}><BranchesOutlined aria-label={parent ? `分支来源：${parent.title}` : '会话分支'} /></Tooltip> : <MessageOutlined />}
-                    <span className="conversation-title">{conversation.title}</span>
+                    {conversation.scheduledTaskId ? <ClockCircleOutlined title={ui("定时任务")} /> : conversation.sideTask ? <Tooltip title={parent ? ui`分支来源：${parent.title}` : ui("会话分支")}><BranchesOutlined aria-label={parent ? ui`分支来源：${parent.title}` : ui("会话分支")} /></Tooltip> : <MessageOutlined />}
+                    <span className="conversation-title">{conversationDisplayTitle(conversation)}</span>
                     {(conversation.pinnedGlobal || conversation.pinnedWorkspace) && <PushpinOutlined className="conversation-pin" />}
                     {conversation.source === 'codex' && <small className="conversation-source">Codex</small>}
-                    {conversation.source !== 'codex' && conversation.resumeUnavailable && <small className="conversation-source">只读</small>}
+                    {conversation.source !== 'codex' && conversation.resumeUnavailable && <small className="conversation-source">{ui("只读")}</small>}
                   {query.trim() && conversation.workspaceId !== activeWorkspace?.id && (
-                    <small className="conversation-source">{workspaceNames.get(conversation.workspaceId) || '其他工作区'}</small>
+                    <small className="conversation-source">{workspaceNames.get(conversation.workspaceId) || ui("其他工作区")}</small>
                   )}
                   </button>
-                  {conversation.unread && <span className="conversation-unread-dot" aria-label="未读" />}
-                  {isRunning && <LoadingOutlined className="conversation-running" spin title={snapshot.reconnectingConversations?.some((item) => item.conversationId === conversation.id) ? '正在重连' : '运行中'} aria-label={snapshot.reconnectingConversations?.some((item) => item.conversationId === conversation.id) ? '正在重连' : '运行中'} />}
-                  {!batchMode && <Button type="text" size="small" icon={<MoreOutlined />} aria-label={`会话菜单 ${conversation.title}`} aria-haspopup="menu" aria-expanded={openMenuId === menuId} className="conversation-menu-button" onClick={(event) => { event.stopPropagation(); setOpenWorkspaceMenuId(null); setOpenMenuId(menuId) }} />}
+                  {conversation.unread && <span className="conversation-unread-dot" aria-label={ui("未读")} />}
+                  {isRunning && <LoadingOutlined className="conversation-running" spin title={snapshot.reconnectingConversations?.some((item) => item.conversationId === conversation.id) ? ui("正在重连") : ui("运行中")} aria-label={snapshot.reconnectingConversations?.some((item) => item.conversationId === conversation.id) ? ui("正在重连") : ui("运行中")} />}
+                  {!batchMode && <Button type="text" size="small" icon={<MoreOutlined />} aria-label={ui`会话菜单 ${conversation.title}`} aria-haspopup="menu" aria-expanded={openMenuId === menuId} className="conversation-menu-button" onClick={(event) => { event.stopPropagation(); setOpenWorkspaceMenuId(null); setOpenMenuId(menuId) }} />}
                   <time>{timeLabel(conversation.updatedAt)}</time>
                 </>
               )
@@ -639,19 +648,17 @@ function Sidebar({
               )
             })}
             {group.recent && !group.collapsed && !batchMode && group.items.length < (group.totalItems || 0) && (
-              <Button type="text" className="workspace-show-more" onClick={() => setRecentVisibleCount((count) => Math.min(count + RECENT_CONVERSATION_PAGE_SIZE, group.totalItems || 0))}>
-                展示更早的会话（还有 {(group.totalItems || 0) - group.items.length} 条）
-              </Button>
+              <Button type="text" className="workspace-show-more" onClick={() => setRecentVisibleCount((count) => Math.min(count + RECENT_CONVERSATION_PAGE_SIZE, group.totalItems || 0))}>{ui`展示更早的会话（还有 ${(group.totalItems || 0) - group.items.length} 条）`}</Button>
             )}
             {group.workspace && !group.collapsed && group.totalItems === 0 && (
-              <div className="workspace-conversation-empty">暂无会话</div>
+              <div className="workspace-conversation-empty">{ui("暂无会话")}</div>
             )}
             {group.workspace && !group.collapsed && !batchMode && (group.totalItems || 0) > WORKSPACE_CONVERSATION_PREVIEW_COUNT && (
               <Button type="text" className="workspace-show-more" onClick={() => setWorkspacePageSizes((current) => ({
                 ...current,
                 [group.workspace!.id]: group.showAll ? WORKSPACE_CONVERSATION_PREVIEW_COUNT : group.items.length + WORKSPACE_CONVERSATION_PREVIEW_COUNT,
               }))}>
-                {group.showAll ? '收起到前 15 条' : `展示更多（还有 ${(group.totalItems || 0) - group.items.length} 条）`}
+                {group.showAll ? ui("收起到前 15 条") : ui`展示更多（还有 ${(group.totalItems || 0) - group.items.length} 条）`}
               </Button>
             )}
           </section>
@@ -660,7 +667,7 @@ function Sidebar({
           <Empty
             className="conversation-empty"
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description={query.trim() ? '没有匹配的会话' : '没有已归档会话'}
+            description={query.trim() ? ui("没有匹配的会话") : ui("没有已归档会话")}
           />
         )}
       </nav>
@@ -668,12 +675,12 @@ function Sidebar({
         {snapshot.auth.state === 'signed_in' ? (
           <Dropdown trigger={['click']} placement="topLeft" menu={{
             items: [
-              { key: 'switch', label: '切换 MOI 账号', onClick: onMoiLogin },
-              { key: 'settings', label: '连接设置', onClick: onSettings },
-              { key: 'logout', label: '退出本机 MOI 登录', danger: true, onClick: onMoiLogout },
+              { key: 'switch', label: ui("切换 MOI 账号"), onClick: onMoiLogin },
+              { key: 'settings', label: ui("连接设置"), onClick: onSettings },
+              { key: 'logout', label: ui("退出本机 MOI 登录"), danger: true, onClick: onMoiLogout },
             ],
           }}>
-            <button type="button" className="account-row" aria-label="MOI 账号菜单" title={snapshot.auth.session?.subject}>
+            <button type="button" className="account-row" aria-label={ui("MOI 账号菜单")} title={snapshot.auth.session?.subject}>
               <span className="account-dot online" />
               <span>{snapshot.auth.session?.subject}</span>
               <DownOutlined />
@@ -682,29 +689,29 @@ function Sidebar({
         ) : (
           <button type="button" className="account-row" onClick={moiLoginAvailable(snapshot.auth.state) ? onMoiLogin : onSettings}>
             <span className="account-dot" />
-            <span>{moiLoginAvailable(snapshot.auth.state) ? '登录并连接' : authLabels[snapshot.auth.state]}</span>
+            <span>{moiLoginAvailable(snapshot.auth.state) ? ui("登录并连接") : authLabels[snapshot.auth.state]}</span>
             <SettingOutlined />
           </button>
         )}
         <div className="version-row desktop-version-row">
           <span>Astra Desktop {snapshot.build?.appVersion || update?.currentVersion}</span>
           {update && (update.canDownload || update.canInstall || updating) && (
-            <Tooltip title={updating ? '正在下载并准备更新' : `升级至 ${update.availableVersion}`}>
+            <Tooltip title={updating ? ui("正在下载并准备更新") : ui`升级至 ${update.availableVersion}`}>
               <Button
                 className="sidebar-update-hint"
                 type="text"
                 size="small"
                 icon={<DownloadOutlined />}
                 loading={updating}
-                aria-label={updating ? '正在升级' : `升级至 ${update.availableVersion}`}
+                aria-label={updating ? ui("正在升级") : ui`升级至 ${update.availableVersion}`}
                 onClick={onUpdate}
               >
-                {updating ? (update.progress ? `${Math.floor(update.progress.percent)}%` : '升级中') : '升级'}
+                {updating ? (update.progress ? `${Math.floor(update.progress.percent)}%` : ui("升级中")) : ui("升级")}
               </Button>
             </Tooltip>
           )}
         </div>
-        <div className="version-row">Astra CLI {snapshot.astraVersion || '检测中'}</div>
+        <div className="version-row">Astra CLI {snapshot.astraVersion || ui("检测中")}</div>
       </div>
     </aside>
   )
@@ -712,26 +719,29 @@ function Sidebar({
 
 function QueuedMessageView({
   message,
+  submittingFirst = false,
   onEdit,
   onCopy,
   onCancel,
 }: {
   message: ChatMessage
+  submittingFirst?: boolean
   onEdit: () => void
   onCopy: () => void
   onCancel: () => void
 }) {
-  const label = message.interjection === true ? '插话' : '等待发送'
+  const label = message.interjection === true ? ui("插话") : submittingFirst ? ui("正在发送") : ui("等待发送")
   return (
-    <article className="queued-message" aria-label={message.interjection === true ? '排队插话' : '排队消息'}>
+    <article className="queued-message" aria-label={message.interjection === true ? ui("排队插话") : ui("排队消息")}>
       <div className="queued-message-meta">
         <span className="queued-message-label"><ArrowRightOutlined />{label}</span>
         <div className="queued-message-actions">
-          <Tooltip title={`编辑${label}`}><Button type="text" size="small" icon={<EditOutlined />} aria-label={`编辑${label}`} onClick={onEdit} /></Tooltip>
-          <Tooltip title={`复制${label}`}><Button type="text" size="small" icon={<CopyOutlined />} aria-label={`复制${label}`} onClick={onCopy} /></Tooltip>
-          <Tooltip title={`取消${label}`}><Button type="text" size="small" icon={<CloseOutlined />} aria-label={`取消${label}`} onClick={onCancel} /></Tooltip>
+          <Tooltip title={ui`编辑${label}`}><Button type="text" size="small" icon={<EditOutlined />} aria-label={ui`编辑${label}`} onClick={onEdit} /></Tooltip>
+          <Tooltip title={ui`复制${label}`}><Button type="text" size="small" icon={<CopyOutlined />} aria-label={ui`复制${label}`} onClick={onCopy} /></Tooltip>
+          <Tooltip title={ui`取消${label}`}><Button type="text" size="small" icon={<CloseOutlined />} aria-label={ui`取消${label}`} onClick={onCancel} /></Tooltip>
         </div>
       </div>
+      <MessageReferences references={message.conversationReferences} />
       {message.text && <div className="queued-message-text">{message.text}</div>}
       {Boolean(message.attachments?.length) && (
         <div className="queued-message-files">
@@ -781,76 +791,76 @@ function DataImportView({
   const progressPercent = importProgress ? codexImportPercent(importProgress) : undefined
   const remainingMs = importProgress ? codexImportRemainingMs(importProgress, progressNow) : undefined
   const progressPhase = importProgress ? {
-    preparing: '正在读取 Codex 数据',
-    conversations: '正在导入对话',
-    workspaces: '正在导入工作区',
-    resources: '正在导入所选资源',
-    saving: '正在保存导入结果',
-    finalizing: '正在完成导入',
-    completed: '导入完成',
+    preparing: ui("正在读取 Codex 数据"),
+    conversations: ui("正在导入对话"),
+    workspaces: ui("正在导入工作区"),
+    resources: ui("正在导入所选资源"),
+    saving: ui("正在保存导入结果"),
+    finalizing: ui("正在完成导入"),
+    completed: ui("导入完成"),
   }[importProgress.phase] : ''
   const progressDetail = importProgress?.phase === 'conversations'
-    ? `已处理 ${importProgress.phaseCurrent || 0} / ${importProgress.phaseTotal || 0} 条对话`
+    ? ui`已处理 ${importProgress.phaseCurrent || 0} / ${importProgress.phaseTotal || 0} 条对话`
     : importProgress?.phase === 'workspaces'
-      ? `已处理 ${importProgress.phaseCurrent || 0} / ${importProgress.phaseTotal || 0} 个工作区`
+      ? ui`已处理 ${importProgress.phaseCurrent || 0} / ${importProgress.phaseTotal || 0} 个工作区`
       : importProgress?.phase === 'resources'
-        ? '正在写入选中的资源副本并激活可用配置'
+        ? ui("正在写入选中的资源副本并激活可用配置")
         : importProgress?.phase === 'saving'
-          ? '正在保存会话索引与导入摘要'
+          ? ui("正在保存会话索引与导入摘要")
           : importProgress?.phase === 'finalizing'
-            ? '正在写入工作区记忆并刷新导入结果'
+            ? ui("正在写入工作区记忆并刷新导入结果")
             : importProgress?.phase === 'completed'
-              ? '所有选中内容均已处理'
-              : '正在统计需要导入的内容'
+              ? ui("所有选中内容均已处理")
+              : ui("正在统计需要导入的内容")
   const progressTiming = importProgress?.phase === 'completed'
-    ? '处理完成'
+    ? ui("处理完成")
     : remainingMs !== undefined
-      ? `预计还需约 ${formatCodexImportRemaining(remainingMs)}`
+      ? ui`预计还需约 ${formatCodexImportRemaining(remainingMs)}`
       : importProgress?.phase === 'saving' || importProgress?.phase === 'finalizing'
-        ? '即将完成'
-        : '正在估算剩余时间'
+        ? ui("即将完成")
+        : ui("正在估算剩余时间")
   return (
     <div className="import-view">
       <header className="main-header import-header">
         <div className="header-title">
-          <Button type="text" icon={<ArrowLeftOutlined />} aria-label="返回聊天" onClick={onBack} />
-          <div><h1>数据导入</h1><div className="header-subtitle">从其他应用导入新增内容</div></div>
+          <Button type="text" icon={<ArrowLeftOutlined />} aria-label={ui("返回聊天")} onClick={onBack} />
+          <div><h1>{ui("数据导入")}</h1><div className="header-subtitle">{ui("从其他应用导入新增内容")}</div></div>
         </div>
-        <Button icon={<ReloadOutlined />} loading={detecting} onClick={() => onDetect(includeArchived)}>重新检测</Button>
+        <Button icon={<ReloadOutlined />} loading={detecting} onClick={() => onDetect(includeArchived)}>{ui("重新检测")}</Button>
       </header>
       <div className="import-scroll">
         <div className="import-intro">
-          <h2>把已有工作带到 Astra Desktop</h2>
-          <p>手动导入已有对话和所选资源，导入期间只读来源数据。</p>
+          <h2>{ui("把已有工作带到 Astra Desktop")}</h2>
+          <p>{ui("手动导入已有对话和所选资源，导入期间只读来源数据。")}</p>
         </div>
         <section className="import-section">
-          <div className="import-section-heading"><h3>从应用导入</h3><span>手动快照 · 可重复导入新增内容</span></div>
+          <div className="import-section-heading"><h3>{ui("从应用导入")}</h3><span>{ui("手动快照 · 可重复导入新增内容")}</span></div>
           <div className="import-source-list">
             <div className="import-source-card">
               <div className="import-source-main">
                 <div className="source-logo astra-logo"><AstraMark size={25} /></div>
-                <div className="source-copy"><strong>Astra CLI</strong><span>本地 JSONL 会话历史</span></div>
-                <span className="source-selection">按会话选择</span>
-                <Button type="primary" onClick={onImportAstra}>选择并导入</Button>
+                <div className="source-copy"><strong>Astra CLI</strong><span>{ui("本地 JSONL 会话历史")}</span></div>
+                <span className="source-selection">{ui("按会话选择")}</span>
+                <Button type="primary" onClick={onImportAstra}>{ui("选择并导入")}</Button>
               </div>
-              <div className="source-detail"><CheckCircleFilled /><span>会话消息、工具调用与 Token 用量</span></div>
+              <div className="source-detail"><CheckCircleFilled /><span>{ui("会话消息、工具调用与 Token 用量")}</span></div>
             </div>
             <div className="import-source-card codex-source-card">
               <div className="import-source-main">
                 <div className="source-logo codex-logo"><CodeOutlined /></div>
                 <div className="source-copy">
                   <strong>Codex</strong>
-                  <span>{detection?.available === false ? '未检测到本地 Codex 数据' : '轻量导入 · 普通项目沿用原目录，续聊时的文件修改写入该目录。'}</span>
+                  <span>{detection?.available === false ? ui("未检测到本地 Codex 数据") : ui("轻量导入 · 普通项目沿用原目录，续聊时的文件修改写入该目录。")}</span>
                 </div>
-                <span className="source-selection">{detection ? codexSelectionLabel(detection, customSelection) : '全部内容'}</span>
-                <Button disabled={!detection?.available || importing} onClick={() => setSelectionOpen(true)}>{customSelection ? '修改选择' : '选择内容'}</Button>
-                <Button type="primary" loading={importing} disabled={!detection?.available} onClick={() => onImportCodex({ includeArchived, ...customSelection })}>导入数据</Button>
+                <span className="source-selection">{detection ? codexSelectionLabel(detection, customSelection) : ui("全部内容")}</span>
+                <Button disabled={!detection?.available || importing} onClick={() => setSelectionOpen(true)}>{customSelection ? ui("修改选择") : ui("选择内容")}</Button>
+                <Button type="primary" loading={importing} disabled={!detection?.available} onClick={() => onImportCodex({ includeArchived, ...customSelection })}>{ui("导入数据")}</Button>
               </div>
               {importing && importProgress && (
                 <div className="codex-import-progress" aria-live="polite" aria-busy={importProgress.phase !== 'completed'}>
                   <div className="codex-import-progress-heading"><strong>{progressPhase}</strong><span>{progressTiming}</span></div>
                   {progressPercent === undefined ? (
-                    <div className="codex-import-progress-wait"><LoadingOutlined spin /><span>正在确定导入数量</span></div>
+                    <div className="codex-import-progress-wait"><LoadingOutlined spin /><span>{ui("正在确定导入数量")}</span></div>
                   ) : <Progress percent={progressPercent} status="active" size="small" />}
                   <div className="codex-import-progress-detail">{progressDetail}</div>
                 </div>
@@ -860,31 +870,31 @@ function DataImportView({
                   <div className="codex-import-item" key={label}><CheckCircleFilled /><span><strong>{label}</strong><small>{detail}</small></span></div>
                 ))}
               </div>
-              <div className="source-detail"><Checkbox checked={includeArchived} onChange={(event) => { setIncludeArchived(event.target.checked); onDetect(event.target.checked) }}>同时导入 Codex 已归档会话</Checkbox><span>默认仅导入活跃会话；勾选后本次导入包含归档副本，不会改变 Codex 的归档状态。</span></div>
+              <div className="source-detail"><Checkbox checked={includeArchived} onChange={(event) => { setIncludeArchived(event.target.checked); onDetect(event.target.checked) }}>{ui("同时导入 Codex 已归档会话")}</Checkbox><span>{ui("默认仅导入活跃会话；勾选后本次导入包含归档副本，不会改变 Codex 的归档状态。")}</span></div>
               <div className="source-detail codex-workspace-mode">
-                <span>Git worktree 会另建独立工作区，保留跟踪文件和未忽略的成果。</span>
-                {customSelection && <Button type="text" onClick={() => setCustomSelection(null)}>恢复全部</Button>}
+                <span>{ui("Git worktree 会另建独立工作区，保留跟踪文件和未忽略的成果。")}</span>
+                {customSelection && <Button type="text" onClick={() => setCustomSelection(null)}>{ui("恢复全部")}</Button>}
               </div>
-              <div className="source-detail"><Button type="text" danger disabled={importing} icon={<DeleteOutlined />} onClick={onResetCodex}>清除已导入的 Codex 数据</Button></div>
-              <div className="source-detail"><CheckCircleFilled /><span>对话历史保存在 Astra。工作目录不可用时，仍可查看已导入的历史。</span></div>
+              <div className="source-detail"><Button type="text" danger disabled={importing} icon={<DeleteOutlined />} onClick={onResetCodex}>{ui("清除已导入的 Codex 数据")}</Button></div>
+              <div className="source-detail"><CheckCircleFilled /><span>{ui("对话历史保存在 Astra。工作目录不可用时，仍可查看已导入的历史。")}</span></div>
               {detection && detection.metadataOnlyConversations > 0 && (
-                <div className="source-detail warning"><span>源数据中有 {detection.metadataOnlyConversations} 条记录仅有 Codex 元数据；保留工作区内的此类记录只导入标题与摘要。</span></div>
+                <div className="source-detail warning"><span>{ui("源数据中有") + " "}{detection.metadataOnlyConversations}{" " + ui("条记录仅有 Codex 元数据；保留工作区内的此类记录只导入标题与摘要。")}</span></div>
               )}
               {detection && detection.unavailableWorkspaces > 0 && (
-                <div className="source-detail warning"><span>检测到 {detection.unavailableWorkspaces} 个历史工作区目录已不存在。</span></div>
+                <div className="source-detail warning"><span>{ui("检测到") + " "}{detection.unavailableWorkspaces}{" " + ui("个历史工作区目录已不存在。")}</span></div>
               )}
             </div>
           </div>
         </section>
         <section className="import-section">
-          <div className="import-section-heading"><h3>从 SSH 实例导入</h3><span>当前版本暂未支持</span></div>
-          <div className="ssh-empty"><strong>尚未添加 SSH 实例</strong><span>后续可在设置 → 连接中添加 SSH 实例并检测。</span></div>
+          <div className="import-section-heading"><h3>{ui("从 SSH 实例导入")}</h3><span>{ui("当前版本暂未支持")}</span></div>
+          <div className="ssh-empty"><strong>{ui("尚未添加 SSH 实例")}</strong><span>{ui("后续可在设置 → 连接中添加 SSH 实例并检测。")}</span></div>
         </section>
-        <div className="import-safety"><CheckCircleFilled /><span>全局 Skill 可导入 Astra，专用 worktree 可同时导入工作区 Skill。MCP 凭据需手动补充，Codex 插件和定时任务作为记录保留。</span></div>
+        <div className="import-safety"><CheckCircleFilled /><span>{ui("全局 Skill 可导入 Astra，专用 worktree 可同时导入工作区 Skill。MCP 凭据需手动补充，Codex 插件和定时任务作为记录保留。")}</span></div>
         {snapshot.codexImport && (
           <div className="import-last-summary">
-            <span>上次导入：{new Date(snapshot.codexImport.importedAt).toLocaleString('zh-CN')}{snapshot.codexImport.resources ? ` · 已激活 ${snapshot.codexImport.resources.skills.activated} 个 Skill、${snapshot.codexImport.resources.mcpServers.activated} 个 MCP` : ''}</span>
-            <Button type="link" onClick={onOpenFolder}>打开快照目录</Button>
+            <span>{ui("上次导入：")}{new Date(snapshot.codexImport.importedAt).toLocaleString(getUiLanguage())}{snapshot.codexImport.resources ? ui` · 已激活 ${snapshot.codexImport.resources.skills.activated} 个 Skill、${snapshot.codexImport.resources.mcpServers.activated} 个 MCP` : ''}</span>
+            <Button type="link" onClick={onOpenFolder}>{ui("打开快照目录")}</Button>
           </div>
         )}
       </div>
@@ -907,17 +917,34 @@ function DataImportView({
 interface WorkspaceAppProps {
   resolvedMode: ResolvedThemeMode
   onAppearanceChange: (value: AppearancePreferences) => void
+  onUiLanguageChange: (value?: UiLanguage) => void
 }
 
-type ComposerDraft = { text: string; files: FileAttachmentInput[] }
+type DraftReference = Pick<ConversationSearchResult, 'conversationId' | 'title' | 'workspaceName'>
+type ComposerMentionOption = {
+  id: string
+  title: string
+  detail?: string
+  group: 'files' | 'memory' | 'templates' | 'conversations'
+  text?: string
+  reference?: DraftReference
+  attach?: true
+}
+type ComposerDraft = { text: string; files: FileAttachmentInput[]; references: DraftReference[] }
 
-const EMPTY_COMPOSER: ComposerDraft = { text: '', files: [] }
+const EMPTY_COMPOSER: ComposerDraft = { text: '', files: [], references: [] }
+const MENTION_LIST_ID = 'composer-conversation-mentions'
 
-function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
+function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: WorkspaceAppProps) {
   const { message, modal } = AntApp.useApp()
   const secrets = useWycccSecrets()
   const [snapshot, setSnapshot] = useState<DesktopSnapshot | null>(null)
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({})
+  const [mentionCaret, setMentionCaret] = useState<{ key: string; start: number; end: number; dismissed?: boolean } | null>(null)
+  const [mentionComposing, setMentionComposing] = useState(false)
+  const [mentionIndex, setMentionIndex] = useState(0)
+  const [mentionMemories, setMentionMemories] = useState<{ key: string; items: WorkspaceMemory[] }>()
+  const [mentionSearch, setMentionSearch] = useState<{ key: string; options: DraftReference[]; error?: true } | null>(null)
   const [sendingScopes, setSendingScopes] = useState<Set<string>>(() => new Set())
   const submittingRef = useRef(new Set<string>())
   const [updateState, setUpdateState] = useState<UpdateSnapshot>()
@@ -1056,6 +1083,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     return () => window.clearInterval(timer)
   }, [snapshot?.auth.state])
 
+  useEffect(() => {
+    if (snapshot) onUiLanguageChange(snapshot.settings.uiLanguage)
+  }, [onUiLanguageChange, snapshot?.settings.uiLanguage, Boolean(snapshot)])
+
   const conversation = snapshot?.conversations.find((item) => item.id === snapshot.settings.activeConversationId) || null
   const codexHistoryOnly = conversation?.source === 'codex' && conversation.resumeUnavailable
   const conversationReadOnly = codexHistoryOnly || Boolean(conversation?.snapshotReadError)
@@ -1064,14 +1095,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   ))
   const queuedMessages = conversation?.messages.filter((message) => message.role === 'user' && message.status === 'queued') || []
   const running = snapshot?.runningConversationIds.includes(conversation?.id || '') || false
-  const queuedInterjectionCount = queuedMessages.filter((message) => message.interjection === true).length
-  const queuedRegularCount = queuedMessages.length - queuedInterjectionCount
-  const queuedSummary = [queuedInterjectionCount ? `${queuedInterjectionCount} 条插话` : '', queuedRegularCount ? `${queuedRegularCount} 条排队消息` : ''].filter(Boolean).join(' · ')
   const lastUserIndex = conversation?.messages.reduce((index, message, current) => (
     message.role === 'user' && message.status !== 'queued' ? current : index
   ), -1) ?? -1
-  const waitingForFirstResponse = Boolean(running && conversation && (lastUserIndex >= 0 || queuedMessages.length > 0)
-    && !conversation.messages.slice(lastUserIndex + 1).some((message) => message.role === 'assistant'))
   const reconnecting = snapshot?.reconnectingConversations?.find((item) => item.conversationId === conversation?.id)
   const approval = snapshot?.approvals.find((item) => item.conversationId === conversation?.id) || null
   const scheduledApproval = snapshot?.approvals.find((item) => item.scheduledRunId && (view !== 'chat' || item.conversationId !== conversation?.id)) || null
@@ -1083,17 +1109,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     conversationId: targetConversationId,
   }), [targetWorkspaceId, targetConversationId])
   const composerKey = conversationTargetKey(conversationTarget)
-  const { text: draft, files: pendingFiles } = drafts[composerKey] || EMPTY_COMPOSER
+  const { text: draft, files: pendingFiles, references: draftReferences } = drafts[composerKey] || EMPTY_COMPOSER
   const sending = sendingScopes.has(composerKey)
-  composerDirty.current = Object.values(drafts).some((entry) => Boolean(entry.text || entry.files.length))
+  const firstMessage = conversation?.messages.find((item) => item.role !== 'system')
+  const submittingFirstId = (sending || running) && firstMessage?.role === 'user'
+    && firstMessage.status === 'queued' && firstMessage.interjection !== true ? firstMessage.id : undefined
+  const pendingQueue = queuedMessages.filter((item) => item.id !== submittingFirstId)
+  const queuedInterjectionCount = pendingQueue.filter((item) => item.interjection === true).length
+  const queuedRegularCount = pendingQueue.length - queuedInterjectionCount
+  const queuedSummary = [queuedInterjectionCount ? ui`${queuedInterjectionCount} 条插话` : '', queuedRegularCount ? ui`${queuedRegularCount} 条排队消息` : ''].filter(Boolean).join(' · ')
+  const waitingForFirstResponse = (Boolean(submittingFirstId) || (sending && !firstMessage)
+    || Boolean(running && lastUserIndex >= 0))
+    && !conversation?.messages.slice(lastUserIndex + 1).some((item) => item.role === 'assistant')
+  const hasComposerInput = Boolean(draft.trim() || pendingFiles.length || draftReferences.length)
+  composerDirty.current = Object.values(drafts).some((entry) => Boolean(entry.text || entry.files.length || entry.references.length))
     || sendingScopes.size > 0 || Boolean(queuedEditValue || messageEditValue)
-  const updateDraft = useCallback((update: (current: ComposerDraft) => ComposerDraft) => {
+  const updateDraft = useCallback((update: (current: ComposerDraft) => ComposerDraft, key = composerKey) => {
     setDrafts((current) => {
-      const next = update(current[composerKey] || EMPTY_COMPOSER)
-      if (next.text || next.files.length) return { ...current, [composerKey]: next }
-      if (!(composerKey in current)) return current
+      const next = update(current[key] || EMPTY_COMPOSER)
+      if (next.text || next.files.length || next.references.length) return { ...current, [key]: next }
+      if (!(key in current)) return current
       const remaining = { ...current }
-      delete remaining[composerKey]
+      delete remaining[key]
       return remaining
     })
   }, [composerKey])
@@ -1116,6 +1153,108 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   )
   const conversations = snapshot?.conversations || []
   const existingGroups = useMemo(() => [...new Set(conversations.map((conversation) => conversation.groupName).filter((name): name is string => Boolean(name)))].sort((a, b) => a.localeCompare(b, 'zh-CN')), [conversations])
+  const mention = !conversationReadOnly && !mentionComposing && mentionCaret?.key === composerKey && !mentionCaret.dismissed
+    ? conversationMentionAt(draft, mentionCaret.start, mentionCaret.end)
+    : null
+  const mentionQuery = mention?.query || ''
+  const mentionSearchKey = mentionQuery ? JSON.stringify([snapshot?.authRevision, composerKey, mentionQuery]) : ''
+  useEffect(() => {
+    if (!mentionSearchKey) return
+    let ignore = false
+    const timer = window.setTimeout(() => {
+      void window.astraDesktop.searchConversations(mentionQuery, true).then((options) => {
+        if (!ignore) setMentionSearch({ key: mentionSearchKey, options })
+      }).catch(() => {
+        if (!ignore) setMentionSearch({ key: mentionSearchKey, options: [], error: true })
+      })
+    }, 140)
+    return () => {
+      ignore = true
+      window.clearTimeout(timer)
+    }
+  }, [mentionQuery, mentionSearchKey])
+  const recentMentions: DraftReference[] = mention && !mentionQuery
+    ? conversations.filter((item) => !item.snapshotReadError && (item.messageCount || item.messages.length) > 0)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((item) => ({
+        conversationId: item.id,
+        title: item.title,
+        workspaceName: snapshot?.workspaces.find((workspace) => workspace.id === item.workspaceId)?.name || '',
+      }))
+    : []
+  const currentSearch = mentionSearch?.key === mentionSearchKey ? mentionSearch : null
+  const mentionWorkspaceKey = mention && targetWorkspaceId ? JSON.stringify([snapshot?.authRevision, targetWorkspaceId]) : ''
+  useEffect(() => {
+    if (!mentionWorkspaceKey) return
+    let ignore = false
+    void window.astraDesktop.listWorkspaceMemories(targetWorkspaceId).then((items) => {
+      if (!ignore) setMentionMemories({ key: mentionWorkspaceKey, items })
+    }).catch(() => {
+      if (!ignore) setMentionMemories({ key: mentionWorkspaceKey, items: [] })
+    })
+    return () => { ignore = true }
+  }, [mentionWorkspaceKey, targetWorkspaceId])
+  const canAddMention = draftReferences.length < MAX_CONVERSATION_REFERENCES
+  const matchesMention = (value: string) => value.toLocaleLowerCase().includes(mentionQuery.toLocaleLowerCase())
+  const mentionOptions: ComposerMentionOption[] = []
+  if (mention) {
+    if (pendingFiles.length < MAX_FILE_ATTACHMENTS && matchesMention(ui("添加文件 附件 图片 文档 file attachment"))) {
+      mentionOptions.push({ id: 'attach', group: 'files', title: ui("添加文件"), detail: ui("从本机选择文件并附加到消息"), attach: true })
+    }
+    if (activeWorkspace && matchesMention(ui`当前项目目录 文件夹 workspace folder ${activeWorkspace.name}`)) {
+      mentionOptions.push({
+        id: 'project-root', group: 'files', title: ui("当前项目目录"), detail: activeWorkspace.name,
+        text: ui`当前项目目录「${activeWorkspace.name}」的根目录（.）`,
+      })
+    }
+    for (const memory of mentionMemories?.key === mentionWorkspaceKey ? mentionMemories.items : []) {
+      if (!memory.enabled || memory.status !== 'confirmed' || !matchesMention(ui`项目记忆 memory ${memory.content}`)) continue
+      mentionOptions.push({ id: `memory-${memory.id}`, group: 'memory', title: memory.content, text: ui`项目记忆：${memory.content}` })
+    }
+    if (canAddMention) {
+      const references = (mentionQuery ? currentSearch?.options || [] : recentMentions)
+        .filter((entry) => entry.conversationId !== conversation?.id
+          && !draftReferences.some((reference) => reference.conversationId === entry.conversationId))
+        .slice(0, 8)
+      mentionOptions.push(...references.map((reference) => ({
+        id: `chat-${reference.conversationId}`, group: 'conversations' as const,
+        title: reference.title, detail: reference.workspaceName, reference,
+      })))
+    }
+    for (const template of promptTemplates) {
+      if (!matchesMention(`${template.label} ${template.command}`)) continue
+      mentionOptions.push({ id: template.command, group: 'templates', title: template.label, detail: template.command, text: template.prompt })
+    }
+  }
+  const activeMentionIndex = Math.min(mentionIndex, Math.max(0, mentionOptions.length - 1))
+
+  const chooseMention = (option: ComposerMentionOption) => {
+    if (!mention || (option.reference && !canAddMention)) return
+    const { start, end } = mention
+    const inserted = option.text || ''
+    updateDraft((current) => ({
+      ...current,
+      text: current.text.slice(0, start) + inserted + current.text.slice(end),
+      references: option.reference ? [...current.references, option.reference] : current.references,
+    }))
+    setMentionCaret(null)
+    if (option.attach) {
+      fileInputRef.current?.click()
+      return
+    }
+    const textarea = inputRef.current?.resizableTextArea?.textArea
+    if (textarea) window.requestAnimationFrame(() => {
+      if (textarea !== inputRef.current?.resizableTextArea?.textArea) return
+      textarea.focus()
+      textarea.setSelectionRange(start + inserted.length, start + inserted.length)
+    })
+  }
+  const readMentionCaret = (input: HTMLTextAreaElement, edited = false) => {
+    const next = { key: composerKey, start: input.selectionStart, end: input.selectionEnd }
+    if (edited) setMentionIndex(0)
+    setMentionCaret((current) => !edited && current?.key === next.key && current.start === next.start && current.end === next.end
+      ? current : next)
+  }
   const slashOptions = useMemo(() => {
     if (!draft.startsWith('/')) return []
     const search = draft.slice(1).trim().toLocaleLowerCase()
@@ -1224,7 +1363,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     } catch (cause) {
       const text = cause instanceof Error ? cause.message : String(cause)
       setError(text)
-      message.error(text)
+      message.error(productText(text))
     }
   }, [message])
 
@@ -1263,7 +1402,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     }
     const filePath = resolveDocumentPath(href, baseDirectory)
     if (!filePath) {
-      message.error('无法识别这个链接。')
+      message.error(ui("无法识别这个链接。"))
       return
     }
     const requestId = ++documentRequestRef.current
@@ -1294,12 +1433,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
       return
     }
     if (action === 'copy-link') {
-      void execute(() => window.astraDesktop.writeClipboard(href), '链接地址已复制')
+      void execute(() => window.astraDesktop.writeClipboard(href), ui("链接地址已复制"))
       return
     }
     const documentPath = filePath || href
     if (!filePath && action !== 'copy-path') {
-      message.error('无法识别这个文档路径。')
+      message.error(ui("无法识别这个文档路径。"))
       return
     }
     if (action === 'open-file') void execute(() => window.astraDesktop.openDocument(documentPath, 'default'))
@@ -1308,14 +1447,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     else if (action === 'save-as') {
       void execute(async () => {
         const saved = await window.astraDesktop.saveDocumentAs(documentPath)
-        if (saved) message.success(`已保存到 ${saved}`)
+        if (saved) message.success(ui`已保存到 ${saved}`)
       })
-    } else if (action === 'copy-path') void execute(() => window.astraDesktop.writeClipboard(documentPath), '路径已复制')
+    } else if (action === 'copy-path') void execute(() => window.astraDesktop.writeClipboard(documentPath), ui("路径已复制"))
     else if (action === 'copy-content') {
       void execute(async () => {
         const content = await window.astraDesktop.readDocumentContent(documentPath)
         await window.astraDesktop.writeClipboard(content)
-        message.success('文件内容已复制')
+        message.success(ui("文件内容已复制"))
       })
     } else if (action === 'reveal') void execute(() => window.astraDesktop.revealDocument(documentPath))
   }, [conversationTarget, closeDocument, execute, message])
@@ -1332,20 +1471,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const archiveConversations = useCallback((ids: string[]) => {
     setBatchMode(false)
     setSelectedIds([])
-    void execute(() => window.astraDesktop.updateConversationMetadata(ids, { archivedAt: new Date().toISOString() }), `已归档 ${ids.length} 个会话`)
+    void execute(() => window.astraDesktop.updateConversationMetadata(ids, { archivedAt: new Date().toISOString() }), ui`已归档 ${ids.length} 个会话`)
   }, [execute])
 
   const deleteConversations = useCallback((ids: string[]) => {
     modal.confirm({
-      title: `永久删除 ${ids.length} 个会话？`,
-      content: `将永久删除：${(snapshot?.conversations || []).filter((item) => ids.includes(item.id)).map((item) => item.title).join('、')}。只删除 Astra Desktop 内的记录、快照和未共享附件，并阻止再次导入；不会修改 Codex 或 Astra 来源数据。`,
-      okText: '永久删除',
-      cancelText: '取消',
+      title: ui`永久删除 ${ids.length} 个会话？`,
+      content: ui`将永久删除：${(snapshot?.conversations || []).filter((item) => ids.includes(item.id)).map((item) => item.title).join('、')}。只删除 Astra Desktop 内的记录、快照和未共享附件，并阻止再次导入；不会修改 Codex 或 Astra 来源数据。`,
+      okText: ui("永久删除"),
+      cancelText: ui("取消"),
       okButtonProps: { danger: true },
       onOk: () => {
         setBatchMode(false)
         setSelectedIds([])
-        return execute(() => window.astraDesktop.deleteConversations(ids), `已永久删除 ${ids.length} 个会话`)
+        return execute(() => window.astraDesktop.deleteConversations(ids), ui`已永久删除 ${ids.length} 个会话`)
       },
     })
   }, [execute, modal, snapshot?.conversations])
@@ -1354,19 +1493,19 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     void execute(async () => {
       const conversation = await window.astraDesktop.startSideTask(id)
       await window.astraDesktop.selectConversation(conversation.id)
-      message.success('已创建并切换至侧边任务')
+      message.success(ui("已创建并切换至侧边任务"))
     })
   }, [execute, message])
 
   const exportConversation = useCallback((format: 'markdown' | 'json') => {
     if (!conversation) {
-      message.warning('请先选择要导出的会话。')
+      message.warning(ui("请先选择要导出的会话。"))
       return
     }
     const id = conversation.id
     void execute(async () => {
       const saved = await window.astraDesktop.exportConversation(id, format)
-      if (saved) message.success(`已导出到 ${saved}`)
+      if (saved) message.success(ui`已导出到 ${saved}`)
     })
   }, [conversation, execute, message])
 
@@ -1374,7 +1513,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     if (!conversation || messageActionBusy) return
     const conversationId = conversation.id
     setMessageActionBusy(true)
-    void execute(() => window.astraDesktop.branchFromMessage(conversationId, target.id), '已创建会话分支')
+    void execute(() => window.astraDesktop.branchFromMessage(conversationId, target.id), ui("已创建会话分支"))
       .finally(() => setMessageActionBusy(false))
   }, [conversation, execute, messageActionBusy, message])
 
@@ -1382,7 +1521,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     if (!conversation || running || checkpointBusy) return
     const conversationId = conversation.id
     setCheckpointBusy(true)
-    void execute(() => window.astraDesktop.createTaskCheckpoint(conversationId), '检查点已保存')
+    void execute(() => window.astraDesktop.createTaskCheckpoint(conversationId), ui("检查点已保存"))
       .finally(() => setCheckpointBusy(false))
   }, [checkpointBusy, conversation, execute, running])
 
@@ -1390,7 +1529,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     if (!conversation || running || checkpointBusy) return
     const conversationId = conversation.id
     setCheckpointBusy(true)
-    void execute(() => window.astraDesktop.resumeTaskCheckpoint(conversationId, checkpoint.id), '已从检查点继续')
+    void execute(() => window.astraDesktop.resumeTaskCheckpoint(conversationId, checkpoint.id), ui("已从检查点继续"))
       .finally(() => setCheckpointBusy(false))
   }, [checkpointBusy, conversation, execute, running])
 
@@ -1401,7 +1540,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     void execute(async () => {
       const target = await window.astraDesktop.branchFromTaskCheckpoint(conversationId, checkpoint.id)
       await window.astraDesktop.selectConversation(target.id)
-    }, '已创建分支并从检查点继续')
+    }, ui("已创建分支并从检查点继续"))
       .finally(() => setCheckpointBusy(false))
   }, [checkpointBusy, conversation, execute, running])
 
@@ -1409,7 +1548,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     if (!conversation || messageActionBusy) return
     const conversationId = conversation.id
     setMessageActionBusy(true)
-    void execute(() => window.astraDesktop.regenerateMessage(conversationId, target.id), '正在重新生成回答')
+    void execute(() => window.astraDesktop.regenerateMessage(conversationId, target.id), ui("正在重新生成回答"))
       .finally(() => setMessageActionBusy(false))
   }, [conversation, execute, messageActionBusy, message])
 
@@ -1423,12 +1562,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     const conversationId = conversation?.id
     const messageId = messageEditTarget.id
     if (!conversationId) {
-      message.warning('原会话不存在。')
+      message.warning(ui("原会话不存在。"))
       return
     }
     const text = messageEditValue.trim()
     setMessageActionBusy(true)
-    void execute(() => window.astraDesktop.resendMessage(conversationId, messageId, text), '已重发消息')
+    void execute(() => window.astraDesktop.resendMessage(conversationId, messageId, text), ui("已重发消息"))
       .finally(() => {
         setMessageActionBusy(false)
         setMessageEditTarget(null)
@@ -1448,7 +1587,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   }, [execute])
 
   const copyConversationId = useCallback((id: string) => {
-    void execute(() => navigator.clipboard.writeText(id), '会话 ID 已复制')
+    void execute(() => navigator.clipboard.writeText(id), ui("会话 ID 已复制"))
   }, [execute])
 
   const openQueuedEdit = useCallback((conversationId: string, message: ChatMessage) => {
@@ -1463,18 +1602,18 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     const messageId = queuedEditTarget.id
     const text = queuedEditValue.trim()
     setMetadataBusy(true)
-    void execute(() => window.astraDesktop.updateQueuedMessage(conversationId, messageId, text), `${queuedEditTarget.interjection === true ? '插话' : '消息'}已更新`).finally(() => {
+    void execute(() => window.astraDesktop.updateQueuedMessage(conversationId, messageId, text), ui`${queuedEditTarget.interjection === true ? ui("插话") : ui("消息")}已更新`).finally(() => {
       setMetadataBusy(false)
       setQueuedEditTarget(null)
     })
   }, [execute, metadataBusy, queuedEditConversationId, queuedEditTarget, queuedEditValue])
 
   const cancelQueuedMessage = useCallback((conversationId: string, messageId: string) => {
-    void execute(() => window.astraDesktop.cancelQueuedMessage(conversationId, messageId), '已取消排队消息')
+    void execute(() => window.astraDesktop.cancelQueuedMessage(conversationId, messageId), ui("已取消排队消息"))
   }, [execute])
 
   const flushQueuedMessages = useCallback((conversationId: string) => {
-    void execute(() => window.astraDesktop.flushQueuedMessages(conversationId), '开始发送排队消息')
+    void execute(() => window.astraDesktop.flushQueuedMessages(conversationId), ui("开始发送排队消息"))
   }, [execute])
 
   const openRename = useCallback((conversation: Conversation) => {
@@ -1487,7 +1626,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     const id = renameTarget.id
     const title = renameValue.trim()
     setMetadataBusy(true)
-    void execute(() => window.astraDesktop.updateConversationMetadata([id], { title }), '会话已重命名').finally(() => {
+    void execute(() => window.astraDesktop.updateConversationMetadata([id], { title }), ui("会话已重命名")).finally(() => {
       setMetadataBusy(false)
       setRenameTarget(null)
     })
@@ -1503,7 +1642,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     const id = groupTarget.id
     const groupName = groupValue.trim()
     setMetadataBusy(true)
-    void execute(() => window.astraDesktop.updateConversationMetadata([id], { groupName }), groupName ? `已移动到 ${groupName}` : '已取消分组').finally(() => {
+    void execute(() => window.astraDesktop.updateConversationMetadata([id], { groupName }), groupName ? ui`已移动到 ${groupName}` : ui("已取消分组")).finally(() => {
       setMetadataBusy(false)
       setGroupTarget(null)
     })
@@ -1631,81 +1770,81 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     const commands: PaletteItem[] = [
       {
         id: 'new-conversation',
-        section: '命令',
+        section: ui("命令"),
         icon: <PlusOutlined />,
-        label: '新建会话',
-        detail: '当前工作区',
+        label: ui("新建会话"),
+        detail: ui("当前工作区"),
         run: newConversation,
       },
       {
         id: 'work',
-        section: '命令',
+        section: ui("命令"),
         icon: <FlagOutlined />,
-        label: '打开目标与任务',
-        detail: '持久目标、Task Graph 与产物',
+        label: ui("打开目标与任务"),
+        detail: ui("持久目标、Task Graph 与产物"),
         run: openWorkView,
       },
       {
         id: 'scheduled',
-        section: '命令',
+        section: ui("命令"),
         icon: <ClockCircleOutlined />,
-        label: '打开定时任务',
-        detail: '每日检查、报告与运行记录',
+        label: ui("打开定时任务"),
+        detail: ui("每日检查、报告与运行记录"),
         run: openScheduledView,
       },
       {
         id: 'usage',
-        section: '命令',
+        section: ui("命令"),
         icon: <BarChartOutlined />,
-        label: '打开 Token 用量',
-        detail: '本地会话统计',
+        label: ui("打开 Token 用量"),
+        detail: ui("本地会话统计"),
         run: openUsageView,
       },
       {
         id: 'collaboration',
-        section: '命令',
+        section: ui("命令"),
         icon: <TeamOutlined />,
-        label: '打开协作中心',
-        detail: '任务队列与结果',
+        label: ui("打开协作中心"),
+        detail: ui("任务队列与结果"),
         run: openCollaborationView,
       },
       {
         id: 'imports',
-        section: '命令',
+        section: ui("命令"),
         icon: <ImportOutlined />,
-        label: '打开数据导入',
-        detail: 'Astra CLI 与 Codex 快照',
+        label: ui("打开数据导入"),
+        detail: ui("Astra CLI 与 Codex 快照"),
         run: openImportView,
       },
       {
         id: 'settings',
-        section: '命令',
+        section: ui("命令"),
         icon: <SettingOutlined />,
-        label: '打开设置',
-        detail: '连接、模型与权限',
+        label: ui("打开设置"),
+        detail: ui("连接、模型与权限"),
         run: () => setSettingsOpen(true),
       },
       ...(conversation ? [
         {
           id: 'export-markdown',
-          section: '命令',
+          section: ui("命令"),
           icon: <ExportOutlined />,
-          label: '导出为 Markdown',
+          label: ui("导出为 Markdown"),
           detail: conversation.title,
           run: () => exportConversation('markdown'),
         },
         {
           id: 'export-json',
-          section: '命令',
+          section: ui("命令"),
           icon: <CodeOutlined />,
-          label: '导出为 JSON',
+          label: ui("导出为 JSON"),
           detail: conversation.title,
           run: () => exportConversation('json'),
         },
       ] as PaletteItem[] : []),
       ...promptTemplates.map((template) => ({
         id: `template:${template.command}`,
-        section: '提示词',
+        section: ui("提示词"),
         icon: <FileTextOutlined />,
         label: `${template.command} ${template.label}`,
         detail: template.prompt,
@@ -1718,8 +1857,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
       id: 'wyccc-observatory',
       section: '✦',
       icon: <StarFilled />,
-      label: '✦ 来自作者的工作台',
-      detail: '观星台',
+      label: ui("✦ 来自作者的工作台"),
+      detail: ui("观星台"),
       run: secrets.openObservatory,
     }] : []
     const workspaceNames = new Map((snapshot?.workspaces || []).map((workspace) => [workspace.id, workspace.name]))
@@ -1738,11 +1877,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
         const detail = matched
           ? matched.snippet
           : query
-            ? item.preview || `${workspaceNames.get(item.workspaceId) || '工作区'} · ${timeLabel(item.updatedAt)}`
-            : `${workspaceNames.get(item.workspaceId) || '工作区'} · ${timeLabel(item.updatedAt)}`
+            ? item.preview || `${workspaceNames.get(item.workspaceId) || ui("工作区")} · ${timeLabel(item.updatedAt)}`
+            : `${workspaceNames.get(item.workspaceId) || ui("工作区")} · ${timeLabel(item.updatedAt)}`
         return {
           id: `conversation:${item.id}`,
-          section: '会话',
+          section: ui("会话"),
           icon: <MessageOutlined />,
           label: item.title,
           detail,
@@ -1780,10 +1919,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     if (files.length === 0 || updateHandoff.current) return
     const available = MAX_FILE_ATTACHMENTS - pendingFiles.length
     if (available <= 0) {
-      message.warning('每条消息最多添加 4 个文件。')
+      message.warning(ui("每条消息最多添加 4 个文件。"))
       return
     }
-    if (files.length > available) message.warning(`每条消息最多添加 4 个文件，已忽略多余文件。`)
+    if (files.length > available) message.warning(ui("每条消息最多添加 4 个文件，已忽略多余文件。"))
     const revision = accountRevisionRef.current
     attachmentReads.current += 1
     const results = await Promise.allSettled(files.slice(0, available).map(readAttachment))
@@ -1795,32 +1934,38 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
       setPendingFiles((current) => [...current, ...accepted].slice(0, MAX_FILE_ATTACHMENTS))
     }
     const rejected = results.find((result) => result.status === 'rejected')
-    if (rejected?.status === 'rejected') message.error(rejected.reason instanceof Error ? rejected.reason.message : String(rejected.reason))
+    if (rejected?.status === 'rejected') {
+      const text = rejected.reason instanceof Error ? rejected.reason.message : String(rejected.reason)
+      message.error(productText(text))
+    }
   }
 
   async function submit(mode: SendMessageMode = 'steer') {
     if (updateHandoff.current) return
     const text = draft.trim()
-    if (conversationReadOnly || (!text && pendingFiles.length === 0) || submittingRef.current.has(composerKey) || checkpointBusy) return
+    if (conversationReadOnly || !hasComposerInput || submittingRef.current.has(composerKey) || checkpointBusy) return
     const files = pendingFiles
     const revision = accountRevisionRef.current
-    const restoreDraft = () => {
+    const restoreDraft = (target = conversationTarget) => {
       if (revision !== accountRevisionRef.current) return
       updateDraft((current) => ({
         text: [draft, current.text].filter(Boolean).join('\n'),
         files: [...files, ...current.files].slice(0, MAX_FILE_ATTACHMENTS),
-      }))
+        references: [...new Map([...draftReferences, ...current.references].map((reference) => [reference.conversationId, reference])).values()]
+          .slice(0, MAX_CONVERSATION_REFERENCES),
+      }), conversationTargetKey(target))
     }
     submittingRef.current.add(composerKey)
     setSendingScopes(new Set(submittingRef.current))
     updateDraft(() => EMPTY_COMPOSER)
+    setMentionCaret(null)
     followLatestRef.current = true
     inputRef.current?.focus()
     let failure: string | undefined
     try {
-      const result = await window.astraDesktop.sendMessage(text, files, conversationTarget, mode, snapshot?.authRevision)
+      const result = await window.astraDesktop.sendMessage(text, files, conversationTarget, mode, snapshot?.authRevision, draftReferences.map((reference) => reference.conversationId))
       if (!result.ok) {
-        if (!result.recorded) restoreDraft()
+        if (!result.recorded) restoreDraft(result.draftTarget)
         failure = result.error
       }
     } catch (cause) {
@@ -1832,7 +1977,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     }
     if (failure) {
       setError(failure)
-      message.error(failure)
+      message.error(productText(failure))
     }
   }
 
@@ -1854,10 +1999,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     try {
       if (!update.canInstall) {
         const downloaded = await window.astraDesktop.downloadUpdate()
-        if (!downloaded.canInstall) throw new Error(downloaded.error || '下载未返回可安装的更新包。')
+        if (!downloaded.canInstall) throw new Error(downloaded.error || ui("下载未返回可安装的更新包。"))
       }
       if (composerDirty.current || attachmentReads.current) {
-        throw new Error('更新已下载。请先处理未发送的消息或附件，再更新并重启。')
+        throw new Error(ui("更新已下载。请先处理未发送的消息或附件，再更新并重启。"))
       }
       updateHandoff.current = true
       setUpdateRestarting(true)
@@ -1871,12 +2016,22 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     }
   }
 
+  const firstResponseThinking = waitingForFirstResponse && (
+      <div className="assistant-message first-response-thinking" role="status" aria-live="polite" aria-label={ui("Astra 正在思考")}>
+        <div className="assistant-avatar"><AstraMark size={19} /></div>
+        <div className="assistant-body">
+          <div className="assistant-name">Astra</div>
+          <div className="thinking-indicator"><span /><span /><span /><em>{ui("正在思考")}</em></div>
+        </div>
+      </div>
+  )
+
   if (!snapshot) {
     return (
       <div className="startup-screen">
         <div className="startup-brand"><AstraMark size={38} /><strong>Astra Desktop</strong></div>
         <Skeleton active title={{ width: 220 }} paragraph={{ rows: 3, width: 320 }} />
-        {error && <Alert type="error" title="无法读取桌面状态" description={error} action={<Button onClick={() => void refresh()}>重试</Button>} />}
+        {error && <Alert type="error" title={ui("无法读取桌面状态")} description={productText(error)} action={<Button onClick={() => void refresh()}>{ui("重试")}</Button>} />}
       </div>
     )
   }
@@ -1894,7 +2049,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     try {
       const fileAccess = await window.astraDesktop.requestDocumentsAccess()
       setSnapshot((current) => current ? { ...current, fileAccess } : current)
-      if (fileAccess.documents === 'granted') message.success('文稿访问已开启')
+      if (fileAccess.documents === 'granted') message.success(ui("文稿访问已开启"))
     } finally {
       setFileAccessBusy(false)
     }
@@ -1915,7 +2070,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
       await window.astraDesktop.activateWorkspace(workspace.id)
       setConversationPanelOpen(true)
       setWorkspaceCreatorOpen(false)
-      message.success(`已添加 ${workspace.name}`)
+      message.success(ui`已添加 ${workspace.name}`)
     }
   })
   const createWorkspace = () => {
@@ -1928,12 +2083,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
       setConversationPanelOpen(true)
       setWorkspaceCreatorOpen(false)
       setWorkspaceName('')
-      message.success(`已创建 ${workspace.name}`)
+      message.success(ui`已创建 ${workspace.name}`)
     }).finally(() => setCreatingWorkspace(false))
   }
   const workspaceAction = (workspace: Workspace, action: WorkspaceAction) => {
     if (action === 'pin') {
-      void execute(() => window.astraDesktop.updateWorkspace(workspace.id, { pinned: !workspace.pinned }), workspace.pinned ? `已取消置顶 ${workspace.name}` : `已置顶 ${workspace.name}`)
+      void execute(() => window.astraDesktop.updateWorkspace(workspace.id, { pinned: !workspace.pinned }), workspace.pinned ? ui`已取消置顶 ${workspace.name}` : ui`已置顶 ${workspace.name}`)
     } else if (action === 'rename') {
       setWorkspaceRenameTarget(workspace)
       setWorkspaceRenameValue(workspace.name)
@@ -1944,16 +2099,16 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     } else if (action === 'archive') {
       void execute(async () => {
         const count = await window.astraDesktop.archiveWorkspace(workspace.id)
-        message.success(`已归档 ${workspace.name} 的 ${count} 个会话`)
+        message.success(ui`已归档 ${workspace.name} 的 ${count} 个会话`)
       })
     } else if (action === 'remove') {
       modal.confirm({
-        title: `移除工作区 ${workspace.name}？`,
-        content: '只从 Astra Desktop 移除工作区和会话记录，不删除项目目录，也不修改 Codex 或其他来源应用的数据。',
-        okText: '移除工作区',
-        cancelText: '取消',
+        title: ui`移除工作区 ${workspace.name}？`,
+        content: ui("只从 Astra Desktop 移除工作区和会话记录，不删除项目目录，也不修改 Codex 或其他来源应用的数据。"),
+        okText: ui("移除工作区"),
+        cancelText: ui("取消"),
         okButtonProps: { danger: true },
-        onOk: () => execute(() => window.astraDesktop.removeWorkspace(workspace.id), `已移除 ${workspace.name}`),
+        onOk: () => execute(() => window.astraDesktop.removeWorkspace(workspace.id), ui`已移除 ${workspace.name}`),
       })
     }
   }
@@ -1964,7 +2119,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     void execute(async () => {
       await window.astraDesktop.updateWorkspace(workspaceRenameTarget.id, { name })
       setWorkspaceRenameTarget(null)
-    }, '工作区已重命名').finally(() => {
+    }, ui("工作区已重命名")).finally(() => {
       setWorkspaceMetadataBusy(false)
     })
   }
@@ -1974,7 +2129,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     void execute(async () => {
       await window.astraDesktop.updateWorkspace(workspaceAppearanceTarget.id, patch)
       setWorkspaceAppearanceTarget(null)
-    }, '工作区外观已更新').finally(() => {
+    }, ui("工作区外观已更新")).finally(() => {
       setWorkspaceMetadataBusy(false)
     })
   }
@@ -1984,10 +2139,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const confirmMoiLogout = () => {
     setSettingsOpen(false)
     modal.confirm({
-      title: '退出本机 MOI 登录？',
-      content: 'Astra Desktop 和同一凭证目录下的本机 Astra CLI 都会退出此账号。',
-      okText: '退出本机登录',
-      cancelText: '取消',
+      title: ui("退出本机 MOI 登录？"),
+      content: ui("Astra Desktop 和同一凭证目录下的本机 Astra CLI 都会退出此账号。"),
+      okText: ui("退出本机登录"),
+      cancelText: ui("取消"),
       okButtonProps: { danger: true },
       onOk: () => execute(async () => {
         const result = await window.astraDesktop.logoutMoi()
@@ -2001,7 +2156,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const astraLoginButton = moiLoginAvailable(auth.state) || auth.state === 'authorizing'
     ? (
       <Button type="primary" icon={<LinkOutlined />} loading={auth.state === 'authorizing'} disabled={authBusy || !snapshot.astraVersion} onClick={startAstraLogin}>
-        {auth.state === 'authorizing' ? '等待授权' : auth.state === 'error' ? '重新登录' : '登录并连接'}
+        {auth.state === 'authorizing' ? ui("等待授权") : auth.state === 'error' ? ui("重新登录") : ui("登录并连接")}
       </Button>
     )
     : undefined
@@ -2067,10 +2222,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
             className="update-banner"
             showIcon
             type={updateActionError || update.error || update.restartError ? 'error' : 'info'}
-            title={updateRestarting ? '正在准备更新并重启' : update.restartError ? '上次更新失败' : update.availableVersion ? `Astra Desktop ${update.availableVersion} 可更新` : '检查更新失败'}
-            description={updateActionError || update.restartError || update.error}
+            title={updateRestarting ? ui("正在准备更新并重启") : update.restartError ? ui("上次更新失败") : update.availableVersion ? ui`Astra Desktop ${update.availableVersion} 可更新` : ui("检查更新失败")}
+            description={productText(updateActionError || update.restartError || update.error)}
             action={(update.canDownload || update.canInstall || updateBusy)
-              && <Button type="primary" loading={updateBusy} onClick={requestUpdate}>更新并重启</Button>}
+              && <Button type="primary" loading={updateBusy} onClick={requestUpdate}>{ui("更新并重启")}</Button>}
           />
         )}
         {view === 'scheduled' ? (
@@ -2094,9 +2249,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
               setCodexImportProgress({ phase: 'preparing', current: 0, startedAt: new Date().toISOString() })
               void execute(async () => {
                 const result = await window.astraDesktop.importCodex(options)
-                message.success(`Codex 快照已导入：新增 ${result.imported}，更新 ${result.updated}，未变化 ${result.unchanged}${result.failed ? `，失败 ${result.failed}` : ''}${result.resources ? `；激活 ${result.resources.skills.activated} 个 Skill、${result.resources.mcpServers.activated} 个 MCP` : ''}`)
+                message.success(ui`Codex 快照已导入：新增 ${result.imported}，更新 ${result.updated}，未变化 ${result.unchanged}${result.failed ? ui`，失败 ${result.failed}` : ''}${result.resources ? ui`；激活 ${result.resources.skills.activated} 个 Skill、${result.resources.mcpServers.activated} 个 MCP` : ''}`)
                 if (result.unavailableWorkspaces > 0) {
-                  message.warning(`${result.unavailableWorkspaces} 个工作区不可用，已保留对应会话历史。`)
+                  message.warning(ui`${result.unavailableWorkspaces} 个工作区不可用，已保留对应会话历史。`)
                 }
                 await detectCodex(options.includeArchived)
               }).finally(() => {
@@ -2106,16 +2261,16 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
             }}
             onResetCodex={() => {
               modal.confirm({
-                title: '清除全部 Codex 导入数据？',
-                content: '删除 Astra 中的 Codex 工作区、会话快照和导入资源，不修改 Codex 或来源项目。',
-                okText: '全部清除',
-                cancelText: '取消',
+                title: ui("清除全部 Codex 导入数据？"),
+                content: ui("删除 Astra 中的 Codex 工作区、会话快照和导入资源，不修改 Codex 或来源项目。"),
+                okText: ui("全部清除"),
+                cancelText: ui("取消"),
                 okButtonProps: { danger: true },
                 onOk: () => execute(async () => {
                   const result = await window.astraDesktop.resetCodexImport()
                   await detectCodex()
-                  if (result.worktreeWarnings.length > 0) message.warning(`导入数据已清除，但有 ${result.worktreeWarnings.length} 个 worktree 需要手动检查。`)
-                  else message.success(`已清除 ${result.removedConversations} 条会话和 ${result.removedWorkspaces} 个 Codex 工作区`)
+                  if (result.worktreeWarnings.length > 0) message.warning(ui`导入数据已清除，但有 ${result.worktreeWarnings.length} 个 worktree 需要手动检查。`)
+                  else message.success(ui`已清除 ${result.removedConversations} 条会话和 ${result.removedWorkspaces} 个 Codex 工作区`)
                 }),
               })
             }}
@@ -2154,24 +2309,24 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           <>
         <header className="main-header">
           <div className="header-title">
-            {!conversationPanelOpen && <Tooltip title="展开对话面板"><Button type="text" icon={<MenuUnfoldOutlined />} className="desktop-sidebar-reopen" aria-label="展开对话面板" onClick={() => setConversationPanelOpen(true)} /></Tooltip>}
-            <Button type="text" icon={<MenuOutlined />} className="mobile-menu" aria-label="打开导航" onClick={() => setNavigationOpen(true)} />
+            {!conversationPanelOpen && <Tooltip title={ui("展开对话面板")}><Button type="text" icon={<MenuUnfoldOutlined />} className="desktop-sidebar-reopen" aria-label={ui("展开对话面板")} onClick={() => setConversationPanelOpen(true)} /></Tooltip>}
+            <Button type="text" icon={<MenuOutlined />} className="mobile-menu" aria-label={ui("打开导航")} onClick={() => setNavigationOpen(true)} />
             <div>
-              <h1>{conversation?.title || '新会话'}</h1>
+              <h1>{conversationDisplayTitle(conversation)}</h1>
               <div className="header-subtitle">
                 <span className={`status-dot ${running ? 'running' : ''}`} />
-                {running ? `Astra 正在工作${queuedSummary ? ` · ${queuedSummary}待发送` : ''}` : conversation?.resumeUnavailable ? '历史只读 · 无法续聊' : conversation?.source === 'codex' ? conversation.runtimeId ? 'Codex 已接续' : 'Codex 导入 · 可续聊' : '就绪'}
+                {running ? ui`Astra 正在工作${queuedSummary ? ui` · ${queuedSummary}待发送` : ''}` : conversation?.resumeUnavailable ? ui("历史只读 · 无法续聊") : conversation?.source === 'codex' ? conversation.runtimeId ? ui("Codex 已接续") : ui("Codex 导入 · 可续聊") : ui("就绪")}
                 <span className="subtitle-divider">·</span>
-                <span>{activeWorkspace?.name || '未选择项目'}</span>
+                <span>{activeWorkspace?.name || ui("未选择项目")}</span>
               </div>
             </div>
           </div>
           <div className="header-actions">
-            <Tooltip title="实时上下文管理">
+            <Tooltip title={ui("实时上下文管理")}>
               <Button
                 type="text"
                 icon={<PieChartOutlined />}
-                aria-label="打开实时上下文管理"
+                aria-label={ui("打开实时上下文管理")}
                 aria-expanded={contextOpen}
                 className={`header-context-button ${contextPressurePercent !== undefined ? 'has-value' : ''}`}
                 onClick={() => {
@@ -2181,29 +2336,29 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                 }}
               >
                 <span className="header-context-copy">
-                  上下文 {contextPressurePercent === undefined ? '未知' : `${contextPressurePercent}%`}
+                  {contextPressurePercent === undefined ? ui("上下文未知") : ui`上下文 ${contextPressurePercent}%`}
                 </span>
               </Button>
             </Tooltip>
-            <Tooltip title="命令面板（⌘K）"><Button type="text" className="header-command-button" icon={<MacCommandOutlined />} aria-label="打开命令面板" onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteActiveIndex(0) }} /></Tooltip>
+            <Tooltip title={ui("命令面板（⌘K）")}><Button type="text" className="header-command-button" icon={<MacCommandOutlined />} aria-label={ui("打开命令面板")} onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteActiveIndex(0) }} /></Tooltip>
             <Dropdown
               menu={{
                 items: [
-                  { key: 'markdown', label: '导出为 Markdown', icon: <FileTextOutlined /> },
-                  { key: 'json', label: '导出为 JSON', icon: <CodeOutlined /> },
+                  { key: 'markdown', label: ui("导出为 Markdown"), icon: <FileTextOutlined /> },
+                  { key: 'json', label: ui("导出为 JSON"), icon: <CodeOutlined /> },
                 ],
                 onClick: ({ key }) => exportConversation(key === 'json' ? 'json' : 'markdown'),
               }}
               trigger={['click']}
             >
-              <Tooltip title="导出会话"><Button type="text" icon={<ExportOutlined />} aria-label="导出会话" /></Tooltip>
+              <Tooltip title={ui("导出会话")}><Button type="text" icon={<ExportOutlined />} aria-label={ui("导出会话")} /></Tooltip>
             </Dropdown>
             {externalCapabilities?.guiAutomation && (
-              <Tooltip title={automation.mode === 'human' || automation.mode === 'stopped' ? '恢复桌面自动化' : '人工接管桌面自动化'}>
+              <Tooltip title={automation.mode === 'human' || automation.mode === 'stopped' ? ui("恢复桌面自动化") : ui("人工接管桌面自动化")}>
                 <Button
                   type="text"
                   icon={automation.mode === 'human' || automation.mode === 'stopped' ? <PlayCircleOutlined /> : <DesktopOutlined />}
-                  aria-label={automation.mode === 'human' || automation.mode === 'stopped' ? '恢复桌面自动化' : '人工接管桌面自动化'}
+                  aria-label={automation.mode === 'human' || automation.mode === 'stopped' ? ui("恢复桌面自动化") : ui("人工接管桌面自动化")}
                   aria-pressed={automation.mode === 'human' || automation.mode === 'stopped'}
                   className={automation.mode === 'human' || automation.mode === 'stopped' ? 'active' : ''}
                   loading={automationBusy}
@@ -2211,13 +2366,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                 />
               </Tooltip>
             )}
-            <Tooltip title="内置浏览器"><Button type="text" icon={<GlobalOutlined />} aria-label="打开内置浏览器" aria-pressed={browserOpen} className={browserOpen ? 'active' : ''} onClick={() => { closeDocument(); setBrowserOpen(true) }} /></Tooltip>
+            <Tooltip title={ui("内置浏览器")}><Button type="text" icon={<GlobalOutlined />} aria-label={ui("打开内置浏览器")} aria-pressed={browserOpen} className={browserOpen ? 'active' : ''} onClick={() => { closeDocument(); setBrowserOpen(true) }} /></Tooltip>
             <NotificationButton
               snapshot={snapshot}
               onOpen={(id) => void execute(() => window.astraDesktop.openNotification(id))}
               onClear={() => void execute(() => window.astraDesktop.markAllNotificationsRead())}
             />
-            <Tooltip title="设置（⌘,）"><Button type="text" icon={<SettingOutlined />} aria-label="设置" onClick={() => setSettingsOpen(true)} /></Tooltip>
+            <Tooltip title={ui("设置（⌘,）")}><Button type="text" icon={<SettingOutlined />} aria-label={ui("设置")} onClick={() => setSettingsOpen(true)} /></Tooltip>
           </div>
         </header>
 
@@ -2227,16 +2382,16 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
             type={auth.state === 'error' || auth.operationError ? 'error' : authBusy || auth.state === 'refresh_in_progress' ? 'info' : 'warning'}
             showIcon
             title={authLabels[auth.state]}
-            description={auth.operationError || auth.summary}
+            description={productText(auth.operationError || auth.summary)}
             action={astraLoginButton || (auth.state === 'no_cli' || auth.state === 'refresh_in_progress'
-              ? <Button onClick={refreshMoiStatus}>重新检查</Button> : undefined)}
+              ? <Button onClick={refreshMoiStatus}>{ui("重新检查")}</Button> : undefined)}
           />
         )}
-        {error && <Alert className="error-alert" type="error" showIcon closable={{ onClose: () => setError('') }} title="操作失败" description={error} />}
+        {error && <Alert className="error-alert" type="error" showIcon closable={{ onClose: () => setError('') }} title={ui("操作失败")} description={productText(error)} />}
         {Boolean(snapshot.unclaimedConversationCount) && (
-          <Alert className="readonly-alert" type="info" showIcon title={`发现 ${snapshot.unclaimedConversationCount} 个升级前的本地会话`}
-            description="原有记录仍保存在本机。请确认要恢复的会话并关联当前账号，即可继续查看和使用。"
-            action={<Button onClick={() => setAstraImportOpen(true)}>恢复历史会话</Button>} />
+          <Alert className="readonly-alert" type="info" showIcon title={ui`发现 ${snapshot.unclaimedConversationCount} 个升级前的本地会话`}
+            description={ui("原有记录仍保存在本机。请确认要恢复的会话并关联当前账号，即可继续查看和使用。")}
+            action={<Button onClick={() => setAstraImportOpen(true)}>{ui("恢复历史会话")}</Button>} />
         )}
         <AutomationBar
           state={automation}
@@ -2246,24 +2401,24 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           onStop={() => void controlAutomation(() => window.astraDesktop.stopAutomation())}
         />
         {conversation?.snapshotReadError && (
-          <Alert className="readonly-alert" type="warning" showIcon title="会话记录无法读取"
-            description={conversation.snapshotReadError} action={<Button onClick={() => void refresh()}>重试读取</Button>} />
+          <Alert className="readonly-alert" type="warning" showIcon title={ui("会话记录无法读取")}
+            description={productText(conversation.snapshotReadError)} action={<Button onClick={() => void refresh()}>{ui("重试读取")}</Button>} />
         )}
         {missingCheckpoint && !conversation?.snapshotReadError && (
-          <Alert className="readonly-alert" type="warning" showIcon title="部分检查点暂不可用" description={missingCheckpoint.unavailableReason} />
+          <Alert className="readonly-alert" type="warning" showIcon title={ui("部分检查点暂不可用")} description={productText(missingCheckpoint.unavailableReason)} />
         )}
         {codexHistoryOnly && (
-          <Alert className="readonly-alert" type="info" showIcon title="Codex 历史可查看，工作目录不可用"
-            description="工作目录恢复后，可在数据导入中重新选择该工作区续聊。" />
+          <Alert className="readonly-alert" type="info" showIcon title={ui("Codex 历史可查看，工作目录不可用")}
+            description={ui("工作目录恢复后，可在数据导入中重新选择该工作区续聊。")} />
         )}
         {conversation && conversation.source !== 'codex' && conversation.resumeUnavailable && (
           <Alert
             className="readonly-alert"
             type="info"
             showIcon
-            title="Astra 历史可查看，当前无法续聊"
-            description="服务端无法恢复这个历史线程，通常是账号或环境已变化。本地消息仍可查看；发送消息将新建 Astra 会话。"
-            action={<Button size="small" onClick={newConversation}>用 Astra 新建会话</Button>}
+            title={ui("Astra 历史可查看，当前无法续聊")}
+            description={ui("服务端无法恢复这个历史线程，通常是账号或环境已变化。本地消息仍可查看；发送消息将新建 Astra 会话。")}
+            action={<Button size="small" onClick={newConversation}>{ui("用 Astra 新建会话")}</Button>}
           />
         )}
 
@@ -2277,8 +2432,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                     <QueuedMessageView
                       key={item.id}
                       message={item}
+                      submittingFirst={item.id === submittingFirstId}
                       onEdit={() => openQueuedEdit(conversation.id, item)}
-                      onCopy={() => void execute(() => navigator.clipboard.writeText(item.text), `${item.interjection === true ? '插话' : '消息'}已复制`)}
+                      onCopy={() => void execute(() => navigator.clipboard.writeText(item.text), ui`${item.interjection === true ? ui("插话") : ui("消息")}已复制`)}
                       onCancel={() => cancelQueuedMessage(conversation.id, item.id)}
                     />
                   )
@@ -2303,22 +2459,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                 />
                 )
               })}
-              {waitingForFirstResponse && (
-                <div className="assistant-message first-response-thinking" role="status" aria-live="polite" aria-label="Astra 正在思考">
-                  <div className="assistant-avatar"><AstraMark size={19} /></div>
-                  <div className="assistant-body">
-                    <div className="assistant-name">Astra</div>
-                    <div className="thinking-indicator"><span /><span /><span /><em>正在思考</em></div>
-                  </div>
-                </div>
-              )}
+              {firstResponseThinking}
               {reconnecting && (
                 <Alert className="turn-reconnect-alert" type="info" showIcon icon={<LoadingOutlined spin />}
-                  title={`连接暂时中断，正在重连 ${reconnecting.attempt}/${reconnecting.maxAttempts}`}
-                  description="正在恢复原任务的状态与输出，不会重复发送你的指令。你也可以停止任务。" />
+                  title={ui`连接暂时中断，正在重连 ${reconnecting.attempt}/${reconnecting.maxAttempts}`}
+                  description={ui("正在恢复原任务的状态与输出，不会重复发送你的指令。你也可以停止任务。")} />
               )}
               {running && !reconnecting && !approval && snapshot.quietConversationIds?.includes(conversation.id) && (
-                <Alert type="info" showIcon title="Astra 暂时没有新输出，任务仍在运行。你可以继续等待，或手动停止任务。" />
+                <Alert type="info" showIcon title={ui("Astra 暂时没有新输出，任务仍在运行。你可以继续等待，或手动停止任务。")} />
               )}
               {approval && <ApprovalCard approval={approval} busy={approvalBusy} onRespond={(decision) => {
                 setApprovalBusy(true)
@@ -2327,55 +2475,57 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                 }).finally(() => setApprovalBusy(false))
               }} />}
             </div>
+          ) : firstResponseThinking ? (
+            <div className="message-list">{firstResponseThinking}</div>
           ) : (
             <div className="welcome-layout">
             <div className="welcome-state">
               <div className="welcome-mark"><AstraMark size={42} /></div>
-              <h2>今天想完成什么？</h2>
-              <p>Astra 可以在 <strong>{activeWorkspace?.name || '你的项目'}</strong> 中阅读代码、执行工具并完成任务。</p>
+              <h2>{ui("今天想完成什么？")}</h2>
+              <p>{ui`Astra 可以在 ${activeWorkspace?.name || ui("你的项目")} 中阅读代码、执行工具并完成任务。`}</p>
               <div className="suggestion-grid">
-                <button type="button" onClick={() => { setDraft('梳理这个项目的结构，告诉我从哪里开始看'); void inputRef.current?.focus() }}>
-                  <CodeOutlined /><span><strong>理解项目</strong><small>梳理结构、依赖和入口</small></span>
+                <button type="button" onClick={() => { setDraft(ui("梳理这个项目的结构，告诉我从哪里开始看")); void inputRef.current?.focus() }}>
+                  <CodeOutlined /><span><strong>{ui("理解项目")}</strong><small>{ui("梳理结构、依赖和入口")}</small></span>
                 </button>
-                <button type="button" onClick={() => { setDraft('检查当前 Git 改动，找出潜在问题并给出修改建议'); void inputRef.current?.focus() }}>
-                  <CopyOutlined /><span><strong>审阅改动</strong><small>检查 diff、边界和风险</small></span>
+                <button type="button" onClick={() => { setDraft(ui("检查当前 Git 改动，找出潜在问题并给出修改建议")); void inputRef.current?.focus() }}>
+                  <CopyOutlined /><span><strong>{ui("审阅改动")}</strong><small>{ui("检查 diff、边界和风险")}</small></span>
                 </button>
-                <button type="button" onClick={() => { setDraft('为这个项目制定一个可执行的小步改进计划'); void inputRef.current?.focus() }}>
-                  <ThunderboltOutlined /><span><strong>制定计划</strong><small>拆分任务和验证步骤</small></span>
+                <button type="button" onClick={() => { setDraft(ui("为这个项目制定一个可执行的小步改进计划")); void inputRef.current?.focus() }}>
+                  <ThunderboltOutlined /><span><strong>{ui("制定计划")}</strong><small>{ui("拆分任务和验证步骤")}</small></span>
                 </button>
               </div>
-              <div className="welcome-hint"><KeyOutlined /> Enter 发送 · Shift + Enter 换行 · 支持粘贴图片与拖拽文件 · ⌘N 新建会话</div>
+              <div className="welcome-hint"><KeyOutlined />{" " + ui("Enter 发送 · Shift + Enter 换行 · 支持粘贴图片与拖拽文件 · ⌘N 新建会话")}</div>
             </div>
             {activeWorkspace && <WorkspaceBriefingPanel key={`${snapshot.authRevision}:${activeWorkspace.id}`} workspaceId={activeWorkspace.id} compact />}
             </div>
           )}
         </div>
         {showJumpToLatest && conversation && conversation.messages.length > 0 && (
-          <Button className="jump-to-latest" icon={<ArrowDownOutlined />} onClick={jumpToLatest}>回到最新</Button>
+          <Button className="jump-to-latest" icon={<ArrowDownOutlined />} onClick={jumpToLatest}>{ui("回到最新")}</Button>
         )}
         </div>
 
         <div className="composer-area">
           {Boolean(conversation?.references?.length) && (
-            <div className="reference-context-bar" aria-label="已引用对话摘要">
-              <span><LinkOutlined />已引用 {conversation?.references?.length} 段摘要</span>
+            <div className="reference-context-bar" aria-label={ui("已引用对话摘要")}>
+              <span><LinkOutlined />{ui("已引用") + " "}{conversation?.references?.length}{" " + ui("段摘要")}</span>
               <div>{conversation?.references?.map((reference) => (
-                <Tooltip key={reference.conversationId} title={<span>{reference.workspaceName} · {new Date(reference.sourceUpdatedAt).toLocaleString('zh-CN')}<br />{reference.summary}</span>}>
+                <Tooltip key={reference.conversationId} title={<span>{reference.workspaceName} · {new Date(reference.sourceUpdatedAt).toLocaleString(getUiLanguage())}<br />{reference.summary}</span>}>
                   <span className="reference-chip"><HistoryOutlined />{reference.title}</span>
                 </Tooltip>
               ))}</div>
             </div>
           )}
-          {queuedMessages.length > 0 && !running && (
+          {pendingQueue.length > 0 && !running && (
             <div className="queued-pending-bar">
               <ClockCircleOutlined />
-              <span>{queuedSummary}等待发送</span>
-              <Button size="small" type="primary" onClick={() => flushQueuedMessages(conversation!.id)}>立即发送</Button>
+              <span>{queuedSummary}{ui("等待发送")}</span>
+              <Button size="small" type="primary" onClick={() => flushQueuedMessages(conversation!.id)}>{ui("立即发送")}</Button>
             </div>
           )}
           <div className={`composer ${running ? 'is-running' : ''}`}>
             {pendingFiles.length > 0 && (
-              <div className="attachment-preview" aria-label="待发送文件">
+              <div className="attachment-preview" aria-label={ui("待发送文件")}>
                 {pendingFiles.map((file, index) => {
                   const kind = classifyFile(file.name, file.mimeType)?.kind
                   return (
@@ -2383,32 +2533,88 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                       {kind === 'image' ? <img src={file.dataUrl} alt={file.name} /> : (
                         <div className="file-preview-copy"><FileTextOutlined /><span>{file.name}</span><small>{formatFileSize(file.size)}</small></div>
                       )}
-                      <Button type="text" size="small" danger icon={<CloseOutlined />} aria-label={`移除文件 ${file.name}`} onClick={() => setPendingFiles((current) => current.filter((_item, itemIndex) => itemIndex !== index))} />
+                      <Button type="text" size="small" danger icon={<CloseOutlined />} aria-label={ui`移除文件 ${file.name}`} onClick={() => setPendingFiles((current) => current.filter((_item, itemIndex) => itemIndex !== index))} />
                     </figure>
                   )
                 })}
+              </div>
+            )}
+            {draftReferences.length > 0 && (
+              <div className="composer-reference-tags" aria-label={ui("待发送的对话引用")}>
+                {draftReferences.map((reference) => (
+                  <Tag className="composer-reference-tag" key={reference.conversationId} title={reference.title}
+                    closable={{ 'aria-label': ui`移除引用 ${reference.title}` }}
+                    onClose={() => updateDraft((current) => ({
+                      ...current,
+                      references: current.references.filter((item) => item.conversationId !== reference.conversationId),
+                    }))}>
+                    <HistoryOutlined /> {reference.title}
+                  </Tag>
+                ))}
               </div>
             )}
             <Input.TextArea
               ref={inputRef}
               value={draft}
               onKeyDown={(event) => {
-                if (slashOptions.length === 0) return
-                if (event.key === 'ArrowDown') {
+                if (event.nativeEvent.isComposing || mentionComposing || event.keyCode === 229) return
+                if (mention) {
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    setMentionCaret((current) => current ? { ...current, dismissed: true } : current)
+                    return
+                  }
+                  if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && mentionOptions.length) {
+                    event.preventDefault()
+                    const offset = event.key === 'ArrowDown' ? 1 : -1
+                    const next = (activeMentionIndex + offset + mentionOptions.length) % mentionOptions.length
+                    setMentionIndex(next)
+                    document.getElementById(`${MENTION_LIST_ID}-${next}`)?.scrollIntoView({ block: 'nearest' })
+                    return
+                  }
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault()
+                    const choice = mentionOptions[activeMentionIndex]
+                    if (choice) chooseMention(choice)
+                    return
+                  }
+                }
+                if (slashOptions.length > 0) {
+                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                    event.preventDefault()
+                    const offset = event.key === 'ArrowDown' ? 1 : -1
+                    setSlashIndex((current) => (current + offset + slashOptions.length) % slashOptions.length)
+                    return
+                  }
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault()
+                    applyPromptTemplate(slashOptions[slashIndex] || slashOptions[0])
+                    return
+                  }
+                  if (event.key === 'Escape') {
+                    event.preventDefault()
+                    setDraft('')
+                    return
+                  }
+                }
+                if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault()
-                  setSlashIndex((current) => (current + 1) % slashOptions.length)
-                } else if (event.key === 'ArrowUp') {
-                  event.preventDefault()
-                  setSlashIndex((current) => (current - 1 + slashOptions.length) % slashOptions.length)
-                } else if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                  event.preventDefault()
-                  applyPromptTemplate(slashOptions[slashIndex] || slashOptions[0])
-                } else if (event.key === 'Escape') {
-                  event.preventDefault()
-                  setDraft('')
+                  void submit()
                 }
               }}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                setDraft(event.target.value)
+                readMentionCaret(event.target, true)
+              }}
+              onSelect={(event) => readMentionCaret(event.currentTarget)}
+              onBlur={() => setMentionCaret(null)}
+              onCompositionStart={() => setMentionComposing(true)}
+              onCompositionEnd={(event) => {
+                setMentionComposing(false)
+                readMentionCaret(event.currentTarget, true)
+              }}
+              aria-controls={mention ? MENTION_LIST_ID : undefined}
+              aria-activedescendant={mention && mentionOptions.length ? `${MENTION_LIST_ID}-${activeMentionIndex}` : undefined}
               onPaste={(event) => {
                 const files = Array.from(event.clipboardData.files)
                 if (files.some((file) => file.type.startsWith('image/'))) {
@@ -2423,21 +2629,53 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                   void addFiles(files)
                 }
               }}
-              onPressEnter={(event) => {
-                if (event.nativeEvent.isComposing || (draft.startsWith('/') && slashOptions.length > 0)) return
-                if (!event.shiftKey && !event.nativeEvent.isComposing) {
-                  event.preventDefault()
-                  void submit()
-                }
-              }}
               disabled={conversationReadOnly}
-              placeholder={conversationReadOnly ? '此会话仅可查看' : running ? '输入新指令，停止当前执行后接着处理…' : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? '发送消息将新建 Astra 会话…' : `给 ${activeWorkspace?.name || 'Astra'} 发送消息，可粘贴图片或拖拽文件…`}
+              placeholder={conversationReadOnly ? ui("此会话仅可查看") : running ? ui("输入新指令，停止当前执行后接着处理…") : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? ui("发送消息将新建 Astra 会话…") : ui`给 ${activeWorkspace?.name || 'Astra'} 发送消息，输入 @ 引用对话…`}
               autoSize={{ minRows: 2, maxRows: 7 }}
-              aria-label="消息输入"
+              aria-label={ui("消息输入")}
               className="composer-input"
             />
-            {slashOptions.length > 0 && (
-              <div className="slash-menu" role="listbox" aria-label="提示词模板">
+            {mention && (
+              <div className="slash-menu composer-reference-menu" onMouseDown={(event) => event.preventDefault()}>
+                <div id={MENTION_LIST_ID} role="listbox" aria-label={ui("添加消息内容")}>
+                  {([
+                    { id: 'files', title: ui("文件和目录"), icon: <FileTextOutlined /> },
+                    { id: 'memory', title: ui("项目记忆"), icon: <BookOutlined /> },
+                    { id: 'conversations', title: ui("对话引用"), icon: <HistoryOutlined /> },
+                    { id: 'templates', title: ui("提示词模板"), icon: <MacCommandOutlined /> },
+                  ] as const).map((group) => {
+                    const options = mentionOptions.filter((option) => option.group === group.id)
+                    if (!options.length) return null
+                    return (
+                      <div key={group.id} role="group" aria-label={group.title}>
+                        <div className="composer-reference-group">{group.title}</div>
+                        {options.map((option) => {
+                          const index = mentionOptions.indexOf(option)
+                          return (
+                            <Button key={option.id} type="text" role="option" tabIndex={-1}
+                              id={`${MENTION_LIST_ID}-${index}`} aria-selected={index === activeMentionIndex}
+                              className={index === activeMentionIndex ? 'active' : undefined} onClick={() => chooseMention(option)}>
+                              {group.icon}
+                              <span><strong>{option.title}</strong>{option.detail && <small>{option.detail}</small>}</span>
+                            </Button>
+                          )
+                        })}
+                      </div>
+                    )
+                  })}
+                </div>
+                {(!canAddMention || mentionOptions.length === 0) && (
+                  <div className="composer-reference-status" role="status">
+                    {!canAddMention ? ui`最多引用 ${MAX_CONVERSATION_REFERENCES} 个对话`
+                      : mentionQuery && !currentSearch ? ui("正在搜索对话…")
+                        : currentSearch?.error ? ui("暂时无法搜索，请修改关键词后重试")
+                          : ui("没有匹配的内容")}
+                  </div>
+                )}
+              </div>
+            )}
+            {!mention && slashOptions.length > 0 && (
+              <div className="slash-menu" role="listbox" aria-label={ui("提示词模板")}>
                 {slashOptions.map((template, index) => (
                   <button
                     key={template.command}
@@ -2467,9 +2705,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
             />
             <div className="composer-toolbar">
               <div className="composer-tools">
-                <Tooltip title={running ? '任务进行中，停止后可保存检查点' : '保存当前对话与文件状态'}><Button type="text" size="small" icon={<SaveOutlined />} aria-label="保存检查点" loading={checkpointBusy} disabled={running || !conversation?.messages.length} onClick={saveManualCheckpoint} /></Tooltip>
-                <Tooltip title="引用旧对话摘要"><Button type="text" size="small" icon={<HistoryOutlined />} aria-label="引用旧对话" disabled={running} onClick={() => setReferenceOpen(true)} /></Tooltip>
-                <Tooltip title="添加文件（图片也可直接粘贴）"><Button type="text" size="small" icon={<UploadOutlined />} aria-label="添加文件" disabled={pendingFiles.length >= MAX_FILE_ATTACHMENTS} onClick={() => fileInputRef.current?.click()} /></Tooltip>
+                <Tooltip title={running ? ui("任务进行中，停止后可保存检查点") : ui("保存当前对话与文件状态")}><Button type="text" size="small" icon={<SaveOutlined />} aria-label={ui("保存检查点")} loading={checkpointBusy} disabled={running || !conversation?.messages.length} onClick={saveManualCheckpoint} /></Tooltip>
+                <Tooltip title={ui("引用旧对话摘要")}><Button type="text" size="small" icon={<HistoryOutlined />} aria-label={ui("引用旧对话")} disabled={running} onClick={() => setReferenceOpen(true)} /></Tooltip>
+                <Tooltip title={ui("添加文件（图片也可直接粘贴）")}><Button type="text" size="small" icon={<UploadOutlined />} aria-label={ui("添加文件")} disabled={pendingFiles.length >= MAX_FILE_ATTACHMENTS} onClick={() => fileInputRef.current?.click()} /></Tooltip>
                 <VoiceInput
                   disabled={sending}
                   onConfigurePermissions={() => setVoicePermissionOpen(true)}
@@ -2481,17 +2719,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                     window.requestAnimationFrame(() => inputRef.current?.focus())
                   }}
                 />
-                <div className="composer-context">{activeWorkspace ? <WorkspaceIcon workspace={activeWorkspace} size="composer" /> : <FolderOutlined />}<span>{activeWorkspace?.name || '选择项目'}</span></div>
+                <div className="composer-context">{activeWorkspace ? <WorkspaceIcon workspace={activeWorkspace} size="composer" /> : <FolderOutlined />}<span>{activeWorkspace?.name || ui("选择项目")}</span></div>
               </div>
               <div className="composer-controls">
-                <Tooltip title="权限模式">
+                <Tooltip title={ui("权限模式")}>
                   <Select
                     size="small"
                     value={snapshot.settings.permissionMode}
                     disabled={running}
                     options={VISIBLE_PERMISSION_MODES.map((mode) => ({ value: mode, label: permissionLabels[mode] }))}
                     onChange={(permissionMode: PermissionMode) => void execute(() => window.astraDesktop.updateSettings({ permissionMode }))}
-                    aria-label="权限模式"
+                    aria-label={ui("权限模式")}
                     className="permission-select"
                   />
                 </Tooltip>
@@ -2504,35 +2742,35 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                   onChange={(model: string) => void execute(() => conversation
                     ? window.astraDesktop.updateConversationModel(conversationTarget, { model })
                     : window.astraDesktop.updateSettings({ model, reasoningEffort: '' }))}
-                  aria-label="模型"
+                  aria-label={ui("模型")}
                   className="model-select"
                 />
                 {running && (
-                  <Tooltip title="停止当前任务，排队消息会保留">
-                    <Button danger icon={<StopOutlined />} aria-label="停止当前任务" className="composer-stop" onClick={() => void execute(() => window.astraDesktop.interrupt(conversation?.id))} />
+                  <Tooltip title={ui("停止当前任务，排队消息会保留")}>
+                    <Button danger icon={<StopOutlined />} aria-label={ui("停止当前任务")} className="composer-stop" onClick={() => void execute(() => window.astraDesktop.interrupt(conversation?.id))} />
                   </Tooltip>
                 )}
                 {running && (
                   <Dropdown
                     trigger={['click']}
-                    menu={{ items: [{ key: 'queue', label: '排队发送' }], onClick: () => void submit('queue') }}
+                    menu={{ items: [{ key: 'queue', label: ui("排队发送") }], onClick: () => void submit('queue') }}
                   >
                     <Button
                       type="text"
                       size="small"
                       icon={<DownOutlined />}
-                      aria-label="发送选项"
-                      disabled={conversationReadOnly || checkpointBusy || sending || (!draft.trim() && pendingFiles.length === 0)}
+                      aria-label={ui("发送选项")}
+                      disabled={conversationReadOnly || checkpointBusy || sending || !hasComposerInput}
                     />
                   </Dropdown>
                 )}
-                <Tooltip title={running ? '停止当前执行并发送插话' : '发送消息'}>
-                  <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || checkpointBusy || (!draft.trim() && pendingFiles.length === 0)} onClick={() => void submit()} aria-label="发送消息" className={running ? 'composer-send is-interjection' : 'composer-send'} />
+                <Tooltip title={running ? ui("停止当前执行并发送插话") : ui("发送消息")}>
+                  <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || checkpointBusy || !hasComposerInput} onClick={() => void submit()} aria-label={ui("发送消息")} className={running ? 'composer-send is-interjection' : 'composer-send'} />
                 </Tooltip>
               </div>
             </div>
           </div>
-          <div className="composer-disclaimer">Astra 可能会犯错，请检查重要文件和命令。</div>
+          <div className="composer-disclaimer">{ui("Astra 可能会犯错，请检查重要文件和命令。")}</div>
         </div>
           </>
         )}
@@ -2562,14 +2800,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
               () => conversation
                 ? window.astraDesktop.updateConversationModel(conversationTarget, { reasoningEffort: value || '' })
                 : window.astraDesktop.updateSettings({ reasoningEffort: value }),
-              value ? '推理强度已更新，下一次请求生效' : '已恢复模型默认推理强度',
+              value ? ui("推理强度已更新，下一次请求生效") : ui("已恢复模型默认推理强度"),
             )}
             onCompact={() => {
               if (!conversation) return
               setCompacting(true)
               void execute(
                 () => window.astraDesktop.compactConversation(conversation.id),
-                '上下文已手动压缩',
+                ui("上下文已手动压缩"),
               ).finally(() => setCompacting(false))
             }}
           />
@@ -2583,7 +2821,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
         onClose={() => setAstraImportOpen(false)}
         onImported={(result) => {
           setAstraImportOpen(false)
-          message.success(`已导入 ${result.imported} 个 Astra 会话，更新 ${result.updated} 个`)
+          message.success(ui`已导入 ${result.imported} 个 Astra 会话，更新 ${result.updated} 个`)
         }}
       />
 
@@ -2602,7 +2840,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           }}
           onAttach={() => {
             setReferenceOpen(false)
-            message.success('已加入当前对话，下一次请求生效')
+            message.success(ui("已加入当前对话，下一次请求生效"))
             inputRef.current?.focus()
           }}
         />
@@ -2615,124 +2853,124 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           onClose={() => setDispatchTarget(null)}
           onDispatched={(task) => {
             setDispatchTarget(null)
-            message.success(task.status === 'queued' ? '已加入目标对话队列' : '已派发，等待结果回传')
+            message.success(task.status === 'queued' ? ui("已加入目标对话队列") : ui("已派发，等待结果回传"))
           }}
         />
       )}
 
       <Modal
-        title={queuedEditTarget?.interjection === true ? '编辑插话' : '编辑排队消息'}
+        title={queuedEditTarget?.interjection === true ? ui("编辑插话") : ui("编辑排队消息")}
         open={Boolean(queuedEditTarget)}
         onCancel={() => !metadataBusy && setQueuedEditTarget(null)}
         onOk={submitQueuedEdit}
-        okText="保存"
-        cancelText="取消"
+        okText={ui("保存")}
+        cancelText={ui("取消")}
         confirmLoading={metadataBusy}
         destroyOnHidden
       >
         <Input.TextArea
-          aria-label={queuedEditTarget?.interjection === true ? '插话内容' : '排队消息内容'}
+          aria-label={queuedEditTarget?.interjection === true ? ui("插话内容") : ui("排队消息内容")}
           value={queuedEditValue}
           onChange={(event) => setQueuedEditValue(event.target.value)}
           autoSize={{ minRows: 3, maxRows: 8 }}
-          placeholder={queuedEditTarget?.interjection === true ? '编辑这条插话' : '编辑这条排队消息'}
+          placeholder={queuedEditTarget?.interjection === true ? ui("编辑这条插话") : ui("编辑这条排队消息")}
           autoFocus
         />
       </Modal>
 
       {Boolean(messageEditTarget) && (
       <Modal
-        title="编辑并重发消息"
+        title={ui("编辑并重发消息")}
         open
         onCancel={() => !messageActionBusy && setMessageEditTarget(null)}
         onOk={submitMessageEdit}
-        okText="重发"
-        cancelText="取消"
+        okText={ui("重发")}
+        cancelText={ui("取消")}
         confirmLoading={messageActionBusy}
         destroyOnHidden
       >
-        <div className="message-edit-note">将从这条消息重新发送，当前会话中它后面的内容会被替换。</div>
+        <div className="message-edit-note">{ui("将从这条消息重新发送，当前会话中它后面的内容会被替换。")}</div>
         <Input.TextArea
-          aria-label="重发消息内容"
+          aria-label={ui("重发消息内容")}
           value={messageEditValue}
           onChange={(event) => setMessageEditValue(event.target.value)}
           autoSize={{ minRows: 3, maxRows: 10 }}
-          placeholder={messageEditTarget?.attachments?.length ? '可留空，原附件会一起发送' : '编辑这条消息'}
+          placeholder={messageEditTarget?.attachments?.length ? ui("可留空，原附件会一起发送") : ui("编辑这条消息")}
           autoFocus
         />
       </Modal>
       )}
 
       <Modal
-        title="重命名会话"
+        title={ui("重命名会话")}
         open={Boolean(renameTarget)}
         onCancel={() => !metadataBusy && setRenameTarget(null)}
         onOk={submitRename}
-        okText="保存"
-        cancelText="取消"
+        okText={ui("保存")}
+        cancelText={ui("取消")}
         confirmLoading={metadataBusy}
         destroyOnHidden
       >
         <Input
-          aria-label="会话名称"
+          aria-label={ui("会话名称")}
           value={renameValue}
           onChange={(event) => setRenameValue(event.target.value)}
           onPressEnter={submitRename}
           maxLength={120}
-          placeholder="输入会话名称"
+          placeholder={ui("输入会话名称")}
           autoFocus
         />
       </Modal>
 
       <Modal
-        title="移动到分组"
+        title={ui("移动到分组")}
         open={Boolean(groupTarget)}
         onCancel={() => !metadataBusy && setGroupTarget(null)}
         onOk={submitGroup}
-        okText="保存"
-        cancelText="取消"
+        okText={ui("保存")}
+        cancelText={ui("取消")}
         confirmLoading={metadataBusy}
         destroyOnHidden
       >
         <Input
-          aria-label="分组名称"
+          aria-label={ui("分组名称")}
           value={groupValue}
           onChange={(event) => setGroupValue(event.target.value)}
           onPressEnter={submitGroup}
           maxLength={40}
-          placeholder="输入分组名称，留空则取消分组"
+          placeholder={ui("输入分组名称，留空则取消分组")}
           autoFocus
         />
         {existingGroups.length > 0 && (
-          <div className="conversation-group-options" aria-label="已有分组">
+          <div className="conversation-group-options" aria-label={ui("已有分组")}>
             {existingGroups.map((name) => <Button key={name} size="small" onClick={() => setGroupValue(name)}>{name}</Button>)}
           </div>
         )}
       </Modal>
 
       <Modal
-        title="重命名工作区"
+        title={ui("重命名工作区")}
         open={Boolean(workspaceRenameTarget)}
         onCancel={() => !workspaceMetadataBusy && setWorkspaceRenameTarget(null)}
         onOk={submitWorkspaceRename}
-        okText="保存"
-        cancelText="取消"
+        okText={ui("保存")}
+        cancelText={ui("取消")}
         confirmLoading={workspaceMetadataBusy}
         destroyOnHidden
       >
         <Input
-          aria-label="工作区名称"
+          aria-label={ui("工作区名称")}
           value={workspaceRenameValue}
           onChange={(event) => setWorkspaceRenameValue(event.target.value)}
           onPressEnter={submitWorkspaceRename}
           maxLength={64}
-          placeholder="输入工作区名称"
+          placeholder={ui("输入工作区名称")}
           autoFocus
         />
       </Modal>
 
       <Modal
-        title="允许访问文稿"
+        title={ui("允许访问文稿")}
         className="file-access-guide-modal"
         open={snapshot.fileAccess.supported && snapshot.fileAccess.showGuide}
         width={480}
@@ -2767,7 +3005,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
 
       {paletteOpen && (
       <Modal
-        title="命令面板"
+        title={ui("命令面板")}
         open
         onCancel={() => setPaletteOpen(false)}
         footer={null}
@@ -2776,8 +3014,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
         width="min(640px, calc(100vw - 32px))"
       >
         <Input
-          aria-label="搜索命令、提示词和会话"
-          placeholder="搜索命令、提示词或所有工作区会话"
+          aria-label={ui("搜索命令、提示词和会话")}
+          placeholder={ui("搜索命令、提示词或所有工作区会话")}
           prefix={<SearchOutlined />}
           value={paletteQuery}
           autoFocus
@@ -2798,7 +3036,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
             }
           }}
         />
-        <div className="command-palette-list" role="listbox" aria-label="命令面板结果">
+        <div className="command-palette-list" role="listbox" aria-label={ui("命令面板结果")}>
           {paletteItems.length > 0 ? (
             <Listy
               items={paletteItems}
@@ -2816,23 +3054,23 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
               )}
             />
           ) : (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配结果" />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={ui("没有匹配结果")} />
           )}
         </div>
       </Modal>
       )}
 
       <Modal
-        title="确认升级 Astra Desktop"
+        title={ui("确认升级 Astra Desktop")}
         open={updateConfirmOpen}
         onCancel={() => setUpdateConfirmOpen(false)}
         onOk={() => void updateAndRestart()}
-        okText="确认更新并重启"
-        cancelText="暂不更新"
+        okText={ui("确认更新并重启")}
+        cancelText={ui("暂不更新")}
         okButtonProps={{ disabled: updateBusy || !(update?.canDownload || update?.canInstall) }}
       >
-        <p>当前版本 {update?.currentVersion} → 新版本 {update?.availableVersion}</p>
-        <p>{update?.canInstall ? '更新包已下载，确认后将安装并重启。' : '确认后将下载更新、验证并重启应用。'}请先完成运行中的任务，保存未发送的消息和附件。</p>
+        <p>{ui("当前版本") + " "}{update?.currentVersion}{" " + ui("→ 新版本") + " "}{update?.availableVersion}</p>
+        <p>{update?.canInstall ? ui("更新包已下载，确认后将安装并重启。") : ui("确认后将下载更新、验证并重启应用。")}{ui("请先完成运行中的任务，保存未发送的消息和附件。")}</p>
         {update?.releaseNotes && <div className="update-confirm-notes">{update.releaseNotes}</div>}
       </Modal>
 
@@ -2842,36 +3080,45 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
         </div>
       </Drawer>
 
-      <Drawer title="添加工作区" open={workspaceCreatorOpen} onClose={() => !creatingWorkspace && setWorkspaceCreatorOpen(false)} size={420}>
+      <Drawer title={ui("添加工作区")} open={workspaceCreatorOpen} onClose={() => !creatingWorkspace && setWorkspaceCreatorOpen(false)} size={420}>
         <div className="settings-content">
           <section className="settings-section">
-            <h3>添加已有目录</h3>
-            <Button icon={<FolderOpenOutlined />} onClick={addWorkspace}>选择项目文件夹</Button>
-            <p className="settings-help">只读取你选择的目录，不会移动或修改其他应用的项目文件。</p>
+            <h3>{ui("添加已有目录")}</h3>
+            <Button icon={<FolderOpenOutlined />} onClick={addWorkspace}>{ui("选择项目文件夹")}</Button>
+            <p className="settings-help">{ui("只读取你选择的目录，不会移动或修改其他应用的项目文件。")}</p>
           </section>
           <section className="settings-section">
-            <h3>新建工作区</h3>
+            <h3>{ui("新建工作区")}</h3>
             <Input
-              aria-label="新工作区名称"
-              placeholder="例如：my-miniprogram"
+              aria-label={ui("新工作区名称")}
+              placeholder={ui("例如：my-miniprogram")}
               maxLength={64}
               value={workspaceName}
               onChange={(event) => setWorkspaceName(event.target.value)}
               onPressEnter={createWorkspace}
               disabled={creatingWorkspace}
             />
-            <Button type="primary" icon={<PlusOutlined />} loading={creatingWorkspace} disabled={!workspaceName.trim()} onClick={createWorkspace} className="workspace-create-button">
-              创建工作区
-            </Button>
-            <p className="settings-help">目录创建在 Astra Desktop 自己的数据目录下，不会写入 Codex 或其他应用的路径。</p>
+            <Button type="primary" icon={<PlusOutlined />} loading={creatingWorkspace} disabled={!workspaceName.trim()} onClick={createWorkspace} className="workspace-create-button">{ui("创建工作区")}</Button>
+            <p className="settings-help">{ui("目录创建在 Astra Desktop 自己的数据目录下，不会写入 Codex 或其他应用的路径。")}</p>
           </section>
         </div>
       </Drawer>
 
-      <Drawer title="工作台设置" open={settingsOpen} onClose={() => setSettingsOpen(false)} size="min(420px, 100vw)">
+      <Drawer title={ui("工作台设置")} open={settingsOpen} onClose={() => setSettingsOpen(false)} size="min(420px, 100vw)">
         <div className="settings-content">
           <section className="settings-section">
-            <h3>外观</h3>
+            <h3>{ui("界面语言")}</h3>
+            <Select aria-label={ui("界面语言")}
+              value={snapshot.settings.uiLanguage || 'zh-CN'}
+              options={[{ value: 'zh-CN', label: ui("简体中文") }, { value: 'en-US', label: 'English' }]}
+              onChange={(uiLanguage: UiLanguage) => {
+                message.destroy()
+                void execute(() => window.astraDesktop.updateSettings({ uiLanguage }))
+              }}
+            />
+          </section>
+          <section className="settings-section">
+            <h3>{ui("外观")}</h3>
             <AppearanceSettings
               value={normalizeAppearance(snapshot.settings)}
               resolvedMode={resolvedMode}
@@ -2879,33 +3126,33 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
             />
           </section>
           <section className="settings-section">
-            <h3>通知</h3>
+            <h3>{ui("通知")}</h3>
             <NotificationSettings
               value={snapshot.settings}
               onChange={(patch) => void execute(() => window.astraDesktop.updateSettings(patch))}
             />
           </section>
           <section className="settings-section">
-            <h3>记忆与工作区接续</h3>
-            <Button icon={<BookOutlined />} onClick={() => { setSettingsOpen(false); openMemoryView() }}>打开记忆中心</Button>
+            <h3>{ui("记忆与工作区接续")}</h3>
+            <Button icon={<BookOutlined />} onClick={() => { setSettingsOpen(false); openMemoryView() }}>{ui("打开记忆中心")}</Button>
           </section>
           <section className="settings-section">
-            <h3>定时任务</h3>
-            <Button icon={<ClockCircleOutlined />} onClick={() => { setSettingsOpen(false); openScheduledView() }}>打开定时任务</Button>
-            <p className="settings-help">按每天、每周或固定间隔运行检查与报告；应用需保持开启，任务权限与普通对话隔离。</p>
+            <h3>{ui("定时任务")}</h3>
+            <Button icon={<ClockCircleOutlined />} onClick={() => { setSettingsOpen(false); openScheduledView() }}>{ui("打开定时任务")}</Button>
+            <p className="settings-help">{ui("按每天、每周或固定间隔运行检查与报告；应用需保持开启，任务权限与普通对话隔离。")}</p>
           </section>
           <section className="settings-section">
-            <h3>数据导入</h3>
-            <Button icon={<ImportOutlined />} onClick={() => { setSettingsOpen(false); openImportView() }}>打开数据导入</Button>
-            <p className="settings-help">从 Astra CLI 或 Codex 手动导入快照，不自动同步、不回写来源应用。</p>
+            <h3>{ui("数据导入")}</h3>
+            <Button icon={<ImportOutlined />} onClick={() => { setSettingsOpen(false); openImportView() }}>{ui("打开数据导入")}</Button>
+            <p className="settings-help">{ui("从 Astra CLI 或 Codex 手动导入快照，不自动同步、不回写来源应用。")}</p>
           </section>
           <section className="settings-section">
-            <h3>用量统计</h3>
-            <Button icon={<BarChartOutlined />} onClick={() => { setSettingsOpen(false); openUsageView() }}>打开 Token 用量</Button>
-            <p className="settings-help">查看本地会话的输入、输出 Token、趋势和模型分布，不代表账户 Credits 额度。</p>
+            <h3>{ui("用量统计")}</h3>
+            <Button icon={<BarChartOutlined />} onClick={() => { setSettingsOpen(false); openUsageView() }}>{ui("打开 Token 用量")}</Button>
+            <p className="settings-help">{ui("查看本地会话的输入、输出 Token、趋势和模型分布，不代表账户 Credits 额度。")}</p>
           </section>
           <section className="settings-section">
-            <h3>应用更新</h3>
+            <h3>{ui("应用更新")}</h3>
             {update && (
               <UpdateSettings
                 value={update}
@@ -2917,28 +3164,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
             )}
           </section>
           <section className="settings-section settings-connection">
-            <h3>连接</h3>
+            <h3>{ui("连接")}</h3>
             <div className="connection-status">
               <span className={`account-dot ${auth.state === 'signed_in' ? 'online' : ''}`} />
               <div>
                 <strong>{authLabels[auth.state]}</strong>
                 {auth.session && <p>{auth.session.subject}<br />{auth.session.astraUrl}</p>}
-                {auth.summary && <p>{auth.summary}</p>}
+                {auth.summary && <p>{productText(auth.summary)}</p>}
               </div>
             </div>
             {auth.operationError && <Alert className="work-alert" type="error" showIcon title={auth.operationError} />}
             <div className="settings-button-row">
               {astraLoginButton}
-              <Button icon={<ReloadOutlined />} disabled={authBusy || auth.state === 'checking'} onClick={refreshMoiStatus}>刷新登录状态</Button>
-              {auth.state === 'signed_in' && <Button disabled={authBusy} onClick={startAstraLogin}>切换 MOI 账号</Button>}
+              <Button icon={<ReloadOutlined />} disabled={authBusy || auth.state === 'checking'} onClick={refreshMoiStatus}>{ui("刷新登录状态")}</Button>
+              {auth.state === 'signed_in' && <Button disabled={authBusy} onClick={startAstraLogin}>{ui("切换 MOI 账号")}</Button>}
               {auth.session && !authBusy && auth.state !== 'refresh_in_progress' && (
-                <Button danger onClick={confirmMoiLogout}>退出本机 MOI 登录</Button>
+                <Button danger onClick={confirmMoiLogout}>{ui("退出本机 MOI 登录")}</Button>
               )}
             </div>
             <button
               type="button"
               className="settings-meta settings-version-button"
-              aria-label="Astra 构建信息"
+              aria-label={ui("Astra 构建信息")}
               onClick={() => {
                 versionClickTimes.current = nextClickTimes(versionClickTimes.current, Date.now(), 3)
                 if (versionClickTimes.current.length === 0) {
@@ -2946,24 +3193,23 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                   secrets.showFossil()
                 }
               }}
-            >
-              桌面版 {snapshot.build?.appVersion || '开发版'} · {snapshot.build?.commit || 'local'}<br />
-              Astra CLI {snapshot.astraVersion || '未检测到'}<br /><span>{snapshot.astraPath}</span>
+            >{ui("桌面版")}{snapshot.build?.appVersion || ui("开发版")} · {snapshot.build?.commit || 'local'}<br />
+              Astra CLI {snapshot.astraVersion || ui("未检测到")}<br /><span>{snapshot.astraPath}</span>
             </button>
           </section>
           <section className="settings-section">
-            <h3>默认模型</h3>
-            {snapshot.modelError && <Alert className="work-alert" type="error" showIcon title="读取模型失败" description={snapshot.modelError} />}
+            <h3>{ui("默认模型")}</h3>
+            {snapshot.modelError && <Alert className="work-alert" type="error" showIcon title={ui("读取模型失败")} description={snapshot.modelError} />}
             <Select
               value={snapshot.settings.model}
               disabled={running}
               options={snapshot.models.map((model) => ({ value: model.name, label: model.name }))}
               onChange={(model: string) => void execute(() => window.astraDesktop.updateSettings({ model, reasoningEffort: '' }))}
             />
-            <p className="settings-help">{snapshot.models.find((model) => model.name === snapshot.settings.model)?.description || '模型由本机 Astra CLI 提供。'}</p>
+            <p className="settings-help">{snapshot.models.find((model) => model.name === snapshot.settings.model)?.description || ui("模型由本机 Astra CLI 提供。")}</p>
           </section>
           <section className="settings-section">
-            <h3>工具权限</h3>
+            <h3>{ui("工具权限")}</h3>
             <Select
               value={snapshot.settings.permissionMode}
               disabled={running}
@@ -2971,11 +3217,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
               onChange={(permissionMode: PermissionMode) => void execute(() => window.astraDesktop.updateSettings({ permissionMode }))}
             />
             <p className="settings-help">{permissionDescriptions[snapshot.settings.permissionMode]}</p>
-            {snapshot.settings.permissionMode === 'bypass' && <Alert type="warning" showIcon title="此模式会跳过工具审批" description="Astra 仍会执行安全硬限制，但请只对可信任务使用。" />}
+            {snapshot.settings.permissionMode === 'bypass' && <Alert type="warning" showIcon title={ui("此模式会跳过工具审批")} description={ui("Astra 仍会执行安全硬限制，但请只对可信任务使用。")} />}
           </section>
           {snapshot.fileAccess.supported && (
             <section className="settings-section">
-              <h3>macOS 文件访问</h3>
+              <h3>{ui("macOS 文件访问")}</h3>
               <FileAccessControl
                 value={snapshot.fileAccess}
                 busy={fileAccessBusy}
@@ -2985,12 +3231,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
             </section>
           )}
           <section className="settings-section">
-            <h3>语音输入</h3>
-            <Button icon={<SettingOutlined />} onClick={() => setVoicePermissionOpen(true)}>语音权限配置</Button>
-            <p className="settings-help">一键检查麦克风、语音识别和听写状态；权限只用于你主动发起的语音输入。</p>
+            <h3>{ui("语音输入")}</h3>
+            <Button icon={<SettingOutlined />} onClick={() => setVoicePermissionOpen(true)}>{ui("语音权限配置")}</Button>
+            <p className="settings-help">{ui("一键检查麦克风、语音识别和听写状态；权限只用于你主动发起的语音输入。")}</p>
           </section>
           <section className="settings-section">
-            <h3>项目目录</h3>
+            <h3>{ui("项目目录")}</h3>
             <div className="settings-workspaces">
               {snapshot.workspaces.map((workspace) => (
                 <div key={workspace.id} className={`settings-workspace ${workspace.id === activeWorkspace?.id ? 'active' : ''}`}>
@@ -2998,54 +3244,54 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                   <button type="button" onClick={() => { void execute(() => window.astraDesktop.activateWorkspace(workspace.id)); setSettingsOpen(false) }}>
                     <strong>{workspace.name}</strong><span>{workspace.path}</span>
                   </button>
-                  {workspace.id === activeWorkspace?.id ? <CheckCircleFilled /> : <Tooltip title="移除项目"><Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={`移除项目 ${workspace.name}`} onClick={() => workspaceAction(workspace, 'remove')} /></Tooltip>}
+                  {workspace.id === activeWorkspace?.id ? <CheckCircleFilled /> : <Tooltip title={ui("移除项目")}><Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={ui`移除项目 ${workspace.name}`} onClick={() => workspaceAction(workspace, 'remove')} /></Tooltip>}
                 </div>
               ))}
             </div>
             <div className="settings-button-row">
-              <Button icon={<FolderOpenOutlined />} onClick={() => void execute(() => window.astraDesktop.openWorkspace())}>在 Finder 中打开</Button>
-              <Button icon={<PlusOutlined />} onClick={addWorkspace}>添加项目</Button>
-              <Button icon={<PlusOutlined />} onClick={() => { setSettingsOpen(false); setWorkspaceCreatorOpen(true) }}>新建工作区</Button>
+              <Button icon={<FolderOpenOutlined />} onClick={() => void execute(() => window.astraDesktop.openWorkspace())}>{ui("在 Finder 中打开")}</Button>
+              <Button icon={<PlusOutlined />} onClick={addWorkspace}>{ui("添加项目")}</Button>
+              <Button icon={<PlusOutlined />} onClick={() => { setSettingsOpen(false); setWorkspaceCreatorOpen(true) }}>{ui("新建工作区")}</Button>
             </div>
           </section>
           <section className="settings-section">
-            <h3>能力中心</h3>
-            <Button icon={<AppstoreOutlined />} onClick={() => { setSettingsOpen(false); openCapabilityView() }}>打开能力中心</Button>
-            <p className="settings-help">统一管理 Skill、MCP、工具权限和调用日志。</p>
+            <h3>{ui("能力中心")}</h3>
+            <Button icon={<AppstoreOutlined />} onClick={() => { setSettingsOpen(false); openCapabilityView() }}>{ui("打开能力中心")}</Button>
+            <p className="settings-help">{ui("统一管理 Skill、MCP、工具权限和调用日志。")}</p>
           </section>
           <section className="settings-section">
-            <h3>外部应用与自动化</h3>
+            <h3>{ui("外部应用与自动化")}</h3>
             <div className="capability-list">
-              <div><span>Shell 与文件编辑</span><strong className="capability-yes">已支持</strong></div>
-              <div><span>内置浏览器</span><strong className="capability-yes">人工导航 · 模型后台读取/点击/输入/截图/下载</strong></div>
-              <div><span>通用 macOS GUI 自动化</span><strong className={externalCapabilities?.guiAutomation ? 'capability-yes' : ''}>{externalCapabilities?.guiAutomation ? '独立驱动 · 支持人工接管' : '仅 macOS 可用'}</strong></div>
-              <div><span>微信开发者工具 CLI</span><strong className={externalCapabilities?.wechatCli ? 'capability-yes' : ''}>{externalLoading ? '检测中…' : externalCapabilities?.wechatCli ? '已检测到' : '未检测到'}</strong></div>
-              <div><span>微信开发者工具 MCP</span><strong className={externalCapabilities?.wechatMcp ? 'capability-yes' : ''}>{externalLoading ? '检测中…' : externalCapabilities?.wechatMcp ? '已配置' : '未配置'}</strong></div>
+              <div><span>{ui("Shell 与文件编辑")}</span><strong className="capability-yes">{ui("已支持")}</strong></div>
+              <div><span>{ui("内置浏览器")}</span><strong className="capability-yes">{ui("人工导航 · 模型后台读取/点击/输入/截图/下载")}</strong></div>
+              <div><span>{ui("通用 macOS GUI 自动化")}</span><strong className={externalCapabilities?.guiAutomation ? 'capability-yes' : ''}>{externalCapabilities?.guiAutomation ? ui("独立驱动 · 支持人工接管") : ui("仅 macOS 可用")}</strong></div>
+              <div><span>{ui("微信开发者工具 CLI")}</span><strong className={externalCapabilities?.wechatCli ? 'capability-yes' : ''}>{externalLoading ? ui("检测中…") : externalCapabilities?.wechatCli ? ui("已检测到") : ui("未检测到")}</strong></div>
+              <div><span>{ui("微信开发者工具 MCP")}</span><strong className={externalCapabilities?.wechatMcp ? 'capability-yes' : ''}>{externalLoading ? ui("检测中…") : externalCapabilities?.wechatMcp ? ui("已配置") : ui("未配置")}</strong></div>
             </div>
-            <p className="settings-help">模型通过 Astra Desktop 私有驱动操作内置浏览器和 macOS 应用。工具调用沿用当前权限模式；桌面自动化可随时人工接管，接管后模型不能继续发送鼠标或键盘动作。密码、令牌等敏感信息必须由你手动输入，不能交给桌面输入。微信开发者工具通过官方 MCP 接入后，可继续使用编译、刷新、预览和上传能力。</p>
+            <p className="settings-help">{ui("模型通过 Astra Desktop 私有驱动操作内置浏览器和 macOS 应用。工具调用沿用当前权限模式；桌面自动化可随时人工接管，接管后模型不能继续发送鼠标或键盘动作。密码、令牌等敏感信息必须由你手动输入，不能交给桌面输入。微信开发者工具通过官方 MCP 接入后，可继续使用编译、刷新、预览和上传能力。")}</p>
             <div className="mcp-server-list">
               {(externalCapabilities?.mcpServers || []).map((server) => (
                 <div className="mcp-server-row" key={`${server.scope}:${server.name}`}>
-                  <div><strong>{server.name}</strong><span>{server.scope === 'user' ? '用户级' : '项目级'} · {server.transport}</span></div>
+                  <div><strong>{server.name}</strong><span>{server.scope === 'user' ? ui("用户级") : ui("项目级")} · {server.transport}</span></div>
                   <Button size="small" loading={mcpBusy === `${server.scope}:${server.name}`} onClick={() => void execute(async () => {
                     setMcpBusy(`${server.scope}:${server.name}`)
                     setMcpTestResult(null)
                     try { setMcpTestResult(await window.astraDesktop.testMcpServer(server.name, server.scope)) }
                     finally { setMcpBusy('') }
-                  })}>测试</Button>
-                  <Tooltip title="移除 MCP"><Button size="small" danger type="text" aria-label={`移除 MCP ${server.name}`} onClick={() => void execute(async () => {
+                  })}>{ui("测试")}</Button>
+                  <Tooltip title={ui("移除 MCP")}><Button size="small" danger type="text" aria-label={ui`移除 MCP ${server.name}`} onClick={() => void execute(async () => {
                     setExternalCapabilities(await window.astraDesktop.removeMcpServer(server.name, server.scope))
                     setMcpTestResult(null)
-                  })}>移除</Button></Tooltip>
+                  })}>{ui("移除")}</Button></Tooltip>
                 </div>
               ))}
-              {externalCapabilities && externalCapabilities.mcpServers.length === 0 && <p className="settings-help">暂无 MCP 连接器。</p>}
+              {externalCapabilities && externalCapabilities.mcpServers.length === 0 && <p className="settings-help">{ui("暂无 MCP 连接器。")}</p>}
             </div>
-            {mcpTestResult && <Alert className="mcp-test-result" type={mcpTestResult.ok ? 'success' : 'error'} showIcon title={mcpTestResult.ok ? 'MCP 连接成功' : 'MCP 连接失败'} description={mcpTestResult.detail} />}
+            {mcpTestResult && <Alert className="mcp-test-result" type={mcpTestResult.ok ? 'success' : 'error'} showIcon title={mcpTestResult.ok ? ui("MCP 连接成功") : ui("MCP 连接失败")} description={productText(mcpTestResult.detail)} />}
             <div className="wechat-mcp-form">
               <Input.Password
-                aria-label="微信开发者工具 MCP Token"
-                placeholder="从微信开发者工具 设置 → 安全 复制 MCP Token"
+                aria-label={ui("微信开发者工具 MCP Token")}
+                placeholder={ui("从微信开发者工具 设置 → 安全 复制 MCP Token")}
                 value={wechatToken}
                 onChange={(event) => setWechatToken(event.target.value)}
                 onPressEnter={() => void execute(async () => {
@@ -3053,7 +3299,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                   try {
                     setExternalCapabilities(await window.astraDesktop.configureWechatMcp(wechatToken))
                     setWechatToken('')
-                    message.success('微信开发者工具 MCP 已配置，新建对话后生效')
+                    message.success(ui("微信开发者工具 MCP 已配置，新建对话后生效"))
                   } finally {
                     setConfiguringWechat(false)
                   }
@@ -3064,20 +3310,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                 try {
                   setExternalCapabilities(await window.astraDesktop.configureWechatMcp(wechatToken))
                   setWechatToken('')
-                  message.success('微信开发者工具 MCP 已配置，新建对话后生效')
+                  message.success(ui("微信开发者工具 MCP 已配置，新建对话后生效"))
                 } finally {
                   setConfiguringWechat(false)
                 }
-              })}>配置微信 MCP</Button>
+              })}>{ui("配置微信 MCP")}</Button>
             </div>
-            <p className="settings-help">Token 只保存在本机 macOS 钥匙串中，不会写入项目、日志或 Codex 配置。配置修改在下一次新建对话时加载。</p>
+            <p className="settings-help">{ui("Token 只保存在本机 macOS 钥匙串中，不会写入项目、日志或 Codex 配置。配置修改在下一次新建对话时加载。")}</p>
           </section>
         </div>
       </Drawer>
 
       {scheduledApproval && (
         <Modal
-          title="定时任务需要审批"
+          title={ui("定时任务需要审批")}
           open
           footer={null}
           closable={false}
@@ -3103,6 +3349,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
 
 export default function App() {
   const [appearance, setAppearance] = useState<AppearancePreferences>(DEFAULT_APPEARANCE)
+  const [language, setLanguage] = useState(getUiLanguage)
+  const applyLanguage = useCallback((value?: UiLanguage) => {
+    const selected = setUiLanguage(value)
+    document.documentElement.lang = selected
+    setLanguage(selected)
+  }, [])
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   const resolvedMode = resolveThemeMode(appearance.themeMode, systemDark)
 
@@ -3119,8 +3371,8 @@ export default function App() {
   }, [appearance.themePreset, resolvedMode])
 
   return (
-    <ConfigProvider locale={zhCN} theme={createAntTheme(appearance.themePreset, resolvedMode)}>
-      <AntApp><WorkspaceApp resolvedMode={resolvedMode} onAppearanceChange={setAppearance} /></AntApp>
+    <ConfigProvider locale={language === 'en-US' ? enUS : zhCN} theme={createAntTheme(appearance.themePreset, resolvedMode)}>
+      <AntApp><WorkspaceApp resolvedMode={resolvedMode} onAppearanceChange={setAppearance} onUiLanguageChange={applyLanguage} /></AntApp>
     </ConfigProvider>
   )
 }

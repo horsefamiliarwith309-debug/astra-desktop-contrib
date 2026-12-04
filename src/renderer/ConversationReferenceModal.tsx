@@ -1,3 +1,4 @@
+import { getUiLanguage, ui } from '@shared/ui-language'
 import { useEffect, useRef, useState } from 'react'
 import { App as AntApp, Alert, Button, Checkbox, Empty, Input, Listy, Modal, Segmented, Skeleton } from 'antd'
 import { HistoryOutlined, SearchOutlined } from '@ant-design/icons'
@@ -59,7 +60,7 @@ export function ConversationReferenceModal({
 
   const toggle = (id: string) => {
     if (!selected.includes(id) && selected.length >= 5) {
-      message.warning('每次最多引用 5 个会话。')
+      message.warning(ui("每次最多引用 5 个会话。"))
       return
     }
     setSelected((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id])
@@ -95,19 +96,16 @@ export function ConversationReferenceModal({
 
   return (
     <Modal
-      title={<span><HistoryOutlined /> 引用对话</span>}
+      title={<span><HistoryOutlined />{" " + ui("引用对话")}</span>}
       open={open}
       onCancel={() => !creating && onClose()}
       width={760}
       className="reference-modal"
       destroyOnHidden
       footer={[
-        <Button key="cancel" disabled={creating} onClick={onClose}>取消</Button>,
-        <Button key="attach" loading={creating} disabled={!currentConversationId || selected.length === 0} onClick={() => void attach()}>
-          加入当前对话
-        </Button>,
-        <Button key="create" type="primary" loading={creating} disabled={selected.length === 0} onClick={() => void create()}>
-          引用并新建会话{selected.length ? `（${selected.length}）` : ''}
+        <Button key="cancel" disabled={creating} onClick={onClose}>{ui("取消")}</Button>,
+        <Button key="attach" loading={creating} disabled={!currentConversationId || selected.length === 0} onClick={() => void attach()}>{ui("加入当前对话")}</Button>,
+        <Button key="create" type="primary" loading={creating} disabled={selected.length === 0} onClick={() => void create()}>{ui("引用并新建会话")}{selected.length ? `（${selected.length}）` : ''}
         </Button>,
       ]}
     >
@@ -118,31 +116,31 @@ export function ConversationReferenceModal({
           prefix={<SearchOutlined />}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索标题和消息内容"
-          aria-label="搜索可引用对话"
+          placeholder={ui("搜索标题和消息内容")}
+          aria-label={ui("搜索可引用对话")}
         />
         <Segmented
           value={allWorkspaces ? 'all' : 'current'}
-          options={[{ value: 'current', label: '当前工作区' }, { value: 'all', label: '全部工作区' }]}
+          options={[{ value: 'current', label: ui("当前工作区") }, { value: 'all', label: ui("全部工作区") }]}
           onChange={(value) => setAllWorkspaces(value === 'all')}
-          aria-label="对话检索范围"
+          aria-label={ui("对话检索范围")}
         />
       </div>
-      {error && <Alert className="reference-error" type="error" showIcon title="对话检索失败" description={error} />}
+      {error && <Alert className="reference-error" type="error" showIcon title={ui("对话检索失败")} description={error} />}
       <div className="reference-results" aria-busy={loading}>
         {loading && results.length === 0 ? <Skeleton active paragraph={{ rows: 5 }} /> : results.filter((result) => result.conversationId !== currentConversationId).length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query ? '没有匹配的对话' : '暂无可引用对话'} />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query ? ui("没有匹配的对话") : ui("暂无可引用对话")} />
         ) : <Listy items={results.filter((result) => result.conversationId !== currentConversationId)} rowKey="conversationId" itemRender={(result) => (
           <div className={`reference-result-row ${selected.includes(result.conversationId) ? 'is-selected' : ''}`}>
             <Checkbox
               checked={selected.includes(result.conversationId)}
               onChange={() => toggle(result.conversationId)}
-              aria-label={`选择引用 ${result.title}`}
+              aria-label={ui`选择引用 ${result.title}`}
             />
             <button type="button" className="reference-result-select" onClick={() => toggle(result.conversationId)}>
-              <span className="reference-result-title"><strong>{result.title}</strong>{result.archived && <small>已归档</small>}</span>
-              <span className="reference-result-snippet">{result.snippet || '暂无消息摘要'}</span>
-              <span className="reference-result-meta">{result.workspaceName} · {new Date(result.updatedAt).toLocaleString('zh-CN')}</span>
+              <span className="reference-result-title"><strong>{result.title}</strong>{result.archived && <small>{ui("已归档")}</small>}</span>
+              <span className="reference-result-snippet">{result.snippet || ui("暂无消息摘要")}</span>
+              <span className="reference-result-meta">{result.workspaceName} · {new Date(result.updatedAt).toLocaleString(getUiLanguage())}</span>
             </button>
           </div>
         )} />}

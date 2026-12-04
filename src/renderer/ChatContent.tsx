@@ -1,3 +1,4 @@
+import { productText, ui } from '@shared/ui-language'
 import { useEffect, useRef, useState } from 'react'
 import { App as AntApp, Button, Image, Tooltip } from 'antd'
 import {
@@ -13,6 +14,7 @@ import {
   FileTextOutlined,
   FolderOpenOutlined,
   GlobalOutlined,
+  HistoryOutlined,
   LoadingOutlined,
   MessageOutlined,
   RedoOutlined,
@@ -31,6 +33,19 @@ import { formatFileSize } from '@shared/files'
 import type { LinkAction, LinkActionContext } from './links'
 import { groupConsecutiveToolSteps } from './run-step-groups'
 
+export function MessageReferences({ references }: { references: ChatMessage['conversationReferences'] }) {
+  if (!references?.length) return null
+  return (
+    <div className="message-reference-tags" aria-label={ui("消息引用的对话")}>
+      {references.map((reference) => (
+        <span key={reference.conversationId} title={reference.title} className="reference-chip">
+          <HistoryOutlined />{reference.title}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 function ToolRow({ name, description, status, durationMs }: ChatMessage['tools'][number]) {
   const [expanded, setExpanded] = useState(false)
   return (
@@ -40,14 +55,14 @@ function ToolRow({ name, description, status, durationMs }: ChatMessage['tools']
         <span className="tool-indicator" />
         <span className="tool-name">{name}</span>
         <span className="tool-description">{description || status}</span>
-        <span className="tool-state">{status === 'running' ? '运行中' : status === 'completed' ? '已完成' : '失败'}</span>
+        <span className="tool-state">{status === 'running' ? ui("运行中") : status === 'completed' ? ui("已完成") : ui("失败")}</span>
         {durationMs !== undefined && <span className="tool-duration">{durationMs} ms</span>}
       </button>
       {expanded && (
         <div className="tool-detail">
-          <div>工具：{name}</div>
-          <div>状态：{status}</div>
-          {description && <div>说明：{description}</div>}
+          <div>{ui("工具：")}{name}</div>
+          <div>{ui("状态：")}{status}</div>
+          {description && <div>{ui("说明：")}{description}</div>}
         </div>
       )}
     </div>
@@ -70,7 +85,7 @@ function ToolList({ tools, streaming }: { tools: ChatMessage['tools']; streaming
       <button className="tool-group-header" type="button" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded}>
         {expanded ? <DownOutlined /> : <RightOutlined />}
         {running > 0 ? <LoadingOutlined spin /> : failed > 0 ? <CloseCircleFilled className="run-steps-failed" /> : <CheckCircleFilled className="run-steps-done" />}
-        <strong>{tools.length} 次连续工具调用</strong>
+        <strong>{tools.length}{" " + ui("次连续工具调用")}</strong>
         <span>{tools.length - running - failed}/{tools.length}</span>
       </button>
       {expanded && <div className="tool-group-body">{tools.map((tool) => <ToolRow key={tool.id} {...tool} />)}</div>}
@@ -80,9 +95,9 @@ function ToolList({ tools, streaming }: { tools: ChatMessage['tools']; streaming
 
 function formatDuration(durationMs: number): string {
   const seconds = Math.max(0, Math.floor(durationMs / 1000))
-  if (seconds < 60) return `${seconds} 秒`
+  if (seconds < 60) return ui`${seconds} 秒`
   const minutes = Math.floor(seconds / 60)
-  return minutes < 60 ? `${minutes} 分 ${seconds % 60} 秒` : `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`
+  return minutes < 60 ? ui`${minutes} 分 ${seconds % 60} 秒` : ui`${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`
 }
 
 function StepIcon({ step }: { step: RunStep }) {
@@ -148,7 +163,7 @@ function SubagentActivityMessages({
                 <div className="subagent-work-step" key={step.id}>
                   <StepIcon step={step} />
                   <div className="subagent-work-copy">
-                    <strong>{step.title}</strong>
+                    <strong>{productText(step.title)}</strong>
                     {step.detail && <span title={step.detail}>{step.detail}</span>}
                   </div>
                 </div>
@@ -169,9 +184,9 @@ function SubagentActivityMessages({
           )}
         </div>
       )) : metadata?.status === 'running' ? (
-        <div className="subagent-inline-empty" role="status"><LoadingOutlined spin />等待第一条工作动态…</div>
+        <div className="subagent-inline-empty" role="status"><LoadingOutlined spin />{ui("等待第一条工作动态…")}</div>
       ) : (
-        <div className="subagent-inline-empty">暂无可显示的工作记录</div>
+        <div className="subagent-inline-empty">{ui("暂无可显示的工作记录")}</div>
       )}
     </div>
   )
@@ -205,7 +220,7 @@ function SubagentStep({
   const [expanded, setExpanded] = useState(status === 'running')
   const previousStatusRef = useRef(status)
   const name = metadata?.name || step.detail?.replace(/^Spawn agent:\s*/i, '') || step.title
-  const statusLabel = status === 'running' ? '运行中' : status === 'completed' ? '已完成' : status === 'failed' ? '失败' : '已停止'
+  const statusLabel = status === 'running' ? ui("运行中") : status === 'completed' ? ui("已完成") : status === 'failed' ? ui("失败") : ui("已停止")
 
   useEffect(() => {
     if (previousStatusRef.current === status) return
@@ -220,7 +235,7 @@ function SubagentStep({
         type="button"
         disabled={!conversationId}
         onClick={() => setExpanded((current) => !current)}
-        aria-label={`${expanded ? '收起' : '展开'}子智能体：${name}`}
+        aria-label={ui`${expanded ? ui("收起") : ui("展开")}子智能体：${name}`}
         aria-expanded={expanded}
         aria-controls={`subagent-content-${step.id}`}
       >
@@ -280,8 +295,8 @@ function RunSteps({
       <button className="run-steps-header" type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
         <span className="run-steps-chevron">{expanded ? <DownOutlined /> : <RightOutlined />}</span>
         {running ? <LoadingOutlined className="run-steps-spinner" spin /> : unsuccessful || failed > 0 ? <CloseCircleFilled className="run-steps-failed" /> : <CheckCircleFilled className="run-steps-done" />}
-        <strong>{running ? `正在执行 · ${formatDuration(endedAt - startedAt)}` : unsuccessful ? status === 'failed' ? '任务失败' : '任务已停止' : failed > 0 ? `执行结束 · ${failed} 个步骤失败` : `执行完成 · ${formatDuration(endedAt - startedAt)}`}</strong>
-        <span className="run-steps-count">步骤 {completed}/{steps.length}</span>
+        <strong>{running ? ui`正在执行 · ${formatDuration(endedAt - startedAt)}` : unsuccessful ? status === 'failed' ? ui("任务失败") : ui("任务已停止") : failed > 0 ? ui`执行结束 · ${failed} 个步骤失败` : ui`执行完成 · ${formatDuration(endedAt - startedAt)}`}</strong>
+        <span className="run-steps-count">{ui("步骤") + " "}{completed}/{steps.length}</span>
       </button>
       <div className="run-steps-body">
           {groupConsecutiveToolSteps(steps, expanded ? undefined : 3).map((entry) => {
@@ -305,18 +320,18 @@ function RunSteps({
               <div className={`run-step run-step-${step.status}`} key={step.id}>
                 <StepIcon step={step} />
                 <div className="run-step-copy">
-                  <div className="run-step-title">{step.title}{step.durationMs !== undefined && step.status !== 'running' && <span>{formatDuration(step.durationMs)}</span>}</div>
+                  <div className="run-step-title">{productText(step.title)}{step.durationMs !== undefined && step.status !== 'running' && <span>{formatDuration(step.durationMs)}</span>}</div>
                   {step.detail && <div className="run-step-detail" title={step.detail}>{step.detail}</div>}
                 </div>
               </div>
             )
           })}
-          {streaming && <div className="run-step-current"><span /><span /><span />{current ? `正在${current.title}…` : '正在分析…'}</div>}
+          {streaming && <div className="run-step-current"><span /><span /><span />{current ? ui`正在${current.title}…` : ui("正在分析…")}</div>}
         </div>
       {(editedFiles > 0 || steps.length > 0) && (
         <div className="run-steps-footer">
-          <span>步骤 {completed}/{steps.length}</span>
-          {editedFiles > 0 && <span>{editedFiles} 个文件已修改</span>}
+          <span>{ui("步骤") + " "}{completed}/{steps.length}</span>
+          {editedFiles > 0 && <span>{editedFiles}{" " + ui("个文件已修改")}</span>}
         </div>
       )}
     </div>
@@ -333,7 +348,7 @@ function ToolStepGroup({ steps }: { steps: RunStep[] }) {
       <button className="run-tool-group-header" type="button" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded}>
         <span>{expanded ? <DownOutlined /> : <RightOutlined />}</span>
         {running ? <LoadingOutlined spin /> : failed > 0 ? <CloseCircleFilled className="run-steps-failed" /> : <CheckCircleFilled className="run-steps-done" />}
-        <strong>{steps.length} 次连续工具调用</strong>
+        <strong>{steps.length}{" " + ui("次连续工具调用")}</strong>
         <span className="run-tool-group-latest">{steps.at(-1)?.title}</span>
         <span>{completed}/{steps.length}</span>
       </button>
@@ -341,7 +356,7 @@ function ToolStepGroup({ steps }: { steps: RunStep[] }) {
         <div className={`run-step run-step-${step.status}`} key={step.id}>
           <StepIcon step={step} />
           <div className="run-step-copy">
-            <div className="run-step-title">{step.title}{step.durationMs !== undefined && step.status !== 'running' && <span>{formatDuration(step.durationMs)}</span>}</div>
+            <div className="run-step-title">{productText(step.title)}{step.durationMs !== undefined && step.status !== 'running' && <span>{formatDuration(step.durationMs)}</span>}</div>
             {step.detail && <div className="run-step-detail" title={step.detail}>{step.detail}</div>}
           </div>
         </div>
@@ -361,12 +376,12 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
   const [copied, setCopied] = useState(false)
   const canRetry = handlers.canRetry !== false && message.status !== 'streaming'
   const copy = (
-    <Tooltip title={copied ? '已复制' : '复制'}>
+    <Tooltip title={copied ? ui("已复制") : ui("复制")}>
       <Button
         type="text"
         size="small"
         className="message-copy"
-        aria-label={message.role === 'user' ? '复制消息' : '复制回答'}
+        aria-label={message.role === 'user' ? ui("复制消息") : ui("复制回答")}
         icon={copied ? <CheckOutlined /> : <CopyOutlined />}
         onClick={async () => {
           await navigator.clipboard.writeText(text)
@@ -381,8 +396,8 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
       <div className="user-message-actions">
         {canRetry && (
           <>
-            <Tooltip title="编辑并重发"><Button type="text" size="small" className="message-action" aria-label="编辑并重发" icon={<EditOutlined />} disabled={!handlers.onEditMessage} onClick={() => handlers.onEditMessage?.(message)} /></Tooltip>
-            <Tooltip title="从此消息创建分支"><Button type="text" size="small" className="message-action" aria-label="从此消息创建分支" icon={<BranchesOutlined />} disabled={!handlers.onBranchMessage} onClick={() => handlers.onBranchMessage?.(message)} /></Tooltip>
+            <Tooltip title={ui("编辑并重发")}><Button type="text" size="small" className="message-action" aria-label={ui("编辑并重发")} icon={<EditOutlined />} disabled={!handlers.onEditMessage} onClick={() => handlers.onEditMessage?.(message)} /></Tooltip>
+            <Tooltip title={ui("从此消息创建分支")}><Button type="text" size="small" className="message-action" aria-label={ui("从此消息创建分支")} icon={<BranchesOutlined />} disabled={!handlers.onBranchMessage} onClick={() => handlers.onBranchMessage?.(message)} /></Tooltip>
           </>
         )}
         {copy}
@@ -393,8 +408,8 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
     <div className="assistant-message-actions">
       {canRetry && (
         <>
-          <Tooltip title="重新生成"><Button type="text" size="small" className="message-action" aria-label="重新生成" icon={<RedoOutlined />} disabled={!handlers.onRegenerateMessage} onClick={() => handlers.onRegenerateMessage?.(message)} /></Tooltip>
-          <Tooltip title="从此回答创建分支"><Button type="text" size="small" className="message-action" aria-label="从此回答创建分支" icon={<BranchesOutlined />} disabled={!handlers.onBranchMessage} onClick={() => handlers.onBranchMessage?.(message)} /></Tooltip>
+          <Tooltip title={ui("重新生成")}><Button type="text" size="small" className="message-action" aria-label={ui("重新生成")} icon={<RedoOutlined />} disabled={!handlers.onRegenerateMessage} onClick={() => handlers.onRegenerateMessage?.(message)} /></Tooltip>
+          <Tooltip title={ui("从此回答创建分支")}><Button type="text" size="small" className="message-action" aria-label={ui("从此回答创建分支")} icon={<BranchesOutlined />} disabled={!handlers.onBranchMessage} onClick={() => handlers.onBranchMessage?.(message)} /></Tooltip>
         </>
       )}
       {copy}
@@ -439,7 +454,7 @@ export function MessageView({
   if (message.role === 'system') {
     return (
       <div className={`system-message system-${message.status || 'info'}`} role="status" id={`message-${message.id}`} data-message-id={message.id}>
-        {message.text}
+        {productText(message.text)}
       </div>
     )
   }
@@ -447,15 +462,16 @@ export function MessageView({
     return (
       <article className="user-message" id={`message-${message.id}`} data-message-id={message.id}>
         <div className="user-message-content">
+          <MessageReferences references={message.conversationReferences} />
           {message.attachments && message.attachments.length > 0 && (
-            <div className="message-attachments" aria-label="消息附件">
+            <div className="message-attachments" aria-label={ui("消息附件")}>
               {message.attachments.map((attachment) => attachment.url && (attachment.kind === 'image' || !attachment.kind) ? (
                 <Image key={attachment.id} rootClassName="message-image-preview" src={attachment.url} alt={attachment.name} preview={{ destroyOnClose: true }} />
               ) : (
                 <div className="message-file" key={attachment.id}>
                   <FileTextOutlined />
-                  <div><strong>{attachment.name}</strong><small>{formatFileSize(attachment.size)} · {attachment.extractedText ? '已提取内容' : '原文件'}</small></div>
-                  <Tooltip title="打开附件"><Button type="text" size="small" icon={<FolderOpenOutlined />} aria-label={`打开附件 ${attachment.name}`} onClick={() => void window.astraDesktop.openAttachment(attachment.path).catch((error: unknown) => antMessage.error(error instanceof Error ? error.message : String(error)))} /></Tooltip>
+                  <div><strong>{attachment.name}</strong><small>{formatFileSize(attachment.size)} · {attachment.extractedText ? ui("已提取内容") : ui("原文件")}</small></div>
+                  <Tooltip title={ui("打开附件")}><Button type="text" size="small" icon={<FolderOpenOutlined />} aria-label={ui`打开附件 ${attachment.name}`} onClick={() => void window.astraDesktop.openAttachment(attachment.path).catch((error: unknown) => antMessage.error(error instanceof Error ? error.message : String(error)))} /></Tooltip>
                 </div>
               ))}
             </div>
@@ -490,15 +506,15 @@ export function MessageView({
         {message.text ? (
           <MarkdownContent content={message.text} onOpenLink={onOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
         ) : message.status === 'streaming' ? (
-          <div className="thinking-indicator" role="status" aria-live="polite" aria-label="Astra 正在思考">
-            <span /><span /><span /><em>正在思考</em>
+          <div className="thinking-indicator" role="status" aria-live="polite" aria-label={ui("Astra 正在思考")}>
+            <span /><span /><span /><em>{ui("正在思考")}</em>
           </div>
         ) : null}
         {(message.text || message.tools.length > 0) && message.status !== 'streaming' && (
           <MessageActions text={message.text} message={message} handlers={{ onRegenerateMessage, onBranchMessage, canRetry }} />
         )}
         {message.usage && (
-          <div className="message-usage">输入 {message.usage.input.toLocaleString()} · 输出 {message.usage.output.toLocaleString()} tokens</div>
+          <div className="message-usage">{ui("输入") + " "}{message.usage.input.toLocaleString()}{" " + ui("· 输出") + " "}{message.usage.output.toLocaleString()} tokens</div>
         )}
       </div>
     </article>

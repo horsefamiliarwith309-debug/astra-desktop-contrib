@@ -1,3 +1,4 @@
+import { ui } from '@shared/ui-language'
 import type { Conversation } from '@shared/types'
 
 export interface ConversationGroup {
@@ -46,12 +47,12 @@ export function buildConversationGroups(
     const items = sorted(conversations.filter((conversation) => (
       conversation.workspaceId === workspaceId && Boolean(conversation.archivedAt) && matches(conversation)
     )))
-    return [{ key: 'archived', label: '已归档', items }]
+    return [{ key: 'archived', label: ui("已归档"), items }]
   }
 
   if (search) {
     const items = sorted(conversations.filter((conversation) => !conversation.archivedAt && matches(conversation)))
-    return [{ key: 'results', label: `跨工作区搜索 · ${items.length}`, items }]
+    return [{ key: 'results', label: ui`跨工作区搜索 · ${items.length}`, items }]
   }
 
   const globalPins = sorted(conversations.filter((conversation) => (
@@ -61,9 +62,9 @@ export function buildConversationGroups(
     conversation.workspaceId === workspaceId && !conversation.archivedAt && !conversation.pinnedGlobal && matches(conversation)
   ))
   const groups: ConversationGroup[] = []
-  if (globalPins.length > 0) groups.push({ key: 'global-pins', label: '全局置顶', items: globalPins })
+  if (globalPins.length > 0) groups.push({ key: 'global-pins', label: ui("全局置顶"), items: globalPins })
   const workspacePins = sorted(workspaceItems.filter((conversation) => conversation.pinnedWorkspace))
-  if (workspacePins.length > 0) groups.push({ key: 'workspace-pins', label: '工作区置顶', items: workspacePins })
+  if (workspacePins.length > 0) groups.push({ key: 'workspace-pins', label: ui("工作区置顶"), items: workspacePins })
   const remaining = workspaceItems.filter((conversation) => !conversation.pinnedWorkspace)
   const customNames = [...new Set(remaining.filter((conversation) => conversation.groupName).map((conversation) => conversation.groupName!))]
     .sort((a, b) => a.localeCompare(b, 'zh-CN'))
@@ -72,10 +73,10 @@ export function buildConversationGroups(
   }
   const dated = remaining.filter((conversation) => !conversation.groupName)
   for (const [key, label] of [
-    ['today', '今天'],
-    ['yesterday', '昨天'],
-    ['week', '过去 7 天'],
-    ['older', '更早'],
+    ['today', ui("今天")],
+    ['yesterday', ui("昨天")],
+    ['week', ui("过去 7 天")],
+    ['older', ui("更早")],
   ] as const) {
     const items = sorted(dated.filter((conversation) => dateGroup(conversation.updatedAt) === key))
     if (items.length > 0) groups.push({ key, label, items })

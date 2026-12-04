@@ -1,3 +1,4 @@
+import type { UiLanguage } from '@shared/ui-language'
 import type { FileAttachmentKind } from '@shared/files'
 import type { AutomationState } from '@shared/automation'
 import type { ThemeMode, ThemePreset } from '@shared/appearance'
@@ -19,7 +20,9 @@ export type ConversationTarget = { workspaceId: string; conversationId: string |
 
 export type SendMessageMode = 'steer' | 'queue'
 
-export type SendMessageResult = { ok: true } | { ok: false; error: string; recorded: boolean }
+export type SendMessageResult =
+  | { ok: true }
+  | { ok: false; error: string; recorded: boolean; draftTarget?: ConversationTarget }
 
 export type ConversationModelSelection = { model: string; reasoningEffort?: string }
 
@@ -133,6 +136,7 @@ export type ChatMessage = {
   interjection?: boolean
   changes?: WorkspaceChangeSet
   checkpointIds?: string[]
+  conversationReferences?: ConversationReference[]
   attachments?: FileAttachment[]
 }
 
@@ -926,6 +930,7 @@ export interface DesktopSnapshot {
     permissionMode: PermissionMode
     themePreset?: ThemePreset
     themeMode?: ThemeMode
+    uiLanguage?: UiLanguage
     activeWorkspaceId: string
     activeConversationId: string | null
     notificationsEnabled?: boolean
@@ -1016,7 +1021,7 @@ export type DesktopApi = {
   branchFromMessage(conversationId: string, messageId: string): Promise<Conversation>
   resendMessage(conversationId: string, messageId: string, text: string): Promise<void>
   regenerateMessage(conversationId: string, messageId: string): Promise<void>
-  sendMessage(text: string, files?: FileAttachmentInput[], target?: ConversationTarget, mode?: SendMessageMode, revision?: number): Promise<SendMessageResult>
+  sendMessage(text: string, files?: FileAttachmentInput[], target?: ConversationTarget, mode?: SendMessageMode, revision?: number, referenceIds?: string[]): Promise<SendMessageResult>
   updateConversationModel(target: ConversationTarget, patch: Partial<ConversationModelSelection>): Promise<void>
   updateQueuedMessage(conversationId: string, messageId: string, text: string): Promise<void>
   cancelQueuedMessage(conversationId: string, messageId: string): Promise<void>

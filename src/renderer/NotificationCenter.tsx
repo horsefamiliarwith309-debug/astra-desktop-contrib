@@ -1,3 +1,4 @@
+import { getUiLanguage, productText, ui } from '@shared/ui-language'
 import { Badge, Button, Dropdown, Switch, Tooltip, type MenuProps } from 'antd'
 import { BellOutlined, CheckOutlined } from '@ant-design/icons'
 import type { DesktopSnapshot } from '@shared/types'
@@ -20,14 +21,14 @@ export function NotificationButton({
       label: (
         <span className="notification-menu-item">
           <strong>{item.title}</strong>
-          <span>{item.body}</span>
-          <small>{new Date(item.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</small>
+          <span>{productText(item.body)}</span>
+          <small>{new Date(item.createdAt).toLocaleTimeString(getUiLanguage(), { hour: '2-digit', minute: '2-digit' })}</small>
         </span>
       ),
     })),
     { type: 'divider' },
-    { key: 'clear-all', label: '全部标为已读', icon: <CheckOutlined /> },
-  ] : [{ key: 'empty', label: '没有未读通知', disabled: true }]
+    { key: 'clear-all', label: ui("全部标为已读"), icon: <CheckOutlined /> },
+  ] : [{ key: 'empty', label: ui("没有未读通知"), disabled: true }]
   return (
     <Dropdown
       trigger={['click']}
@@ -42,8 +43,8 @@ export function NotificationButton({
       }}
     >
       <Badge count={notifications.unreadCount} overflowCount={99} size="small" className="header-notification-badge">
-        <Tooltip title="通知">
-          <Button type="text" icon={<BellOutlined />} aria-label={`通知${notifications.unreadCount ? `，${notifications.unreadCount} 条未读` : ''}`} />
+        <Tooltip title={ui("通知")}>
+          <Button type="text" icon={<BellOutlined />} aria-label={ui`通知${notifications.unreadCount ? ui`，${notifications.unreadCount} 条未读` : ''}`} />
         </Tooltip>
       </Badge>
     </Dropdown>
@@ -60,17 +61,17 @@ export function NotificationSettings({
   return (
     <div className="notification-settings">
       <div>
-        <span>智能通知</span>
+        <span>{ui("智能通知")}</span>
         <Switch
-          aria-label="智能通知"
+          aria-label={ui("智能通知")}
           checked={value.notificationsEnabled !== false}
           onChange={(notificationsEnabled) => onChange({ notificationsEnabled })}
         />
       </div>
       <div>
-        <span>免打扰</span>
+        <span>{ui("免打扰")}</span>
         <Switch
-          aria-label="免打扰"
+          aria-label={ui("免打扰")}
           checked={value.notificationDoNotDisturb === true}
           onChange={(notificationDoNotDisturb) => onChange({ notificationDoNotDisturb })}
         />

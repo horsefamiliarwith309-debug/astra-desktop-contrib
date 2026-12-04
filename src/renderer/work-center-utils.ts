@@ -1,14 +1,15 @@
+import { ui } from '@shared/ui-language'
 import type { WorkRecord, WorkStatus, WorkTaskStatus } from '@shared/types'
 
 export const workStatusLabels: Record<WorkStatus, string> = {
-  running: '运行中',
-  waiting: '等待输入',
-  paused: '已暂停',
-  ready_for_review: '待审阅',
-  completed: '已完成',
-  failed: '失败',
-  blocked: '阻塞',
-  unknown: '未知',
+  get running() { return ui("运行中") },
+  get waiting() { return ui("等待输入") },
+  get paused() { return ui("已暂停") },
+  get ready_for_review() { return ui("待审阅") },
+  get completed() { return ui("已完成") },
+  get failed() { return ui("失败") },
+  get blocked() { return ui("阻塞") },
+  get unknown() { return ui("未知") },
 }
 
 export const workStatusColors: Record<WorkStatus, string> = {
@@ -23,14 +24,14 @@ export const workStatusColors: Record<WorkStatus, string> = {
 }
 
 export const workTaskStatusLabels: Record<WorkTaskStatus, string> = {
-  pending: '待处理',
-  running: '运行中',
-  paused: '已暂停',
-  completed: '已完成',
-  failed: '失败',
-  blocked: '阻塞',
-  cancelled: '已取消',
-  unknown: '未知',
+  get pending() { return ui("待处理") },
+  get running() { return ui("运行中") },
+  get paused() { return ui("已暂停") },
+  get completed() { return ui("已完成") },
+  get failed() { return ui("失败") },
+  get blocked() { return ui("阻塞") },
+  get cancelled() { return ui("已取消") },
+  get unknown() { return ui("未知") },
 }
 
 export const workTaskStatusColors: Record<WorkTaskStatus, string> = {

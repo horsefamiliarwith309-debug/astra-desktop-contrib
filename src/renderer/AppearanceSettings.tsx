@@ -1,3 +1,4 @@
+import { ui } from '@shared/ui-language'
 import { Radio, Segmented } from 'antd'
 import { DesktopOutlined, MoonOutlined, SunOutlined } from '@ant-design/icons'
 import { isThemeMode, isThemePreset, type AppearancePreferences, type ResolvedThemeMode, type ThemePreset } from '@shared/appearance'
@@ -26,17 +27,17 @@ export function AppearanceSettings({ value, resolvedMode, onChange }: Appearance
     <>
       <div className="appearance-mode-setting">
         <div>
-          <strong>主题模式</strong>
-          <p className="settings-help">浅色、深色或跟随 macOS 系统外观。</p>
+          <strong>{ui("主题模式")}</strong>
+          <p className="settings-help">{ui("浅色、深色或跟随 macOS 系统外观。")}</p>
         </div>
-        <div role="group" aria-label="主题模式">
+        <div role="group" aria-label={ui("主题模式")}>
           <Segmented
             block
             value={value.themeMode}
             options={[
-              { value: 'light', label: '浅色', icon: <SunOutlined /> },
-              { value: 'dark', label: '深色', icon: <MoonOutlined /> },
-              { value: 'system', label: '跟随系统', icon: <DesktopOutlined /> },
+              { value: 'light', label: ui("浅色"), icon: <SunOutlined /> },
+              { value: 'dark', label: ui("深色"), icon: <MoonOutlined /> },
+              { value: 'system', label: ui("跟随系统"), icon: <DesktopOutlined /> },
             ]}
             onChange={(mode) => {
               if (isThemeMode(mode)) onChange({ themeMode: mode })
@@ -45,8 +46,8 @@ export function AppearanceSettings({ value, resolvedMode, onChange }: Appearance
         </div>
       </div>
       <div className="appearance-preset-setting">
-        <strong>界面主题</strong>
-        <p className="settings-help">选择整套工作台的配色，选择后立即生效。</p>
+        <strong>{ui("界面主题")}</strong>
+        <p className="settings-help">{ui("选择整套工作台的配色，选择后立即生效。")}</p>
         <Radio.Group
           className="theme-preset-grid"
           value={value.themePreset}

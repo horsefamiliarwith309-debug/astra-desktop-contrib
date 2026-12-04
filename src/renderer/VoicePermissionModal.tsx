@@ -1,15 +1,16 @@
+import { ui } from '@shared/ui-language'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { App as AntApp, Alert, Button, Modal, Tag } from 'antd'
 import { AudioOutlined, ReloadOutlined, SettingOutlined } from '@ant-design/icons'
 import type { VoiceDictationStatus, VoicePermissionSnapshot, VoicePermissionStatus } from '@shared/types'
 
 const permissionLabels: Record<VoicePermissionStatus, string> = {
-  unknown: '尚未检查',
-  granted: '已允许',
-  denied: '未允许',
-  notDetermined: '尚未授权',
-  restricted: '受限制',
-  unavailable: '无法检查',
+  get unknown() { return ui("尚未检查") },
+  get granted() { return ui("已允许") },
+  get denied() { return ui("未允许") },
+  get notDetermined() { return ui("尚未授权") },
+  get restricted() { return ui("受限制") },
+  get unavailable() { return ui("无法检查") },
 }
 
 const permissionColors: Record<VoicePermissionStatus, string> = {
@@ -22,9 +23,9 @@ const permissionColors: Record<VoicePermissionStatus, string> = {
 }
 
 const dictationLabels: Record<VoiceDictationStatus, string> = {
-  unknown: '转写时验证',
-  enabled: '已开启',
-  disabled: '已关闭',
+  get unknown() { return ui("转写时验证") },
+  get enabled() { return ui("已开启") },
+  get disabled() { return ui("已关闭") },
 }
 
 const initialSnapshot: VoicePermissionSnapshot = {
@@ -110,7 +111,7 @@ export function VoicePermissionModal({
 
   return (
     <Modal
-      title="配置语音输入"
+      title={ui("配置语音输入")}
       className="voice-permission-modal"
       open={open}
       width={480}
@@ -121,8 +122,8 @@ export function VoicePermissionModal({
       onCancel={() => { if (!busy) onClose() }}
       footer={(
         <div className="voice-permission-actions">
-          <Button type="text" disabled={busy} onClick={onClose}>稍后设置</Button>
-          <Button icon={<SettingOutlined />} disabled={busy || !snapshot.supported} onClick={() => void openSettings(settingsSection)}>系统设置</Button>
+          <Button type="text" disabled={busy} onClick={onClose}>{ui("稍后设置")}</Button>
+          <Button icon={<SettingOutlined />} disabled={busy || !snapshot.supported} onClick={() => void openSettings(settingsSection)}>{ui("系统设置")}</Button>
           <Button
             type={permissionsGranted ? 'default' : 'primary'}
             icon={permissionsGranted ? <ReloadOutlined /> : <AudioOutlined />}
@@ -130,7 +131,7 @@ export function VoicePermissionModal({
             disabled={!snapshot.supported}
             onClick={() => void request()}
           >
-            {permissionsGranted ? '重新检查' : '允许语音访问'}
+            {permissionsGranted ? ui("重新检查") : ui("允许语音访问")}
           </Button>
         </div>
       )}
@@ -139,33 +140,33 @@ export function VoicePermissionModal({
         <div className="voice-permission-summary">
           <AudioOutlined />
           <div className="voice-permission-copy">
-            <strong>麦克风与语音识别</strong>
-            <span>只在你主动录音时使用麦克风，文字在本机转写，不会把音频发送到云端。</span>
+            <strong>{ui("麦克风与语音识别")}</strong>
+            <span>{ui("只在你主动录音时使用麦克风，文字在本机转写，不会把音频发送到云端。")}</span>
           </div>
         </div>
         <div className="voice-permission-list">
-          <div><span>麦克风</span><Tag color={permissionColors[snapshot.microphone]}>{permissionLabels[snapshot.microphone]}</Tag></div>
-          <div><span>语音识别</span><Tag color={permissionColors[snapshot.speech]}>{permissionLabels[snapshot.speech]}</Tag></div>
-          <div><span>Siri 与听写</span><Tag color={snapshot.dictation === 'disabled' ? 'warning' : snapshot.dictation === 'enabled' ? 'success' : 'default'}>{dictationLabels[snapshot.dictation]}</Tag></div>
+          <div><span>{ui("麦克风")}</span><Tag color={permissionColors[snapshot.microphone]}>{permissionLabels[snapshot.microphone]}</Tag></div>
+          <div><span>{ui("语音识别")}</span><Tag color={permissionColors[snapshot.speech]}>{permissionLabels[snapshot.speech]}</Tag></div>
+          <div><span>{ui("Siri 与听写")}</span><Tag color={snapshot.dictation === 'disabled' ? 'warning' : snapshot.dictation === 'enabled' ? 'success' : 'default'}>{dictationLabels[snapshot.dictation]}</Tag></div>
         </div>
-        {snapshot.error && <Alert type="error" showIcon title="语音权限检查失败" description={snapshot.error} />}
+        {snapshot.error && <Alert type="error" showIcon title={ui("语音权限检查失败")} description={snapshot.error} />}
         {!snapshot.error && (snapshot.microphone === 'denied' || snapshot.speech === 'denied') && (
-          <Alert type="warning" showIcon title="语音权限尚未开启" description="已为你打开对应的 macOS 隐私设置。开启 Astra Speech Helper 的权限后，返回这里重新检查。" />
+          <Alert type="warning" showIcon title={ui("语音权限尚未开启")} description={ui("已为你打开对应的 macOS 隐私设置。开启 Astra Speech Helper 的权限后，返回这里重新检查。")} />
         )}
         {!snapshot.error && snapshot.dictation === 'disabled' && (
           <Alert
             type="warning"
             showIcon
-            title="还需要开启听写"
-            description="打开系统设置 → 键盘 → 听写并开启。Astra 只使用设备端识别，不需要开启 Siri 语音助手。"
-            action={<Button size="small" onClick={() => void openSettings('dictation')}>打开听写设置</Button>}
+            title={ui("还需要开启听写")}
+            description={ui("打开系统设置 → 键盘 → 听写并开启。Astra 只使用设备端识别，不需要开启 Siri 语音助手。")}
+            action={<Button size="small" onClick={() => void openSettings('dictation')}>{ui("打开听写设置")}</Button>}
           />
         )}
         {!snapshot.error && snapshot.ready && (
-          <Alert type="success" showIcon title="语音权限已配置" description="现在可以开始语音输入。Astra 会在每次转写时再次确认听写服务可用。" />
+          <Alert type="success" showIcon title={ui("语音权限已配置")} description={ui("现在可以开始语音输入。Astra 会在每次转写时再次确认听写服务可用。")} />
         )}
         {!snapshot.error && snapshot.microphone === 'notDetermined' && (
-          <p className="settings-help">点击“允许语音访问”后，在 macOS 弹窗中分别允许麦克风和语音识别。系统会保存这些选择。</p>
+          <p className="settings-help">{ui("点击“允许语音访问”后，在 macOS 弹窗中分别允许麦克风和语音识别。系统会保存这些选择。")}</p>
         )}
       </div>
     </Modal>

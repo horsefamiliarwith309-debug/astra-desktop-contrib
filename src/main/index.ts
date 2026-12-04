@@ -1,3 +1,5 @@
+import { isUiLanguage, setUiLanguage, ui } from '@shared/ui-language'
+import { MAX_CONVERSATION_REFERENCES } from '@shared/constants'
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, protocol, shell } from 'electron'
 import electronUpdater from 'electron-updater'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -215,7 +217,7 @@ const closeGuard = new AppCloseGuard({
   pauseTasks: pauseTasksForQuit,
   quit: () => app.quit(),
   reportPauseError: (error) => {
-    dialog.showErrorBox('无法暂停并退出', `${errorText(error)}\n\nAstra Desktop 将保持打开，请稍后重试。`)
+    dialog.showErrorBox(ui('无法暂停并退出'), `${errorText(error)}\n\nAstra Desktop 将保持打开，请稍后重试。`)
   },
 })
 
@@ -426,10 +428,10 @@ async function refreshCliConnection(): Promise<AuthInfo> {
 async function confirmCloseWithRunningTasks(taskCount: number): Promise<boolean> {
   const options: Electron.MessageBoxOptions = {
     type: 'warning',
-    title: '暂停任务并退出？',
-    message: `还有 ${taskCount} 个任务正在执行。`,
-    detail: '退出前会自动暂停任务并保存当前对话，下次打开 Astra Desktop 后可继续。',
-    buttons: ['取消', '暂停并退出'],
+    title: ui('暂停任务并退出？'),
+    message: ui`还有 ${taskCount} 个任务正在执行。`,
+    detail: ui('退出前会自动暂停任务并保存当前对话，下次打开 Astra Desktop 后可继续。'),
+    buttons: [ui('取消'), ui('暂停并退出')],
     defaultId: 0,
     cancelId: 0,
     noLink: true,
@@ -1062,7 +1064,7 @@ function notifyTurnResult(
     id: `turn:${conversation.id}:${message?.id || status}:${status}`,
     kind: status === 'completed' ? 'completed' : 'failed',
     title: conversation.title,
-    body: status === 'completed' ? '任务已完成，点击查看回答。' : '任务失败，点击查看详情。',
+    body: status === 'completed' ? ui('任务已完成，点击查看回答。') : ui('任务失败，点击查看详情。'),
     conversationId: conversation.id,
     messageId: message?.id,
     scheduledTaskId: conversation.scheduledTaskId,
@@ -1830,44 +1832,38 @@ async function searchConversations(query: string, allWorkspaces = false) {
   return workspaceMemories().searchConversations(String(query || '').slice(0, 500), allWorkspaces ? null : activeWorkspace().id, visibleIds)
 }
 
-async function referenceConversations(ids: string[]): Promise<Conversation> {
+function resolveConversationReferences(ids: string[], targetId?: string) {
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !id)) throw new Error('引用会话无效。')
   const uniqueIds = [...new Set(ids)]
-  if (uniqueIds.length === 0) throw new Error('请选择至少一个要引用的会话。')
-  if (uniqueIds.length > 5) throw new Error('每个新任务最多引用 5 个会话。')
-  await conversationPersistence.hydrate()
-  const data = await store.load()
-  const references = uniqueIds.map((id) => {
-    const conversation = data.conversations.find((item) => item.id === id && visibleConversation(item))
-    if (!conversation) throw new Error('部分引用会话不存在。')
-    return conversationReference(conversation, workspaceForConversation(conversation))
+  if (uniqueIds.length > MAX_CONVERSATION_REFERENCES) throw new Error(`每轮最多引用 ${MAX_CONVERSATION_REFERENCES} 个会话。`)
+  const { conversations } = store.getCurrent()
+  return uniqueIds.map((id) => {
+    if (id === targetId) throw new Error('不能引用当前对话自身。')
+    const source = conversations.find((item) => item.id === id && visibleConversation(item))
+    if (!source || source.snapshotReadError || source.messages.length === 0) throw new Error('所选引用会话不存在或没有可读取的记录。')
+    return conversationReference(source, workspaceForConversation(source))
   })
+}
+
+async function referenceConversations(ids: string[]): Promise<Conversation> {
+  await conversationPersistence.hydrate()
+  const references = resolveConversationReferences(ids)
+  if (!references.length) throw new Error('请选择至少一个要引用的会话。')
   const conversation = await createConversation()
-  conversation.references = [
-    ...(conversation.references || []).filter((reference) => !uniqueIds.includes(reference.conversationId)),
-    ...references,
-  ].slice(-5)
-  await store.save()
-  await broadcast()
-  return conversation
+  return attachConversationReferences(conversation.id, ids)
 }
 
 async function attachConversationReferences(conversationId: string, ids: string[]): Promise<Conversation> {
-  const uniqueIds = [...new Set(ids)]
-  if (uniqueIds.length === 0 || uniqueIds.length > 5) throw new Error('每次最多引用 5 个会话。')
   await conversationPersistence.hydrate()
-  const data = await store.load()
-  const conversation = data.conversations.find((item) => item.id === conversationId && visibleConversation(item))
+  const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId && visibleConversation(item))
   if (!conversation) throw new Error('当前对话不存在。')
-  const references = uniqueIds.map((id) => {
-    if (id === conversationId) throw new Error('不能引用当前对话自身。')
-    const source = data.conversations.find((item) => item.id === id && visibleConversation(item))
-    if (!source) throw new Error('部分引用会话不存在。')
-    return conversationReference(source, workspaceForConversation(source))
-  })
+  const references = resolveConversationReferences(ids, conversationId)
+  if (!references.length) throw new Error('请选择至少一个要引用的会话。')
+  const selected = new Set(references.map((reference) => reference.conversationId))
   conversation.references = [
-    ...(conversation.references || []).filter((reference) => !uniqueIds.includes(reference.conversationId)),
+    ...(conversation.references || []).filter((reference) => !selected.has(reference.conversationId)),
     ...references,
-  ].slice(-5)
+  ].slice(-MAX_CONVERSATION_REFERENCES)
   conversation.referencesSeeded = false
   await conversationPersistence.save(conversation)
   await store.save()
@@ -2331,9 +2327,18 @@ async function startTurn(
     const sideTaskParent = conversation.sideTask && conversation.parentId && !conversation.contextSeeded
       ? data.conversations.find((item) => item.id === conversation.parentId)
       : undefined
-    const references = !conversation.referencesSeeded ? conversation.references : undefined
-    const referenceSeed = Boolean(references?.length)
-    const withReferences = (text: string) => references?.length ? referencedConversationsPrompt(references, text) : text
+    let includedLegacyReferences: Conversation['references']
+    const withReferences = (text: string) => {
+      const selected = queuedMessage?.conversationReferences || []
+      const selectedIds = new Set(selected.map((reference) => reference.conversationId))
+      const legacy = conversation.referencesSeeded ? [] : conversation.references || []
+      const references = [...legacy.filter((reference) => !selectedIds.has(reference.conversationId)), ...selected]
+        .slice(-MAX_CONVERSATION_REFERENCES)
+      const includedIds = new Set(references.map((reference) => reference.conversationId))
+      includedLegacyReferences = legacy.length && legacy.every((reference) => includedIds.has(reference.conversationId))
+        ? legacy : undefined
+      return references.length ? referencedConversationsPrompt(references, text) : text
+    }
     const workspace = workspaceForConversation(conversation)
     changeBaseline = await captureWorkspaceTree(workspace.path).catch(() => null)
     if (changeBaseline) startingTurnBaselines.set(conversationId, changeBaseline)
@@ -2373,7 +2378,7 @@ async function startTurn(
         ? collaborationInstructionPrompt(collaborationTask, origin?.title || '来源对话')
         : continuationTask
           ? collaborationContinuationPrompt(continuationTask, continuationTarget?.title || '目标对话', prompt)
-          : prompt || '请阅读这些文件，总结关键内容。'
+          : prompt || (queuedMessage?.conversationReferences?.length ? '请根据引用的对话摘要接续工作。' : '请阅读这些文件，总结关键内容。')
       conversation.model = effectiveExecution.model
       seedConversationContext(
         conversation,
@@ -2523,6 +2528,7 @@ async function startTurn(
     if (codexSeed || branchSeed || sideTaskParent || historyReseeded) {
       conversation.contextSeeded = true
     }
+    const referenceSeed = Boolean(includedLegacyReferences && conversation.references === includedLegacyReferences)
     if (referenceSeed) conversation.referencesSeeded = true
     startingTurns.delete(conversationId)
     setRunning()
@@ -2659,23 +2665,37 @@ async function sendMessage(
   target = selectedConversationTarget(),
   mode: SendMessageMode = 'steer',
   revision = authRevision,
+  referenceIds: string[] = [],
 ): Promise<SendMessageResult> {
   let recorded = false
+  let draftTarget: ConversationTarget | undefined
   try {
     const observed = await requireRuntimeAuth(revision)
     const prompt = text.trim()
-    if (!prompt && files.length === 0) throw new Error('Enter a message or attach a file first.')
     await conversationPersistence.hydrate()
     let conversation = resolveConversationTarget(target)
+    const initialReferences = resolveConversationReferences(referenceIds, conversation?.id)
+    if (!prompt && files.length === 0 && initialReferences.length === 0) throw new Error('请输入消息或添加附件、对话引用。')
     if (conversation?.snapshotReadError) throw new Error(conversation.snapshotReadError)
     if (conversation?.source === 'codex' && conversation.resumeUnavailable) {
       throw new Error('此 Codex 会话仅可查看。可重新导入该工作区后续聊。')
     }
-    if (!conversation || conversation.resumeUnavailable) conversation = await createConversation(target, revision)
+    if (!conversation || conversation.resumeUnavailable) {
+      conversation = await createConversation(target, revision)
+      if (!target.conversationId) draftTarget = { workspaceId: conversation.workspaceId, conversationId: conversation.id }
+    }
     const attachments = await saveFileAttachments(files)
     await requireRuntimeAuth(revision)
     // Attachment I/O can overlap a conversation deletion or workspace switch.
     resolveConversationTarget({ workspaceId: conversation.workspaceId, conversationId: conversation.id })
+    const references = resolveConversationReferences(referenceIds, conversation.id)
+    const legacy = conversation.referencesSeeded ? [] : conversation.references || []
+    if (new Set([...legacy, ...references].map((reference) => reference.conversationId)).size > MAX_CONVERSATION_REFERENCES) {
+      throw new Error(`本轮最多引用 ${MAX_CONVERSATION_REFERENCES} 个会话，请减少选择后重试。`)
+    }
+    const previousTitle = conversation.title
+    const previousArchivedAt = conversation.archivedAt
+    const previousUpdatedAt = conversation.updatedAt
     if (conversation.archivedAt) delete conversation.archivedAt
     const now = new Date().toISOString()
     const interjection = mode === 'steer' && isConversationBusy(conversation.id)
@@ -2688,10 +2708,11 @@ async function sendMessage(
       tools: [],
       moiGeneration: observed.session?.generation,
       ...(attachments.length ? { attachments } : {}),
+      ...(references.length ? { conversationReferences: references } : {}),
       ...(interjection ? { interjection } : {}),
     }
     conversation.messages.push(message)
-    const titleSource = prompt || `文件附件 × ${attachments.length}`
+    const titleSource = prompt || (references.length ? `接续 ${references[0].title}` : `文件附件 × ${attachments.length}`)
     if (!conversation.titleOverride && conversation.title === 'New conversation') {
       const fallbackTitle = fallbackConversationTitle(titleSource)
       conversation.title = fallbackTitle
@@ -2703,6 +2724,13 @@ async function sendMessage(
     } catch (error) {
       // No CLI request has been made; let the originating composer keep this input.
       conversation.messages = conversation.messages.filter((entry) => entry.id !== message.id)
+      const candidate = pendingConversationTitles.get(conversation.id)
+      if (candidate?.messageId === message.id) pendingConversationTitles.delete(conversation.id)
+      if (conversation.updatedAt === now) {
+        if (!conversation.titleOverride) conversation.title = previousTitle
+        if (previousArchivedAt) conversation.archivedAt = previousArchivedAt
+        conversation.updatedAt = previousUpdatedAt
+      }
       throw error
     }
     recorded = true
@@ -2712,7 +2740,7 @@ async function sendMessage(
     await drainQueuedMessages(conversation.id)
     return { ok: true }
   } catch (error) {
-    return { ok: false, error: errorText(error), recorded }
+    return { ok: false, error: errorText(error), recorded, ...(!recorded && draftTarget ? { draftTarget } : {}) }
   }
 }
 
@@ -2740,10 +2768,11 @@ async function updateQueuedMessage(conversationId: string, messageId: string, te
   const conversation = data.conversations.find((item) => item.id === conversationId)
   const message = conversation?.messages.find((item) => item.id === messageId && item.role === 'user' && item.status === 'queued')
   if (!conversation || !message) throw new Error('Queued message not found.')
-  if (!prompt && !(message.attachments?.length)) throw new Error(message.interjection === true ? '插话内容不能为空。' : '排队消息内容不能为空。')
+  if (!prompt && !(message.attachments?.length) && !(message.conversationReferences?.length)) throw new Error(message.interjection === true ? '插话内容不能为空。' : '排队消息内容不能为空。')
   const candidate = pendingConversationTitles.get(conversation.id)
   if (candidate?.messageId === message.id) {
-    const titleSource = prompt || `文件附件 × ${message.attachments?.length || 0}`
+    const referencedTitle = message.conversationReferences?.[0]?.title
+    const titleSource = prompt || (referencedTitle ? `接续 ${referencedTitle}` : `文件附件 × ${message.attachments?.length || 0}`)
     const fallbackTitle = fallbackConversationTitle(titleSource)
     if (conversation.title === candidate.fallbackTitle) conversation.title = fallbackTitle
     candidate.text = titleSource
@@ -3655,6 +3684,7 @@ function desktopCommands(): DesktopCommands {
     },
     updateSettings: async (input) => {
       const data = await store.load()
+      if (input.uiLanguage !== undefined && !isUiLanguage(input.uiLanguage)) throw new Error('Unsupported interface language.')
       if (input.reasoningEffort !== undefined && typeof input.reasoningEffort !== 'string') throw new Error('推理强度无效。')
       if (input.themePreset !== undefined && !isThemePreset(input.themePreset)) throw new Error('界面主题无效。')
       if (input.themeMode !== undefined && !isThemeMode(input.themeMode)) throw new Error('主题模式无效。')
@@ -3665,6 +3695,7 @@ function desktopCommands(): DesktopCommands {
         throw new Error('当前模型未声明这个推理强度，已保持模型默认设置。')
       }
       data.settings = { ...data.settings, ...input }
+      setUiLanguage(data.settings.uiLanguage)
       notificationCenter.setPreferences(data.settings)
       await store.save()
       await broadcast()
@@ -4087,6 +4118,7 @@ if (!singleInstanceLock) {
   })
 
   app.whenReady().then(async () => {
+    setUiLanguage((await store.load()).settings.uiLanguage)
     registerAttachmentProtocol()
     await rebuildConversationSearch()
     await startCollaborationServer().catch(() => undefined)

@@ -540,6 +540,18 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .slash-menu > button strong { font-size: 12px; font-weight: 600; color: var(--color-text); }
 .slash-menu > button small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-faint); font-size: 10px; }
 .attachment-file-input { display: none; }
+.composer-reference-tags, .message-reference-tags { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.composer-reference-tags { margin: 0 4px 8px; }
+.composer-reference-tag, .message-reference-tags > * { max-width: 100%; overflow-wrap: anywhere; }
+.composer-reference-tag { white-space: normal; }
+.message-reference-tags { margin-bottom: 8px; }
+.composer-reference-group { padding: 6px 8px 2px; color: var(--color-muted); font-size: 11px; }
+.composer-reference-menu [role="option"] { display: flex; justify-content: flex-start; width: 100%; min-width: 0; min-height: 40px; height: auto; gap: 8px; padding: 6px 8px; text-align: left; }
+.composer-reference-menu [role="option"].active { background: var(--color-canvas); }
+.composer-reference-menu [role="option"] > span:last-child { min-width: 0; display: flex; flex-direction: column; }
+.composer-reference-menu [role="option"] strong, .composer-reference-menu [role="option"] small { overflow: hidden; text-overflow: ellipsis; }
+.composer-reference-menu [role="option"] small, .composer-reference-status { color: var(--color-muted); }
+.composer-reference-status { padding: 8px; font-size: 12px; }
 .attachment-preview { display: flex; gap: 8px; margin: 0 4px 8px; padding-bottom: 4px; overflow-x: auto; scrollbar-width: thin; }
 .attachment-preview figure { position: relative; width: 64px; height: 64px; flex: 0 0 64px; margin: 0; }
 .attachment-preview figure.is-file { width: 148px; flex-basis: 148px; }

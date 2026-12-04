@@ -1,3 +1,4 @@
+import { ui } from '@shared/ui-language'
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, Button, Drawer, Input, Segmented, Select, Steps, Switch } from 'antd'
 import type { CapabilityCenterSnapshot, McpCredentialKind, McpScope, McpServerInfo } from '@shared/types'
@@ -157,19 +158,19 @@ export function McpSetupWizard({
 
   return (
     <Drawer
-      title={server ? `配置 ${server.name}` : 'MCP 配置向导'}
+      title={server ? ui`配置 ${server.name}` : ui("MCP 配置向导")}
       open={open}
       onClose={close}
       size="min(520px, 100vw)"
       destroyOnHidden
       footer={
         <div className="capability-drawer-footer">
-          {step === 1 && <Button disabled={busy} onClick={() => setStep(0)}>上一步</Button>}
-          {step < 2 && <Button disabled={busy} onClick={close}>取消</Button>}
-          {step === 0 && <Button type="primary" disabled={!connectionReady} onClick={() => setStep(1)}>下一步</Button>}
-          {step === 1 && method === 'token' && <Button type="primary" loading={busy} disabled={!tokenReady} onClick={() => void saveToken()}>保存凭据</Button>}
-          {step === 1 && method === 'oauth' && <Button type="primary" loading={busy} disabled={!oauthReady} onClick={() => void startOAuth()}>开始浏览器授权</Button>}
-          {step === 2 && <Button type="primary" onClick={close}>完成</Button>}
+          {step === 1 && <Button disabled={busy} onClick={() => setStep(0)}>{ui("上一步")}</Button>}
+          {step < 2 && <Button disabled={busy} onClick={close}>{ui("取消")}</Button>}
+          {step === 0 && <Button type="primary" disabled={!connectionReady} onClick={() => setStep(1)}>{ui("下一步")}</Button>}
+          {step === 1 && method === 'token' && <Button type="primary" loading={busy} disabled={!tokenReady} onClick={() => void saveToken()}>{ui("保存凭据")}</Button>}
+          {step === 1 && method === 'oauth' && <Button type="primary" loading={busy} disabled={!oauthReady} onClick={() => void startOAuth()}>{ui("开始浏览器授权")}</Button>}
+          {step === 2 && <Button type="primary" onClick={close}>{ui("完成")}</Button>}
         </div>
       }
     >
@@ -177,49 +178,49 @@ export function McpSetupWizard({
         <Steps
           size="small"
           current={step}
-          items={[{ title: '连接信息' }, { title: method === 'oauth' ? 'OAuth 授权' : '访问凭据' }, { title: '完成' }]}
+          items={[{ title: ui("连接信息") }, { title: method === 'oauth' ? ui("OAuth 授权") : ui("访问凭据") }, { title: ui("完成") }]}
         />
-        {error && <Alert type="error" showIcon title="配置失败" description={error} />}
+        {error && <Alert type="error" showIcon title={ui("配置失败")} description={error} />}
         {step === 0 && (
           <>
-            <label>名称<Input value={name} disabled={Boolean(server)} maxLength={64} onChange={(event) => setName(event.target.value)} aria-label="向导 MCP 名称" /></label>
-            <label>范围<Select value={scope} disabled={Boolean(server)} options={[{ value: 'project', label: '项目级' }, { value: 'user', label: '用户级' }]} onChange={setScope} aria-label="向导 MCP 范围" /></label>
-            <label>连接方式<Segmented block value={transport} options={[{ value: 'stdio', label: '本地命令' }, { value: 'remote', label: '远程服务' }]} onChange={(value) => { setTransport(value as WizardTransport); setCredentialKind(value === 'stdio' ? 'env' : 'header'); setCredentialName(value === 'stdio' ? 'API_TOKEN' : 'Authorization') }} /></label>
+            <label>{ui("名称")}<Input value={name} disabled={Boolean(server)} maxLength={64} onChange={(event) => setName(event.target.value)} aria-label={ui("向导 MCP 名称")} /></label>
+            <label>{ui("范围")}<Select value={scope} disabled={Boolean(server)} options={[{ value: 'project', label: ui("项目级") }, { value: 'user', label: ui("用户级") }]} onChange={setScope} aria-label={ui("向导 MCP 范围")} /></label>
+            <label>{ui("连接方式")}<Segmented block value={transport} options={[{ value: 'stdio', label: ui("本地命令") }, { value: 'remote', label: ui("远程服务") }]} onChange={(value) => { setTransport(value as WizardTransport); setCredentialKind(value === 'stdio' ? 'env' : 'header'); setCredentialName(value === 'stdio' ? 'API_TOKEN' : 'Authorization') }} /></label>
             {transport === 'stdio' ? (
               <>
-                <label>启动命令<Input value={command} onChange={(event) => setCommand(event.target.value)} placeholder="/absolute/path/to/mcp-server" aria-label="MCP 启动命令" /></label>
-                <label>启动参数<Input.TextArea value={argsText} onChange={(event) => setArgsText(event.target.value)} autoSize={{ minRows: 3, maxRows: 6 }} placeholder="每行一个参数，可留空" aria-label="MCP 启动参数" /></label>
+                <label>{ui("启动命令")}<Input value={command} onChange={(event) => setCommand(event.target.value)} placeholder="/absolute/path/to/mcp-server" aria-label={ui("MCP 启动命令")} /></label>
+                <label>{ui("启动参数")}<Input.TextArea value={argsText} onChange={(event) => setArgsText(event.target.value)} autoSize={{ minRows: 3, maxRows: 6 }} placeholder={ui("每行一个参数，可留空")} aria-label={ui("MCP 启动参数")} /></label>
               </>
             ) : (
-              <label>服务 URL<Input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com/mcp" aria-label="MCP 服务 URL" /></label>
+              <label>{ui("服务 URL")}<Input value={url} onChange={(event) => setUrl(event.target.value)} placeholder="https://example.com/mcp" aria-label={ui("MCP 服务 URL")} /></label>
             )}
-            <div><span>新建对话加载</span><Switch checked={enabled} onChange={setEnabled} aria-label="向导新建对话加载" /></div>
+            <div><span>{ui("新建对话加载")}</span><Switch checked={enabled} onChange={setEnabled} aria-label={ui("向导新建对话加载")} /></div>
           </>
         )}
         {step === 1 && (
           <>
-            <label>认证方式<Segmented block value={method} options={[{ value: 'token', label: 'API Key / Token' }, { value: 'oauth', label: 'OAuth 2.0 + PKCE', disabled: transport === 'stdio' }]} onChange={(value) => setMethod(value as AuthMethod)} /></label>
+            <label>{ui("认证方式")}<Segmented block value={method} options={[{ value: 'token', label: 'API Key / Token' }, { value: 'oauth', label: 'OAuth 2.0 + PKCE', disabled: transport === 'stdio' }]} onChange={(value) => setMethod(value as AuthMethod)} /></label>
             {method === 'token' ? (
               <>
-                <label>凭据位置<Select value={credentialKind} options={[{ value: 'env', label: '环境变量', disabled: transport !== 'stdio' }, { value: 'header', label: 'HTTP 请求头', disabled: transport !== 'remote' }, { value: 'auth_token', label: 'auth_token 字段', disabled: transport !== 'remote' }]} onChange={(value) => { setCredentialKind(value); setCredentialName(value === 'env' ? 'API_TOKEN' : value === 'header' ? 'Authorization' : 'auth_token') }} aria-label="MCP 凭据位置" /></label>
-                <label>字段名称<Input value={credentialName} onChange={(event) => setCredentialName(event.target.value)} aria-label="MCP 凭据字段名称" /></label>
-                {credentialKind === 'header' && <label>值前缀<Input value={credentialPrefix} onChange={(event) => setCredentialPrefix(event.target.value)} placeholder="Bearer " aria-label="MCP 凭据前缀" /></label>}
-                <label>访问密钥<Input.Password value={secret} onChange={(event) => setSecret(event.target.value)} autoComplete="off" aria-label="MCP 访问密钥" /></label>
-                <p>密钥只写入当前用户可读的 0600 MCP 配置。保存后界面只显示“已配置”，不会回显原值。</p>
+                <label>{ui("凭据位置")}<Select value={credentialKind} options={[{ value: 'env', label: ui("环境变量"), disabled: transport !== 'stdio' }, { value: 'header', label: ui("HTTP 请求头"), disabled: transport !== 'remote' }, { value: 'auth_token', label: ui("auth_token 字段"), disabled: transport !== 'remote' }]} onChange={(value) => { setCredentialKind(value); setCredentialName(value === 'env' ? 'API_TOKEN' : value === 'header' ? 'Authorization' : 'auth_token') }} aria-label={ui("MCP 凭据位置")} /></label>
+                <label>{ui("字段名称")}<Input value={credentialName} onChange={(event) => setCredentialName(event.target.value)} aria-label={ui("MCP 凭据字段名称")} /></label>
+                {credentialKind === 'header' && <label>{ui("值前缀")}<Input value={credentialPrefix} onChange={(event) => setCredentialPrefix(event.target.value)} placeholder="Bearer " aria-label={ui("MCP 凭据前缀")} /></label>}
+                <label>{ui("访问密钥")}<Input.Password value={secret} onChange={(event) => setSecret(event.target.value)} autoComplete="off" aria-label={ui("MCP 访问密钥")} /></label>
+                <p>{ui("密钥只写入当前用户可读的 0600 MCP 配置。保存后界面只显示“已配置”，不会回显原值。")}</p>
               </>
             ) : (
               <>
-                <label>授权地址<Input value={authorizationUrl} onChange={(event) => setAuthorizationUrl(event.target.value)} placeholder="https://provider.example/oauth/authorize" aria-label="OAuth 授权地址" /></label>
-                <label>Token 地址<Input value={tokenUrl} onChange={(event) => setTokenUrl(event.target.value)} placeholder="https://provider.example/oauth/token" aria-label="OAuth Token 地址" /></label>
+                <label>{ui("授权地址")}<Input value={authorizationUrl} onChange={(event) => setAuthorizationUrl(event.target.value)} placeholder="https://provider.example/oauth/authorize" aria-label={ui("OAuth 授权地址")} /></label>
+                <label>{ui("Token 地址")}<Input value={tokenUrl} onChange={(event) => setTokenUrl(event.target.value)} placeholder="https://provider.example/oauth/token" aria-label={ui("OAuth Token 地址")} /></label>
                 <label>Client ID<Input value={clientId} onChange={(event) => setClientId(event.target.value)} aria-label="OAuth Client ID" /></label>
-                <label>Client Secret（可选）<Input.Password value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} autoComplete="off" aria-label="OAuth Client Secret" /></label>
-                <label>Scope（可选）<Input value={oauthScope} onChange={(event) => setOauthScope(event.target.value)} placeholder="read write" aria-label="OAuth Scope" /></label>
-                {busy && <Alert type="info" showIcon title="等待浏览器授权" description="授权完成后会自动交换 Token 并保存；取消向导会关闭本地回调。" />}
+                <label>{ui("Client Secret（可选）")}<Input.Password value={clientSecret} onChange={(event) => setClientSecret(event.target.value)} autoComplete="off" aria-label="OAuth Client Secret" /></label>
+                <label>{ui("Scope（可选）")}<Input value={oauthScope} onChange={(event) => setOauthScope(event.target.value)} placeholder="read write" aria-label="OAuth Scope" /></label>
+                {busy && <Alert type="info" showIcon title={ui("等待浏览器授权")} description={ui("授权完成后会自动交换 Token 并保存；取消向导会关闭本地回调。")} />}
               </>
             )}
           </>
         )}
-        {step === 2 && <Alert type="success" showIcon title="MCP 配置已完成" description="凭据已保存且不会回显。配置会在新建对话中加载，可返回列表测试连接与读取工具。" />}
+        {step === 2 && <Alert type="success" showIcon title={ui("MCP 配置已完成")} description={ui("凭据已保存且不会回显。配置会在新建对话中加载，可返回列表测试连接与读取工具。")} />}
       </div>
     </Drawer>
   )

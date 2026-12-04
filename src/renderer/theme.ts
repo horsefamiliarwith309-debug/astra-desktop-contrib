@@ -1,3 +1,4 @@
+import { ui } from '@shared/ui-language'
 import { theme as antdTheme, type ThemeConfig } from 'antd'
 import type { ResolvedThemeMode, ThemePreset } from '@shared/appearance'
 
@@ -19,10 +20,10 @@ export const themePresets: Array<{
   label: string
   description: string
 }> = [
-  { value: 'terracotta', label: '陶土', description: '温暖清晰' },
-  { value: 'forest', label: '森林', description: '沉稳自然' },
-  { value: 'mint', label: '薄荷', description: '清爽柔和' },
-  { value: 'ocean', label: '海洋', description: '冷静专注' },
+  { value: 'terracotta', get label() { return ui("陶土") }, get description() { return ui("温暖清晰") } },
+  { value: 'forest', get label() { return ui("森林") }, get description() { return ui("沉稳自然") } },
+  { value: 'mint', get label() { return ui("薄荷") }, get description() { return ui("清爽柔和") } },
+  { value: 'ocean', get label() { return ui("海洋") }, get description() { return ui("冷静专注") } },
 ]
 
 export const themePalettes: Record<ThemePreset, Record<ResolvedThemeMode, ThemePalette>> = {
