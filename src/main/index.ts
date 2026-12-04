@@ -8,6 +8,8 @@ import path from 'node:path'
 import { UpdateService } from './update-service'
 import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
+import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
+import { shouldCreateStepCheckpoint } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
 import { describeTurnError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
 import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnect } from './turn-reconnect'
@@ -80,6 +82,7 @@ import type {
   CollaborationTask,
   CollaborationServiceStatus,
   ChatMessage,
+  RunStep,
   ConversationModelSelection,
   ConversationTarget,
   SendMessageMode,
@@ -186,6 +189,11 @@ const interruptedTurns = new Set<string>()
 const startingTurns = new Set<string>()
 const conversationPersistence = new ConversationPersistence(store, isConversationBusy, indexConversationForSearch)
 const queuedTurnDrains = new Set<string>()
+const pendingConversationTitles = new Map<string, { messageId: string; text: string; fallbackTitle: string }>()
+const conversationTitleGenerations = new Map<string, Promise<void>>()
+const conversationTitleProcesses = new Map<string, AstraProcess>()
+const checkpointedSteps = new WeakMap<ChatMessage, Set<string>>()
+const stepCheckpointQueues = new Map<string, Promise<void>>()
 const interjectionInterrupts = new WeakSet<ActiveTurn>()
 const oauthFlows = new Map<string, AbortController>()
 const TURN_STALL_TIMEOUT_MS = Number(process.env.ASTRA_DESKTOP_TURN_STALL_MS) || 5 * 60_000
@@ -554,7 +562,7 @@ async function requireRuntimeAuth(expectedRevision = authRevision): Promise<Auth
 function authTasksRunning(): boolean {
   return Boolean(runningTaskCount() || turnSettlements.size || pausingForQuit || conversationCreations.size
     || queuedTurnDrains.size || pendingCollaborationDispatches.size || workProcesses.size || workOperations.size
-    || pendingNativeThreads || store.getCurrent().scheduledRuns.some((run) => !TERMINAL_SCHEDULED_STATUSES.has(run.status)))
+    || conversationTitleGenerations.size || pendingNativeThreads || store.getCurrent().scheduledRuns.some((run) => !TERMINAL_SCHEDULED_STATUSES.has(run.status)))
 }
 
 async function changeMoiLogin(action: 'login' | 'logout'): Promise<AuthInfo> {
@@ -667,6 +675,67 @@ async function startProcess(
     await stopProcessInstance(current)
     throw error
   }
+}
+
+function scheduleConversationTitle(
+  conversation: Conversation,
+  session: MoiSession | undefined,
+  revision: number,
+): void {
+  const candidate = pendingConversationTitles.get(conversation.id)
+  if (!candidate || conversationTitleGenerations.has(conversation.id)) return
+  pendingConversationTitles.delete(conversation.id)
+  const generation = (async () => {
+    let current: AstraProcess | undefined
+    try {
+      await requireRuntimeAuth(revision)
+      const workspace = workspaceForConversation(conversation)
+      const model = conversation.model
+      current = new AstraProcess(executable, workspace.path, model, undefined, [], {
+        instructionsEnabled: false,
+        moiSession: session,
+        environment: session ? { ASTRA_API_URL: session.astraUrl } : {},
+      })
+      await current.start()
+      conversationTitleProcesses.set(conversation.id, current)
+      liveProcesses.add(current)
+      const result = await startThreadWithAuthRecovery(current, async () => {
+        await requireRuntimeAuth(revision)
+        try {
+          await refreshCredentials(executable, workspace.path, session)
+        } finally {
+          await readDesktopAuth()
+        }
+      })
+      const threadId = (result.thread as { id?: string } | undefined)?.id
+      if (!threadId) return
+      await requireRuntimeAuth(revision)
+      const title = await requestConversationTitle(current, threadId, candidate.text, model)
+      if (!title) return
+      await requireRuntimeAuth(revision)
+      const latest = store.getCurrent().conversations.find((item) => item.id === conversation.id)
+      const firstUser = latest?.messages.find((message) => message.role === 'user')
+      if (!latest || latest.titleOverride || latest.title !== candidate.fallbackTitle || firstUser?.id !== candidate.messageId) return
+      if ((latest.moiOwner || '') !== moiOwner(session)) return
+      latest.title = title
+      await conversationPersistence.save(latest)
+      await store.save()
+      indexConversationForSearch(latest)
+      await broadcast()
+    } catch {
+      // Title generation is best-effort and must never change the user's task outcome.
+    } finally {
+      try {
+        if (conversationTitleProcesses.get(conversation.id) === current) conversationTitleProcesses.delete(conversation.id)
+        if (current) await stopProcessInstance(current)
+      } catch {
+        // The fallback title remains persisted when the title helper exits uncleanly.
+      }
+    }
+  })().finally(() => {
+    conversationTitleGenerations.delete(conversation.id)
+  })
+  conversationTitleGenerations.set(conversation.id, generation)
 }
 
 async function startNativeThreadId(
@@ -800,6 +869,7 @@ async function createTaskCheckpoint(
     label: string
     status: TaskCheckpoint['status']
     messageSnapshot?: ChatMessage
+    stepId?: string
     runtimeId?: string
     fileCount?: number
     additions?: number
@@ -817,6 +887,7 @@ async function createTaskCheckpoint(
     createdAt: now,
     updatedAt: now,
     messageCount: conversation.messages.length,
+    ...(input.stepId ? { stepId: input.stepId } : {}),
     ...(input.runtimeId ? { runtimeId: input.runtimeId } : {}),
     ...(input.fileCount !== undefined ? { fileCount: input.fileCount } : {}),
     ...(input.additions !== undefined ? { additions: input.additions } : {}),
@@ -841,6 +912,35 @@ async function persistCheckpointState(conversation: Conversation): Promise<void>
   await conversationPersistence.save(conversation)
   await store.save()
   await broadcast()
+}
+
+function queueStepCheckpoint(conversation: Conversation, message: ChatMessage, step: RunStep): Promise<void> {
+  const snapshot = structuredClone(message)
+  const previous = stepCheckpointQueues.get(conversation.id) || Promise.resolve()
+  const operation = previous.catch(() => undefined).then(async () => {
+    const recorded = checkpointedSteps.get(message) || new Set<string>()
+    const fresh = (snapshot.steps || []).filter((item) => item.status === 'completed' && !recorded.has(item.id))
+    if (!shouldCreateStepCheckpoint(fresh)) return
+    await createTaskCheckpoint(conversation, {
+      messageId: message.id,
+      messageSnapshot: snapshot,
+      stepId: step.id,
+      kind: 'step_completed',
+      label: `阶段完成 · ${step.title}`,
+      status: 'completed',
+      runtimeId: conversation.runtimeId,
+    })
+    for (const completed of fresh) recorded.add(completed.id)
+    checkpointedSteps.set(message, recorded)
+    await persistCheckpointState(conversation)
+  }).catch((error) => {
+    console.error('Failed to save an intermediate task checkpoint.', error)
+  })
+  stepCheckpointQueues.set(conversation.id, operation)
+  void operation.finally(() => {
+    if (stepCheckpointQueues.get(conversation.id) === operation) stepCheckpointQueues.delete(conversation.id)
+  })
+  return operation
 }
 
 async function finalizeTurnCheckpoint(
@@ -1054,7 +1154,14 @@ async function syncConversationSubagents(conversationId: string): Promise<void> 
       if (!subagent) continue
       matched.add(subagent.id)
       if (applySubagentInspection(subagent, run, messagesForRun(inspection, run.runId), observedAt)) changed = true
-      if (applySubagentStatusToParentStep(parent, subagent, observedAt)) changed = true
+      if (applySubagentStatusToParentStep(parent, subagent, observedAt)) {
+        changed = true
+        const message = streamingMessage(parent)
+        if (message?.status === 'streaming' && subagent.subagent?.status === 'completed') {
+          const step = message.steps?.find((item) => item.id === subagent.subagent?.stepId)
+          if (step) await queueStepCheckpoint(parent, message, step)
+        }
+      }
     }
     if (!changed) return
     await conversationPersistence.save(parent)
@@ -1195,7 +1302,11 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     } else if (item?.type === 'dynamicToolCall') {
       const name = item.name || item.tool || ''
       const message = streamingMessage(conversation)
-      if (message?.role === 'assistant') completeToolCall(message, name, item.durationMs, now)
+      if (message?.role === 'assistant') {
+        const completedSteps = completeToolCall(message, name, item.durationMs, now)
+        const step = completedSteps.at(-1)
+        if (step) await queueStepCheckpoint(conversation, message, step)
+      }
     }
   } else if (method === 'turn/runtimeFeedback') {
     const feedback = params.runtimeFeedback as { identity?: { run_id?: string } } | undefined
@@ -2287,7 +2398,7 @@ async function startTurn(
       onMessageRecorded?.()
       titleSource = prompt || `文件附件 × ${attachments.length}`
       if (!conversation.titleOverride && conversation.title === 'New conversation') {
-        conversation.title = titleSource.length > 42 ? `${titleSource.slice(0, 42)}…` : titleSource
+        conversation.title = fallbackConversationTitle(titleSource)
       }
       conversation.updatedAt = now
     }
@@ -2380,6 +2491,7 @@ async function startTurn(
       }
     })
     if (!dispatched) return
+    scheduleConversationTitle(conversation, observed.session, revision)
     const { turnId, notifications, current: acceptedProcess, threadId, localSaveError } = dispatched
     if (localSaveError !== undefined) {
       conversation.messages.push({
@@ -2581,7 +2693,9 @@ async function sendMessage(
     conversation.messages.push(message)
     const titleSource = prompt || `文件附件 × ${attachments.length}`
     if (!conversation.titleOverride && conversation.title === 'New conversation') {
-      conversation.title = titleSource.length > 42 ? `${titleSource.slice(0, 42)}…` : titleSource
+      const fallbackTitle = fallbackConversationTitle(titleSource)
+      conversation.title = fallbackTitle
+      if (prompt) pendingConversationTitles.set(conversation.id, { messageId: message.id, text: prompt, fallbackTitle })
     }
     conversation.updatedAt = now
     try {
@@ -2626,7 +2740,15 @@ async function updateQueuedMessage(conversationId: string, messageId: string, te
   const conversation = data.conversations.find((item) => item.id === conversationId)
   const message = conversation?.messages.find((item) => item.id === messageId && item.role === 'user' && item.status === 'queued')
   if (!conversation || !message) throw new Error('Queued message not found.')
-  if (!prompt && !(message.attachments?.length)) throw new Error('插话内容不能为空。')
+  if (!prompt && !(message.attachments?.length)) throw new Error(message.interjection === true ? '插话内容不能为空。' : '排队消息内容不能为空。')
+  const candidate = pendingConversationTitles.get(conversation.id)
+  if (candidate?.messageId === message.id) {
+    const titleSource = prompt || `文件附件 × ${message.attachments?.length || 0}`
+    const fallbackTitle = fallbackConversationTitle(titleSource)
+    if (conversation.title === candidate.fallbackTitle) conversation.title = fallbackTitle
+    candidate.text = titleSource
+    candidate.fallbackTitle = fallbackTitle
+  }
   message.text = prompt
   conversation.updatedAt = new Date().toISOString()
   await conversationPersistence.save(conversation)
@@ -2640,6 +2762,11 @@ async function cancelQueuedMessage(conversationId: string, messageId: string): P
   const message = conversation?.messages.find((item) => item.id === messageId && item.role === 'user')
   if (!conversation || !message) return
   if (message.status !== 'queued') throw new Error('消息已开始发送，可停止正在运行的任务。')
+  const candidate = pendingConversationTitles.get(conversation.id)
+  if (candidate?.messageId === messageId) {
+    pendingConversationTitles.delete(conversation.id)
+    if (conversation.title === candidate.fallbackTitle) conversation.title = 'New conversation'
+  }
   conversation.messages = conversation.messages.filter((item) => item.id !== messageId)
   const referenced = new Set(data.conversations.flatMap((item) => (
     item.messages.flatMap((entry) => entry.attachments?.map((attachment) => attachment.path) || [])
@@ -2779,6 +2906,9 @@ async function deleteConversations(ids: string[]): Promise<void> {
     conversationBrowsers?.remove({ workspaceId: conversation.workspaceId, conversationId: conversation.id })
   }
   for (const id of uniqueIds) {
+    pendingConversationTitles.delete(id)
+    const titleProcess = conversationTitleProcesses.get(id)
+    if (titleProcess) await stopProcessInstance(titleProcess)
     workspaceMemories().deleteConversation(id)
     conversationPersistence.forget(id)
     clearApprovals(id)
@@ -2958,7 +3088,8 @@ async function resumeTaskCheckpoint(
   if (conversation.resumeUnavailable || conversation.snapshotReadError) throw new Error('此会话当前无法从检查点继续。')
   const message = conversation.messages.find((item) => item.id === checkpoint.messageId)
   if (!message) throw new Error('检查点对应的消息已不存在。')
-  await startTurn(conversation, checkpointContinuationPrompt(checkpoint, message.text), [])
+  const snapshot = await readTaskCheckpointMessage(checkpoint)
+  await startTurn(conversation, checkpointContinuationPrompt(checkpoint, snapshot?.text ?? message.text), [])
   checkpoint.resumedAt = new Date().toISOString()
   checkpoint.updatedAt = checkpoint.resumedAt
   await persistCheckpointState(conversation)

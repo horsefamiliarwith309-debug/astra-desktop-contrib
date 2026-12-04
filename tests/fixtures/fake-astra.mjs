@@ -80,6 +80,10 @@ if (args[0] === 'skill' && args[1] === 'list') {
   console.log(JSON.stringify({ skills: [], total: 0, next_cursor: null }))
   process.exit(0)
 }
+if (args[0] === 'session' && args[1] === 'show' && process.env.ASTRA_FAKE_SUBAGENT_STATE) {
+  console.log(readFileSync(process.env.ASTRA_FAKE_SUBAGENT_STATE, 'utf8'))
+  process.exit(0)
+}
 if (args[0] === 'permissions' && args[1] === 'trace') {
   process.exit(0)
 }
@@ -163,6 +167,12 @@ function send(frame) {
 function recordTurn(params) {
   if (!process.env.ASTRA_FAKE_TURN_LOG) return
   const text = (params.input || []).map((item) => item.text || '').join('\n')
+  if (process.env.ASTRA_FAKE_AUTOMATION_TOKEN_LOG && process.env.ASTRA_DESKTOP_AUTOMATION_TOKEN) {
+    appendFileSync(process.env.ASTRA_FAKE_AUTOMATION_TOKEN_LOG, `${JSON.stringify({
+      conversationId: process.env.ASTRA_DESKTOP_AUTOMATION_CONVERSATION,
+      token: process.env.ASTRA_DESKTOP_AUTOMATION_TOKEN,
+    })}\n`)
+  }
   appendFileSync(process.env.ASTRA_FAKE_TURN_LOG, `${JSON.stringify({
     threadId: params.threadId,
     text,
@@ -176,6 +186,42 @@ function recordTurn(params) {
     args,
   })}\n`)
 }
+function emitToolStep(turnId, name, description, at) {
+  setTimeout(() => send({ jsonrpc: '2.0', method: 'item/started', params: { item: { type: 'dynamicToolCall', name, arguments: { description } } } }), at)
+  setTimeout(() => send({ jsonrpc: '2.0', method: 'item/completed', params: { item: { type: 'dynamicToolCall', name, durationMs: 30 } } }), at + 60)
+}
+
+function emitStepScenario(turnId, checkpointOnly) {
+  const steps = checkpointOnly
+    ? [['write', 'Edit src/checkpoint.ts'], ['shell', 'pnpm test'], ['read', 'Read src/checkpoint.ts'], ['search', 'Search checkpoint coverage']]
+    : [['write', 'Edit src/feature.ts'], ['read', 'Read src/feature.ts'], ['grep', 'Search feature references'], ['shell', 'Run local inspection'], ['browser', 'Open preview'], ['desktop', 'Inspect desktop result']]
+  const boundary = checkpointOnly ? 2 : 4
+  steps.slice(0, boundary).forEach(([name, description], index) => emitToolStep(turnId, name, description, 30 + index * 120))
+  setTimeout(() => {
+    steps.slice(boundary).forEach(([name, description], index) => emitToolStep(turnId, name, description, index * 120))
+    setTimeout(() => completeTurn(turnId), steps.slice(boundary).length * 120 + 200)
+  }, 1800)
+}
+
+function emitSubagentCheckpointScenario(turnId, statePath) {
+  const createdAt = new Date().toISOString()
+  const runs = [
+    { run_id: 'parent-run', depth: 0, status: 'running', created_at: createdAt },
+    { run_id: 'child-run', parent_run_id: 'parent-run', depth: 1, status: 'running', agent_name: 'Inspect layout', created_at: createdAt },
+  ]
+  const saveState = () => writeFileSync(statePath, JSON.stringify({ run_tree: { runs }, transcript: { items: [] } }))
+  saveState()
+  send({ jsonrpc: '2.0', method: 'turn/runtimeFeedback', params: { runtimeFeedback: { identity: { run_id: 'parent-run' } } } })
+  emitToolStep(turnId, 'agent', 'Spawn agent: Inspect layout', 30)
+  emitToolStep(turnId, 'write', 'Edit synthetic-preview.ts', 200)
+  emitToolStep(turnId, 'shell', 'pnpm test', 400)
+  setTimeout(() => {
+    runs[1].status = 'completed'
+    saveState()
+  }, 1200)
+  setTimeout(() => completeTurn(turnId), 6500)
+}
+
 function completeTurn(turnId, status = 'completed', responseText = '') {
   const text = responseText || (status === 'completed' ? '已完成测试任务。' : '定时任务审批被拒绝。')
   const prefix = streamingPrefixes.get(turnId) || ''
@@ -216,9 +262,14 @@ input.on('line', (line) => {
     turnSequence += 1
     const turnId = `fake-turn-${turnSequence}`
     recordTurn(frame.params || {})
-    send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
     const prompt = (frame.params?.input || []).map((item) => item.text || '').join('\n')
+    const respond = () => send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
+    if (prompt.includes('[hold-title]')) setTimeout(respond, 8000)
+    else respond()
     let responseText = ''
+    if (prompt.includes('[conversation-title]')) {
+      responseText = process.env.ASTRA_FAKE_TITLE || '首条消息任务概述'
+    }
     if (prompt.includes('[collaboration-cli-list]')) {
       responseText = execFileSync(process.execPath, [process.env.ASTRA_DESKTOP_COLLABORATION_CLI, 'list'], {
         env: process.env,
@@ -245,7 +296,16 @@ input.on('line', (line) => {
       } } }), process.env.ASTRA_FAKE_STREAM_CHUNKS === '1' ? 180 : 25)
       return
     }
-    const delay = prompt.includes('[hold]') ? 60_000 : Number(process.env.ASTRA_FAKE_TURN_DELAY_MS || 40)
+    if (prompt.includes('[subagent-checkpoint]') && !prompt.includes('[conversation-title]') && process.env.ASTRA_FAKE_SUBAGENT_STATE) {
+      emitSubagentCheckpointScenario(turnId, process.env.ASTRA_FAKE_SUBAGENT_STATE)
+      return
+    }
+    if (prompt.includes('[steps]') || prompt.includes('[checkpoint]')) {
+      emitStepScenario(turnId, prompt.includes('[checkpoint]'))
+      return
+    }
+    const titleDelay = prompt.includes('[conversation-title]') ? Number(process.env.ASTRA_FAKE_TITLE_DELAY_MS || 0) : 0
+    const delay = titleDelay || (prompt.includes('[hold-title]') ? 10_000 : prompt.includes('[brief-hold]') ? 3_000 : prompt.includes('[hold]') ? 60_000 : Number(process.env.ASTRA_FAKE_TURN_DELAY_MS || 40))
     setTimeout(() => completeTurn(turnId, 'completed', responseText), delay)
     return
   }

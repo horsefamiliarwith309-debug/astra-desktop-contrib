@@ -97,13 +97,16 @@ describe('conversation grouping', () => {
     expect(items.map((item) => item.id)).toEqual(['older', 'newest', 'archived', 'middle'])
   })
 
-  it('limits the recent list to the requested number of conversations', () => {
-    const items = Array.from({ length: 12 }, (_, index) => conversation(`conversation-${index}`, {
+  it('returns the complete ordered recent list for incremental scrolling', () => {
+    const items = Array.from({ length: 25 }, (_, index) => conversation(`conversation-${index}`, {
       updatedAt: new Date(Date.UTC(2026, 10, 27, 0, index)).toISOString(),
     }))
 
-    expect(buildRecentConversationItems(items)).toHaveLength(10)
-    expect(buildRecentConversationItems(items, 2).map((item) => item.id)).toEqual(['conversation-11', 'conversation-10'])
+    const all = buildRecentConversationItems(items)
+    expect(all).toHaveLength(25)
+    expect(all.slice(0, 10).map((item) => item.id)).toEqual(items.slice(15).reverse().map((item) => item.id))
+    expect(all.slice(0, 20)).toEqual(all.slice(0, 10).concat(all.slice(10, 20)))
+    expect(new Set(all.map((item) => item.id)).size).toBe(25)
   })
 
   it('places each unpinned branch below its source rather than above unrelated newer conversations', () => {

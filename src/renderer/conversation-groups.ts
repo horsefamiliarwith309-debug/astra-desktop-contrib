@@ -131,6 +131,6 @@ export function conversationBranchDepth(item: Conversation, byId: Map<string, Co
   return Math.min(depth, 3)
 }
 
-export function buildRecentConversationItems(conversations: Conversation[], limit = 10): Conversation[] {
-  return sorted(conversations.filter((conversation) => !conversation.archivedAt && !isUnsentConversation(conversation))).slice(0, limit)
+export function buildRecentConversationItems(conversations: Conversation[]): Conversation[] {
+  return sorted(conversations.filter((conversation) => !conversation.archivedAt && !isUnsentConversation(conversation)))
 }

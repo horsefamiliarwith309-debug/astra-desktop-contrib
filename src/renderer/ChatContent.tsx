@@ -258,18 +258,12 @@ function RunSteps({
   baseDirectory?: string
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
 }) {
-  const [expanded, setExpanded] = useState(streaming)
-  const wasStreaming = useRef(streaming)
+  const [expanded, setExpanded] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!streaming) return
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
-  }, [streaming])
-  useEffect(() => {
-    if (wasStreaming.current === streaming) return
-    wasStreaming.current = streaming
-    setExpanded(streaming)
   }, [streaming])
   if (steps.length === 0) return null
   const completed = steps.filter((step) => step.status === 'completed').length
@@ -289,9 +283,8 @@ function RunSteps({
         <strong>{running ? `正在执行 · ${formatDuration(endedAt - startedAt)}` : unsuccessful ? status === 'failed' ? '任务失败' : '任务已停止' : failed > 0 ? `执行结束 · ${failed} 个步骤失败` : `执行完成 · ${formatDuration(endedAt - startedAt)}`}</strong>
         <span className="run-steps-count">步骤 {completed}/{steps.length}</span>
       </button>
-      {expanded && (
-        <div className="run-steps-body">
-          {groupConsecutiveToolSteps(steps).map((entry) => {
+      <div className="run-steps-body">
+          {groupConsecutiveToolSteps(steps, expanded ? undefined : 3).map((entry) => {
             if (entry.type === 'group') return <ToolStepGroup key={entry.id} steps={entry.steps} />
             const step = entry.step
             if (step.kind === 'subagent') {
@@ -320,7 +313,6 @@ function RunSteps({
           })}
           {streaming && <div className="run-step-current"><span /><span /><span />{current ? `正在${current.title}…` : '正在分析…'}</div>}
         </div>
-      )}
       {(editedFiles > 0 || steps.length > 0) && (
         <div className="run-steps-footer">
           <span>步骤 {completed}/{steps.length}</span>
@@ -335,13 +327,7 @@ function ToolStepGroup({ steps }: { steps: RunStep[] }) {
   const running = steps.some((step) => step.status === 'running')
   const failed = steps.filter((step) => step.status === 'failed').length
   const completed = steps.filter((step) => step.status === 'completed').length
-  const [expanded, setExpanded] = useState(running)
-  const wasRunning = useRef(running)
-  useEffect(() => {
-    if (wasRunning.current === running) return
-    wasRunning.current = running
-    setExpanded(running)
-  }, [running])
+  const [expanded, setExpanded] = useState(false)
   return (
     <div className="run-tool-group">
       <button className="run-tool-group-header" type="button" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded}>
@@ -504,8 +490,8 @@ export function MessageView({
         {message.text ? (
           <MarkdownContent content={message.text} onOpenLink={onOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
         ) : message.status === 'streaming' ? (
-          <div className="thinking-indicator" aria-label="Astra 正在思考">
-            <span /><span /><span />
+          <div className="thinking-indicator" role="status" aria-live="polite" aria-label="Astra 正在思考">
+            <span /><span /><span /><em>正在思考</em>
           </div>
         ) : null}
         {(message.text || message.tools.length > 0) && message.status !== 'streaming' && (

@@ -64,27 +64,30 @@ export function completeToolCall(
   name: string,
   durationMs: number | undefined,
   now: string,
-): void {
+): RunStep[] {
   const tools = message.tools.filter((tool) => tool.name === name && tool.status === 'running')
-  if (tools.length === 0) return
+  if (tools.length === 0) return []
   const completions = anonymousCompletions.get(message) ?? new Map<string, number>()
   const received = (completions.get(name) ?? 0) + 1
   // The CLI omits call IDs. Wait for the full same-name group before updating individual rows.
   if (received < tools.length) {
     completions.set(name, received)
     anonymousCompletions.set(message, completions)
-    return
+    return []
   }
   completions.delete(name)
   const measuredDuration = tools.length === 1 ? durationMs : undefined
+  const completedSteps: RunStep[] = []
   for (const tool of tools) {
     tool.status = 'completed'
     tool.durationMs = measuredDuration
     const step = message.steps?.find((item) => item.id === tool.id)
     if (step && step.kind !== 'subagent' && step.status === 'running') {
       finishStep(step, 'completed', now, measuredDuration)
+      completedSteps.push(step)
     }
   }
+  return completedSteps
 }
 
 export function updateThinkingStep(steps: RunStep[], delta: string, now: string, id: string): RunStep {

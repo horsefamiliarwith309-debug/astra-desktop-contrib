@@ -70,10 +70,10 @@ const web = createHttpServer((request, response) => {
 web.listen(0, '127.0.0.1')
 await once(web, 'listening')
 const browserUrl = `http://127.0.0.1:${web.address().port}`
-const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
+const child = spawn(electron, ['.', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
   cwd: appRoot,
   env: {
-    ...process.env, TMPDIR: root,
+    ...process.env, ELECTRON_RUN_AS_NODE: undefined, TMPDIR: root,
     ASTRA_DESKTOP_BIN: path.join(appRoot, 'tests', 'fixtures', 'fake-notifications-astra.mjs'),
     ASTRA_LOCAL_STATE_ROOT: stateRoot, CODEX_HOME: path.join(root, 'codex'),
     MOI_AUTH_DIR: path.join(root, 'moi'), ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment,

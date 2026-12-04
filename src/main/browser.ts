@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView, session } from 'electron'
+import { BrowserWindow, WebContentsView, nativeImage, session } from 'electron'
 import { createHash } from 'node:crypto'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -43,7 +43,6 @@ type PendingDownload = {
 export class BrowserManager {
   private view: WebContentsView | null = null
   private bounds = INITIAL_BOUNDS
-  private attached = false
   private disposed = false
   private visibilityVersion = 0
   private error = ''
@@ -90,7 +89,6 @@ export class BrowserManager {
       this.owner.contentView.removeChildView(this.view)
     }
     this.view.setVisible(false)
-    this.attached = false
   }
 
   async navigate(value: string): Promise<BrowserSnapshot> {
@@ -142,16 +140,18 @@ export class BrowserManager {
   }
 
   async resize(input: BrowserBounds): Promise<void> {
-    if (![input.x, input.y, input.width, input.height].every(Number.isFinite) || input.width <= 0 || input.height <= 0) {
-      throw new Error('浏览器视口尺寸无效。')
-    }
-    const content = this.owner.getContentBounds()
-    const x = Math.max(0, Math.min(Math.round(input.x), content.width))
-    const y = Math.max(0, Math.min(Math.round(input.y), content.height))
-    const width = Math.max(1, Math.min(Math.round(input.width), content.width - x))
-    const height = Math.max(1, Math.min(Math.round(input.height), content.height - y))
-    this.bounds = { x, y, width, height }
-    if (this.view && this.attached) this.view.setBounds(this.bounds)
+    return this.exclusive(async () => {
+      if (![input.x, input.y, input.width, input.height].every(Number.isFinite) || input.width <= 0 || input.height <= 0) {
+        throw new Error('浏览器视口尺寸无效。')
+      }
+      const content = this.owner.getContentBounds()
+      const x = Math.max(0, Math.min(Math.round(input.x), content.width))
+      const y = Math.max(0, Math.min(Math.round(input.y), content.height))
+      const width = Math.max(1, Math.min(Math.round(input.width), content.width - x))
+      const height = Math.max(1, Math.min(Math.round(input.height), content.height - y))
+      this.bounds = { x, y, width, height }
+      if (this.view) this.view.setBounds(this.bounds)
+    })
   }
 
   async readPage(signal?: AbortSignal, options: BrowserActionOptions = {}): Promise<BrowserPageContent> {
@@ -182,11 +182,16 @@ export class BrowserManager {
       throwIfAborted(signal)
       const contents = this.activeContents(options.visible !== false)
       await this.waitForLoad(15_000, signal, options.visible !== false)
-      const image = await contents.capturePage()
+      await this.waitForViewport(contents, signal)
+      await this.waitForPaint(contents, signal)
+      const png = await this.captureViewport(contents)
+      throwIfAborted(signal)
+      const image = nativeImage.createFromBuffer(png)
+      if (image.isEmpty()) throw new Error('浏览器截图为空。')
       const root = automationScreenshotRoot()
       await mkdir(root, { recursive: true })
       const filePath = path.join(root, `${crypto.randomUUID()}.png`)
-      await writeFile(filePath, image.toPNG())
+      await writeFile(filePath, png)
       const size = image.getSize()
       throwIfAborted(signal)
       return { path: filePath, width: size.width, height: size.height }
@@ -353,6 +358,48 @@ export class BrowserManager {
     }, signal)
   }
 
+  private async captureViewport(contents: Electron.WebContents): Promise<Buffer> {
+    // Capture the renderer's viewport while its view stays detached from the window.
+    const protocol = contents.debugger
+    const attach = !protocol.isAttached()
+    if (attach) protocol.attach('1.3')
+    try {
+      const { data } = await protocol.sendCommand('Page.captureScreenshot', {
+        format: 'png', fromSurface: true, captureBeyondViewport: false,
+      }) as { data: string }
+      return Buffer.from(data, 'base64')
+    } finally {
+      if (attach && !contents.isDestroyed() && protocol.isAttached()) protocol.detach()
+    }
+  }
+
+  private async waitForViewport(contents: Electron.WebContents, signal?: AbortSignal): Promise<void> {
+    throwIfAborted(signal)
+    await contents.executeJavaScript(`new Promise((resolve) => {
+      const expected = ${JSON.stringify({ width: this.bounds.width, height: this.bounds.height })}
+      const deadline = Date.now() + 2_000
+      const check = () => {
+        if (innerWidth === expected.width && innerHeight === expected.height) return resolve()
+        if (Date.now() >= deadline) return resolve()
+        setTimeout(check, 16)
+      }
+      check()
+    })`)
+    throwIfAborted(signal)
+  }
+
+  private async waitForPaint(contents: Electron.WebContents, signal?: AbortSignal): Promise<void> {
+    throwIfAborted(signal)
+    await contents.executeJavaScript(`new Promise((resolve) => {
+      const painted = () => requestAnimationFrame(() => requestAnimationFrame(resolve))
+      if (document.fonts?.ready) Promise.race([document.fonts.ready, new Promise((done) => setTimeout(done, 500))]).then(painted)
+      else painted()
+      // Hidden Electron views may suspend animation frames; do not hang capture.
+      setTimeout(resolve, 750)
+    })`)
+    throwIfAborted(signal)
+  }
+
   async waitForLoad(timeoutMs = 15_000, signal?: AbortSignal, visible = true): Promise<void> {
     throwIfAborted(signal)
     const contents = this.activeContents(visible)
@@ -368,7 +415,6 @@ export class BrowserManager {
     this.disposed = true
     const view = this.view
     this.view = null
-    this.attached = false
     if (this.downloadHandler) {
       session.fromPartition(this.partition).removeListener('will-download', this.downloadHandler)
       this.downloadHandler = null
@@ -417,6 +463,7 @@ export class BrowserManager {
         webviewTag: false,
       },
     })
+    view.setBounds(this.bounds)
     this.view = view
     const contents = view.webContents
     const browserSession = session.fromPartition(this.partition)
@@ -519,7 +566,6 @@ export class BrowserManager {
     if (!this.owner.contentView.children.includes(this.view)) this.owner.contentView.addChildView(this.view)
     this.view.setVisible(true)
     this.view.setBounds(this.bounds)
-    this.attached = true
   }
 
   private startNavigation(url: string): void {

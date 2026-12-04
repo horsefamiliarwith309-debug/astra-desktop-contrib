@@ -175,6 +175,7 @@ async function readAttachment(file: File): Promise<FileAttachmentInput> {
 type WorkspaceAction = 'pin' | 'rename' | 'appearance' | 'open' | 'archive' | 'remove'
 
 const WORKSPACE_CONVERSATION_PREVIEW_COUNT = 15
+const RECENT_CONVERSATION_PAGE_SIZE = 10
 
 type SidebarDisplayGroup = {
   key: string
@@ -288,6 +289,7 @@ function Sidebar({
   const [collapsedWorkspaceIds, setCollapsedWorkspaceIds] = useState<Set<string>>(new Set())
   const [workspacePageSizes, setWorkspacePageSizes] = useState<Record<string, number>>({})
   const [recentCollapsed, setRecentCollapsed] = useState(false)
+  const [recentVisibleCount, setRecentVisibleCount] = useState(RECENT_CONVERSATION_PAGE_SIZE)
   const [searchIds, setSearchIds] = useState<Set<string> | null>(null)
   useEffect(() => {
     const search = query.trim()
@@ -324,7 +326,7 @@ function Sidebar({
     recent: true,
     totalItems: recentItems.length,
     collapsed: !batchMode && recentCollapsed,
-    items: !batchMode && recentCollapsed ? [] : recentItems,
+    items: batchMode ? recentItems : recentCollapsed ? [] : recentItems.slice(0, recentVisibleCount),
   }
   const displayGroups: SidebarDisplayGroup[] = groupedView
     ? [
@@ -522,7 +524,16 @@ function Sidebar({
           <Button size="small" type="primary" onClick={onToggleBatch}>完成</Button>
         </div>
       )}
-      <nav className={`conversation-list ${groupedView ? 'workspace-group-list' : ''}`} aria-label={groupedView ? '工作区与会话' : '会话列表'}>
+      <nav
+        className={`conversation-list ${groupedView ? 'workspace-group-list' : ''}`}
+        aria-label={groupedView ? '工作区与会话' : '会话列表'}
+        onScroll={(event) => {
+          const element = event.currentTarget
+          if (!groupedView || batchMode || recentCollapsed || recentVisibleCount >= recentItems.length) return
+          if (element.scrollHeight - element.scrollTop - element.clientHeight > 80) return
+          setRecentVisibleCount((count) => Math.min(count + RECENT_CONVERSATION_PAGE_SIZE, recentItems.length))
+        }}
+      >
         {displayGroups.filter((group) => group.workspace || group.recent || group.items.length > 0).map((group) => (
           <section className={group.workspace ? `workspace-group ${group.collapsed ? 'is-collapsed' : ''}` : `conversation-group ${group.recent ? 'recent-conversation-group' : ''}`} key={group.key} aria-label={group.label}>
             {group.workspace ? renderWorkspaceHeader(group.workspace, Boolean(group.collapsed)) : group.recent ? (
@@ -627,6 +638,11 @@ function Sidebar({
                 </Dropdown>
               )
             })}
+            {group.recent && !group.collapsed && !batchMode && group.items.length < (group.totalItems || 0) && (
+              <Button type="text" className="workspace-show-more" onClick={() => setRecentVisibleCount((count) => Math.min(count + RECENT_CONVERSATION_PAGE_SIZE, group.totalItems || 0))}>
+                展示更早的会话（还有 {(group.totalItems || 0) - group.items.length} 条）
+              </Button>
+            )}
             {group.workspace && !group.collapsed && group.totalItems === 0 && (
               <div className="workspace-conversation-empty">暂无会话</div>
             )}
@@ -705,14 +721,15 @@ function QueuedMessageView({
   onCopy: () => void
   onCancel: () => void
 }) {
+  const label = message.interjection === true ? '插话' : '等待发送'
   return (
-    <article className="queued-message" aria-label="排队插话">
+    <article className="queued-message" aria-label={message.interjection === true ? '排队插话' : '排队消息'}>
       <div className="queued-message-meta">
-        <span className="queued-message-label"><ArrowRightOutlined />插话</span>
+        <span className="queued-message-label"><ArrowRightOutlined />{label}</span>
         <div className="queued-message-actions">
-          <Tooltip title="编辑插话"><Button type="text" size="small" icon={<EditOutlined />} aria-label="编辑插话" onClick={onEdit} /></Tooltip>
-          <Tooltip title="复制插话"><Button type="text" size="small" icon={<CopyOutlined />} aria-label="复制插话" onClick={onCopy} /></Tooltip>
-          <Tooltip title="取消插话"><Button type="text" size="small" icon={<CloseOutlined />} aria-label="取消插话" onClick={onCancel} /></Tooltip>
+          <Tooltip title={`编辑${label}`}><Button type="text" size="small" icon={<EditOutlined />} aria-label={`编辑${label}`} onClick={onEdit} /></Tooltip>
+          <Tooltip title={`复制${label}`}><Button type="text" size="small" icon={<CopyOutlined />} aria-label={`复制${label}`} onClick={onCopy} /></Tooltip>
+          <Tooltip title={`取消${label}`}><Button type="text" size="small" icon={<CloseOutlined />} aria-label={`取消${label}`} onClick={onCancel} /></Tooltip>
         </div>
       </div>
       {message.text && <div className="queued-message-text">{message.text}</div>}
@@ -1047,6 +1064,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   ))
   const queuedMessages = conversation?.messages.filter((message) => message.role === 'user' && message.status === 'queued') || []
   const running = snapshot?.runningConversationIds.includes(conversation?.id || '') || false
+  const queuedInterjectionCount = queuedMessages.filter((message) => message.interjection === true).length
+  const queuedRegularCount = queuedMessages.length - queuedInterjectionCount
+  const queuedSummary = [queuedInterjectionCount ? `${queuedInterjectionCount} 条插话` : '', queuedRegularCount ? `${queuedRegularCount} 条排队消息` : ''].filter(Boolean).join(' · ')
+  const lastUserIndex = conversation?.messages.reduce((index, message, current) => (
+    message.role === 'user' && message.status !== 'queued' ? current : index
+  ), -1) ?? -1
+  const waitingForFirstResponse = Boolean(running && conversation && (lastUserIndex >= 0 || queuedMessages.length > 0)
+    && !conversation.messages.slice(lastUserIndex + 1).some((message) => message.role === 'assistant'))
   const reconnecting = snapshot?.reconnectingConversations?.find((item) => item.conversationId === conversation?.id)
   const approval = snapshot?.approvals.find((item) => item.conversationId === conversation?.id) || null
   const scheduledApproval = snapshot?.approvals.find((item) => item.scheduledRunId && (view !== 'chat' || item.conversationId !== conversation?.id)) || null
@@ -1438,18 +1463,18 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
     const messageId = queuedEditTarget.id
     const text = queuedEditValue.trim()
     setMetadataBusy(true)
-    void execute(() => window.astraDesktop.updateQueuedMessage(conversationId, messageId, text), '插话已更新').finally(() => {
+    void execute(() => window.astraDesktop.updateQueuedMessage(conversationId, messageId, text), `${queuedEditTarget.interjection === true ? '插话' : '消息'}已更新`).finally(() => {
       setMetadataBusy(false)
       setQueuedEditTarget(null)
     })
   }, [execute, metadataBusy, queuedEditConversationId, queuedEditTarget, queuedEditValue])
 
   const cancelQueuedMessage = useCallback((conversationId: string, messageId: string) => {
-    void execute(() => window.astraDesktop.cancelQueuedMessage(conversationId, messageId), '已取消插话')
+    void execute(() => window.astraDesktop.cancelQueuedMessage(conversationId, messageId), '已取消排队消息')
   }, [execute])
 
   const flushQueuedMessages = useCallback((conversationId: string) => {
-    void execute(() => window.astraDesktop.flushQueuedMessages(conversationId), '开始发送排队插话')
+    void execute(() => window.astraDesktop.flushQueuedMessages(conversationId), '开始发送排队消息')
   }, [execute])
 
   const openRename = useCallback((conversation: Conversation) => {
@@ -2135,7 +2160,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
               <h1>{conversation?.title || '新会话'}</h1>
               <div className="header-subtitle">
                 <span className={`status-dot ${running ? 'running' : ''}`} />
-                {running ? `Astra 正在工作${queuedMessages.length ? ` · ${queuedMessages.length} 条插话待发送` : ''}` : conversation?.resumeUnavailable ? '历史只读 · 无法续聊' : conversation?.source === 'codex' ? conversation.runtimeId ? 'Codex 已接续' : 'Codex 导入 · 可续聊' : '就绪'}
+                {running ? `Astra 正在工作${queuedSummary ? ` · ${queuedSummary}待发送` : ''}` : conversation?.resumeUnavailable ? '历史只读 · 无法续聊' : conversation?.source === 'codex' ? conversation.runtimeId ? 'Codex 已接续' : 'Codex 导入 · 可续聊' : '就绪'}
                 <span className="subtitle-divider">·</span>
                 <span>{activeWorkspace?.name || '未选择项目'}</span>
               </div>
@@ -2253,7 +2278,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                       key={item.id}
                       message={item}
                       onEdit={() => openQueuedEdit(conversation.id, item)}
-                      onCopy={() => void execute(() => navigator.clipboard.writeText(item.text), '插话已复制')}
+                      onCopy={() => void execute(() => navigator.clipboard.writeText(item.text), `${item.interjection === true ? '插话' : '消息'}已复制`)}
                       onCancel={() => cancelQueuedMessage(conversation.id, item.id)}
                     />
                   )
@@ -2278,6 +2303,15 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                 />
                 )
               })}
+              {waitingForFirstResponse && (
+                <div className="assistant-message first-response-thinking" role="status" aria-live="polite" aria-label="Astra 正在思考">
+                  <div className="assistant-avatar"><AstraMark size={19} /></div>
+                  <div className="assistant-body">
+                    <div className="assistant-name">Astra</div>
+                    <div className="thinking-indicator"><span /><span /><span /><em>正在思考</em></div>
+                  </div>
+                </div>
+              )}
               {reconnecting && (
                 <Alert className="turn-reconnect-alert" type="info" showIcon icon={<LoadingOutlined spin />}
                   title={`连接暂时中断，正在重连 ${reconnecting.attempt}/${reconnecting.maxAttempts}`}
@@ -2335,7 +2369,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           {queuedMessages.length > 0 && !running && (
             <div className="queued-pending-bar">
               <ClockCircleOutlined />
-              <span>{queuedMessages.length} 条插话等待发送</span>
+              <span>{queuedSummary}等待发送</span>
               <Button size="small" type="primary" onClick={() => flushQueuedMessages(conversation!.id)}>立即发送</Button>
             </div>
           )}
@@ -2474,7 +2508,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                   className="model-select"
                 />
                 {running && (
-                  <Tooltip title="停止当前任务，排队插话会保留">
+                  <Tooltip title="停止当前任务，排队消息会保留">
                     <Button danger icon={<StopOutlined />} aria-label="停止当前任务" className="composer-stop" onClick={() => void execute(() => window.astraDesktop.interrupt(conversation?.id))} />
                   </Tooltip>
                 )}
@@ -2587,7 +2621,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
       )}
 
       <Modal
-        title="编辑插话"
+        title={queuedEditTarget?.interjection === true ? '编辑插话' : '编辑排队消息'}
         open={Boolean(queuedEditTarget)}
         onCancel={() => !metadataBusy && setQueuedEditTarget(null)}
         onOk={submitQueuedEdit}
@@ -2597,11 +2631,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
         destroyOnHidden
       >
         <Input.TextArea
-          aria-label="插话内容"
+          aria-label={queuedEditTarget?.interjection === true ? '插话内容' : '排队消息内容'}
           value={queuedEditValue}
           onChange={(event) => setQueuedEditValue(event.target.value)}
           autoSize={{ minRows: 3, maxRows: 8 }}
-          placeholder="编辑这条插话"
+          placeholder={queuedEditTarget?.interjection === true ? '编辑这条插话' : '编辑这条排队消息'}
           autoFocus
         />
       </Modal>
