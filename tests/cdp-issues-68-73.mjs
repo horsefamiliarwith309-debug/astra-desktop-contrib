@@ -14,6 +14,7 @@ const workspace = path.join(root, 'workspace')
 const stateRoot = path.join(root, 'astra')
 const moiState = path.join(root, 'auth.json')
 const turnLog = path.join(root, 'turns.jsonl')
+const releaseFirstTurn = path.join(root, 'finish-first-turn')
 const deployment = 'https://synthetic.example.test'
 const owner = JSON.stringify(['test-deployment', 'account-a'])
 const now = Date.now()
@@ -31,9 +32,12 @@ const conversations = Array.from({ length: 25 }, (_, index) => {
   return { chat, messages }
 })
 await Promise.all(conversations.map(({ chat, messages }) => writeFile(chat.sourcePath, JSON.stringify({ ...chat, version: 1, messages }))))
+const hidden = { ...conversations[0].chat, id: 'hidden-chat', moiOwner: JSON.stringify(['test-deployment', 'other-account']),
+  title: 'Other account fixture', sourcePath: path.join(snapshots, 'hidden-chat.json') }
+await writeFile(hidden.sourcePath, JSON.stringify({ ...hidden, version: 1, messages: conversations[0].messages }))
 await writeFile(path.join(userData, 'workspace.json'), JSON.stringify({
   workspaces: [{ id: 'workspace', name: 'Regression workspace', path: workspace }],
-  conversations: conversations.map(({ chat }) => chat), fileAccessGuideCompleted: true,
+  conversations: [...conversations.map(({ chat }) => chat), hidden], fileAccessGuideCompleted: true,
   settings: { model: 'test-model', permissionMode: 'prompt', activeWorkspaceId: 'workspace', activeConversationId: conversations[0].chat.id, notificationsEnabled: false },
 }))
 
@@ -50,6 +54,7 @@ const launch = () => spawn(electron, ['.', '--no-sandbox', '--disable-gpu', `--r
     ASTRA_LOCAL_STATE_ROOT: stateRoot, CODEX_HOME: path.join(root, 'codex'), MOI_AUTH_DIR: path.join(root, 'moi'),
     ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
     ASTRA_FAKE_TURN_LOG: turnLog, ASTRA_FAKE_TITLE: '自动生成的任务标题', ASTRA_FAKE_TITLE_DELAY_MS: '1200',
+    ASTRA_FAKE_FIRST_TURN_RELEASE: releaseFirstTurn,
     ASTRA_FAKE_SUBAGENT_STATE: path.join(root, 'subagent.json'),
   },
   stdio: ['ignore', 'ignore', 'pipe'],
@@ -114,8 +119,8 @@ const connect = async () => {
   }
   const waitIdle = (id) => waitFor(async () => !(await snapshot()).runningConversationIds.includes(id), `conversation ${id} idle`)
   const getConversation = async (id) => (await snapshot()).conversations.find((item) => item.id === id)
-  const screenshot = async (name) => {
-    const frame = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  const screenshot = async (name, clip) => {
+    const frame = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, ...(clip ? { clip } : {}) })
     if (frame.error || !frame.result?.data) throw new Error(JSON.stringify(frame.error || frame.result))
     const filePath = path.join(root, `${name}.png`)
     await writeFile(filePath, Buffer.from(frame.result.data, 'base64'))
@@ -157,7 +162,7 @@ try {
       const message = chat?.messages.find((item) => item.role === 'user' && item.status === 'queued')
       const element = document.querySelector('.queued-message')
       if (message && element) {
-        const presentation = { label: element.querySelector('.queued-message-label')?.textContent.trim(), ariaLabel: element.getAttribute('aria-label'), text: element.textContent }
+        const presentation = { label: element.querySelector('.queued-message-label')?.textContent.trim(), ariaLabel: element.getAttribute('aria-label'), text: element.textContent, thinking: Boolean(document.querySelector('.first-response-thinking')) }
         return window.astraDesktop.updateQueuedMessage(${JSON.stringify(first.id)}, message.id, '[hold-title] 首条消息编辑后的受理验收').then(() => resolve(presentation))
       }
       if (Date.now() >= deadline) return reject(new Error('Queued first message disappeared before edit'))
@@ -167,8 +172,9 @@ try {
   })`)
   await waitFor(async () => (await snapshot()).runningConversationIds.includes(first.id), 'edited first turn admitted')
   assert.equal(queuedPresentation.ariaLabel, '排队消息')
-  assert.equal(queuedPresentation.label, '等待发送')
+  assert.equal(queuedPresentation.label, '正在发送')
   assert.equal(queuedPresentation.text.includes('插话'), false)
+  assert.equal(queuedPresentation.thinking, true)
   await waitUi("document.querySelectorAll('.thinking-indicator').length === 1 && document.querySelector('.thinking-indicator')?.getAttribute('aria-live') === 'polite' && document.querySelector('.thinking-indicator')?.textContent.includes('正在思考')", 'first-response thinking state')
   const firstUser = await waitFor(async () => (await getConversation(first.id)).messages.find((message) => message.role === 'user'), 'first user message in snapshot')
   assert.notEqual(firstUser.interjection, true)
@@ -185,13 +191,14 @@ try {
   screenshots.thinking = await screenshot('first-response-thinking-with-queue')
   const followUp = (await getConversation(first.id)).messages.find((message) => message.text === queuedText)
   await call('cancelQueuedMessage', first.id, followUp.id)
+  await writeFile(releaseFirstTurn, '')
   await delay(1800)
   assert.equal((await getConversation(first.id)).title, '手动标题优先')
   assert.equal((await getConversation(first.id)).titleOverride, '手动标题优先')
   await waitIdle(first.id)
 
   // #72: generated titles are asynchronous, searchable, and do not overwrite the first user message on later turns.
-  const titled = await newTurn('[brief-hold] 需要自动概括的首次任务')
+  const titled = await newTurn('[brief-hold] [title-delta] 需要自动概括的首次任务')
   await waitFor(async () => (await getConversation(titled.id)).title === '自动生成的任务标题', 'async title generated', 15_000)
   const titleSearch = await call('searchConversations', '自动生成的任务标题', true)
   assert.ok(titleSearch.some((item) => item.conversationId === titled.id), JSON.stringify(titleSearch))
@@ -274,6 +281,169 @@ try {
   await waitIdle(delegated.id)
   assert.equal((await getConversation(delegated.id)).checkpoints.filter((item) => item.kind === 'step_completed').length, 2)
 
+  // #77: keep references scoped to the draft and send only vetted summaries for the selected turn.
+  const mentioning = await call('newConversation')
+  await waitFor(async () => (await snapshot()).settings.activeConversationId === mentioning.id, 'new citation target')
+  const setComposer = (text) => evaluate(`(() => {
+    const input = document.querySelector('.composer-input')
+    input.focus()
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(text)})
+    input.setSelectionRange(input.value.length, input.value.length)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  const key = (name) => evaluate(`document.querySelector('.composer-input').dispatchEvent(new KeyboardEvent('keydown', {
+    key: ${JSON.stringify(name)}, bubbles: true, cancelable: true,
+  }))`)
+  const list = '#composer-conversation-mentions'
+  const optionList = `[...document.querySelectorAll('${list} [role=option]')]`
+  const resolveChoice = (title) => waitUi(`${optionList}.some((option) => option.querySelector('strong')?.textContent === ${JSON.stringify(title)})`, title)
+  const clickChoice = (title) => evaluate(`${optionList}.find((option) => option.querySelector('strong')?.textContent === ${JSON.stringify(title)}).click()`)
+  await setComposer('qa@example.test')
+  assert.equal(await evaluate(`Boolean(document.querySelector('${list}'))`), false)
+  await setComposer('@')
+  await waitUi(`Boolean(document.querySelector('${list} [role=option]'))`, 'recent citations')
+  assert.equal(await evaluate(`document.querySelector('${list}').textContent.includes('Other account fixture')`), false)
+  await key('ArrowDown')
+  await waitUi("document.querySelector('.composer-input').getAttribute('aria-activedescendant') === 'composer-conversation-mentions-1'", 'arrow moved citation selection')
+  await key('Escape')
+  await waitUi(`!document.querySelector('${list}')`, 'escape dismissed citation selector')
+
+  await call('createWorkspaceMemory', 'workspace', 'convention', 'synthetic project convention')
+  await setComposer('')
+  await setComposer('@')
+  await resolveChoice('synthetic project convention')
+  await clickChoice('synthetic project convention')
+  assert.match(await evaluate("document.querySelector('.composer-input').value"), /synthetic project convention/)
+  await setComposer('保留前缀 @制定计划')
+  await resolveChoice('制定计划')
+  await clickChoice('制定计划')
+  assert.match(await evaluate("document.querySelector('.composer-input').value"), /^保留前缀 为这个项目制定/)
+  await setComposer('@')
+  await resolveChoice('当前项目目录')
+  await resolveChoice('添加文件')
+  await clickChoice('当前项目目录')
+  assert.match(await evaluate("document.querySelector('.composer-input').value"), /Regression workspace/)
+  await setComposer('请接续 @')
+  await send('Input.imeSetComposition', { text: '最近', selectionStart: 2, selectionEnd: 2 })
+  assert.equal(await evaluate(`Boolean(document.querySelector('${list}'))`), false, 'IME composition kept selector hidden')
+  await send('Input.insertText', { text: '最近会话 5' })
+  await resolveChoice('最近会话 5')
+  await key('Enter')
+  await waitUi("document.querySelector('.composer-reference-tags')?.textContent.includes('最近会话 5')", 'keyboard added citation')
+  assert.equal(await evaluate("document.querySelector('.composer-input').value"), '请接续 ')
+
+  const other = conversations[7].chat
+  await call('selectConversation', other.id)
+  await waitUi("document.querySelector('.header-title h1')?.textContent === '最近会话 7'", 'switched away from citation draft')
+  assert.equal(await evaluate("Boolean(document.querySelector('.composer-reference-tags'))"), false)
+  await call('selectConversation', mentioning.id)
+  await waitUi("document.querySelector('.composer-reference-tags')?.textContent.includes('最近会话 5')", 'citation draft restored on return')
+  await setComposer('请接续 @最近会话 5')
+  await waitUi("document.querySelector('.composer-reference-status')?.textContent.includes('没有匹配的内容')", 'already selected citation excluded')
+  await key('Escape')
+  await setComposer('请接续 @最近会话 6')
+  await resolveChoice('最近会话 6')
+  await clickChoice('最近会话 6')
+  await waitUi("document.querySelectorAll('.composer-reference-tag').length === 2", 'mouse added another citation')
+  await evaluate(`document.querySelector('[aria-label="移除引用 最近会话 6"]').click()`)
+  await waitUi("document.querySelectorAll('.composer-reference-tag').length === 1", 'removed citation')
+  await setComposer('请接续本轮引用验收')
+  const target = { workspaceId: 'workspace', conversationId: mentioning.id }
+  for (const ids of [[mentioning.id], ['hidden-chat'], ['missing'], conversations.slice(0, 6).map(({ chat }) => chat.id)]) {
+    const rejected = await call('sendMessage', 'Rejected reference request', [], target, 'steer', (await snapshot()).authRevision, ids)
+    assert.equal(rejected.ok, false, JSON.stringify(rejected))
+    assert.equal(rejected.recorded, false)
+  }
+  assert.equal((await getConversation(mentioning.id)).messages.length, 0)
+
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    await setComposer('请接续本轮引用验收 @')
+    await waitUi(`Boolean(document.querySelector('${list} [role=option]'))`, 'open citations for viewport check')
+    assert.equal(await evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true)
+    assert.equal(await evaluate(`(() => {
+      const rect = document.querySelector('.composer-reference-menu').getBoundingClientRect()
+      return rect.top >= 0 && rect.left >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+    })()`), true)
+    const clip = await evaluate(`(() => {
+      const panel = document.querySelector('.composer-reference-menu').getBoundingClientRect()
+      const composer = document.querySelector('.composer').getBoundingClientRect()
+      const x = Math.max(0, Math.floor(composer.left) - 8)
+      const y = Math.max(0, Math.floor(panel.top) - 8)
+      return { x, y, width: Math.min(innerWidth, Math.ceil(composer.right) + 8) - x,
+        height: Math.min(innerHeight, Math.ceil(composer.bottom) + 8) - y, scale: 1 }
+    })()`)
+    screenshots[`citations${width}`] = await screenshot(`citations-${width}`, clip)
+  }
+  await setComposer('请接续本轮引用验收')
+  await evaluate("document.querySelector('.composer-send').click()")
+  const refTurn = await waitFor(async () => (await readFile(turnLog, 'utf8')).trim().split('\n').map(JSON.parse)
+    .find((item) => item.text.includes('<referenced_conversations>') && item.text.includes('请接续本轮引用验收')), 'verified summary sent')
+  assert.match(refTurn.text, /会话：最近会话 5/)
+  assert.match(refTurn.text, /回答 5/)
+  assert.doesNotMatch(refTurn.text, /会话：最近会话 6/)
+  await waitIdle(mentioning.id)
+  await waitUi("Boolean(document.querySelector('.message-reference-tags')) && !document.querySelector('.composer-reference-tags')", 'sent reference displayed and draft cleared')
+  const followup = await call('sendMessage', '不带引用的后续轮次', [], target, 'steer')
+  assert.equal(followup.ok, true)
+  await waitIdle(mentioning.id)
+  const nextWire = (await readFile(turnLog, 'utf8')).trim().split('\n').map(JSON.parse)
+    .find((item) => item.text === '不带引用的后续轮次')
+  assert.ok(nextWire, 'references were not included a second time')
+
+  await setComposer('失效后保留草稿 @最近会话 8')
+  await resolveChoice('最近会话 8')
+  await clickChoice('最近会话 8')
+  await call('deleteConversation', conversations[8].chat.id)
+  await evaluate("document.querySelector('.composer-send').click()")
+  await waitUi("document.querySelector('.composer-reference-tag')?.textContent.includes('最近会话 8') && document.querySelector('.error-alert')?.textContent.includes('所选引用会话不存在')", 'deleted citation restored after send rejection')
+  assert.equal(await evaluate("document.querySelector('.composer-input').value.trim()"), '失效后保留草稿')
+  assert.equal((await getConversation(mentioning.id)).messages.some((item) => item.text.includes('失效后保留草稿')), false)
+
+  const emptyWorkspace = await call('createWorkspace', 'New citation workspace')
+  await call('activateWorkspace', emptyWorkspace.id)
+  await waitFor(async () => {
+    const settings = (await snapshot()).settings
+    return settings.activeWorkspaceId === emptyWorkspace.id && settings.activeConversationId === null
+  }, 'new workspace without a conversation')
+  const revision = (await snapshot()).authRevision
+  const invalidFile = { name: 'invalid.txt', mimeType: 'text/plain', size: 1, dataUrl: 'invalid' }
+  const unrecorded = await call('sendMessage', 'Prepare a cited draft', [invalidFile],
+    { workspaceId: emptyWorkspace.id, conversationId: null }, 'steer', revision, [conversations[5].chat.id])
+  assert.equal(unrecorded.ok, false)
+  assert.equal(unrecorded.recorded, false)
+  assert.equal(unrecorded.draftTarget.workspaceId, emptyWorkspace.id)
+  assert.equal((await snapshot()).settings.activeConversationId, unrecorded.draftTarget.conversationId)
+
+  // #80: use the setting itself, keep the active draft, and persist the language across a restart.
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await setComposer('用户输入保持原文')
+  await evaluate(`document.querySelector('button[aria-label="设置"]').click()`)
+  await waitUi(`Boolean(document.querySelector('[aria-label="界面语言"]'))`, 'interface language in settings')
+  await evaluate(`document.querySelector('[aria-label="界面语言"]').closest('.ant-select').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`)
+  await waitUi(`Boolean(document.querySelector('.ant-select-item-option[title=English]'))`, 'English language option')
+  await evaluate(`document.querySelector('.ant-select-item-option[title=English]').click()`)
+  await waitUi("document.documentElement.lang === 'en-US' && Boolean(document.querySelector('[aria-label=\"Interface language\"]'))", 'settings changed to English')
+  assert.equal((await snapshot()).settings.uiLanguage, 'en-US')
+  assert.equal(await evaluate("document.querySelector('.composer-input').value"), '用户输入保持原文')
+  assert.equal(await evaluate(`/\\p{Script=Han}/u.test(document.querySelector('.ant-drawer-body').innerText)`), false, 'settings body is localized')
+  await waitUi(`Math.abs(document.querySelector('.ant-drawer-content-wrapper').getBoundingClientRect().right - window.innerWidth) < 1`, 'settings drawer in view')
+  await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+  const settingsClip = await evaluate(`(() => {
+    const { x, y, width, height } = document.querySelector('.ant-drawer-content-wrapper').getBoundingClientRect()
+    return { x, y, width, height, scale: 1 }
+  })()`)
+  screenshots.englishSettings = await screenshot('english-settings', settingsClip)
+  await evaluate("document.querySelector('.ant-drawer-close').click()")
+  await waitUi(`(() => {
+    const drawer = document.querySelector('.ant-drawer-content-wrapper')
+    return !drawer?.getClientRects().length || drawer.getBoundingClientRect().left >= window.innerWidth
+  })()`, 'settings drawer out of view')
+  await setComposer('@')
+  await resolveChoice('Add file')
+  await resolveChoice('Current project folder')
+  await key('Escape')
+
   // Restart the production app process and verify the generated title and intermediate checkpoint are persisted.
   const persistedTitle = (await getConversation(titled.id)).title
   socket.close()
@@ -287,12 +457,16 @@ try {
   child.stderr.on('data', (chunk) => { output = (output + chunk).slice(-5_000) })
   cdp = await connect()
   await waitFor(() => cdp.evaluate('window.astraDesktop?.getSnapshot().then((value) => value.astraVersion && value.auth.state === "signed_in")'), 'restarted app fixture')
+  await cdp.waitUi("document.documentElement.lang === 'en-US' && Boolean(document.querySelector('[aria-label=Settings]'))", 'English language survived restart')
+  assert.equal((await cdp.snapshot()).settings.uiLanguage, 'en-US')
+  await cdp.call('updateSettings', { uiLanguage: 'zh-CN' })
+  await cdp.waitUi("document.documentElement.lang === 'zh-CN' && Boolean(document.querySelector('[aria-label=设置]'))", 'Chinese interface restored')
   const restartedTitle = await cdp.getConversation(titled.id)
   assert.equal(restartedTitle.title, persistedTitle)
   const restartedCheckpoint = await cdp.getConversation(checkpointConversation.id)
   assert.ok(restartedCheckpoint.checkpoints.some((item) => item.id === stepCheckpoint.id && item.messageSnapshotPath))
 
-  const result = { verified: true, issues: [68, 69, 70, 71, 72, 73], recent, runSteps, checkpoints, firstMessageQueuedAsOrdinary: true, thinkingVisible: true, manualTitleWon: true, asyncTitleSearchable: true, restartPersistedTitle: true, restartPersistedCheckpoint: true, screenshots }
+  const result = { verified: true, issues: [68, 69, 70, 71, 72, 73, 77, 80], recent, runSteps, checkpoints, firstMessageQueuedAsOrdinary: true, thinkingVisible: true, manualTitleWon: true, asyncTitleSearchable: true, scopedConversationMentions: true, localePersisted: true, restartPersistedTitle: true, restartPersistedCheckpoint: true, screenshots }
   await writeFile(path.join(root, 'result.json'), `${JSON.stringify(result, null, 2)}\n`)
   console.log(JSON.stringify({ ...result, evidence: path.join(root, 'result.json') }, null, 2))
 } catch (error) {

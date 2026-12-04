@@ -1,3 +1,4 @@
+import { productText } from '@shared/ui-language'
 import { ipcMain, type BrowserWindow } from 'electron'
 import type { AstraEvent, DesktopApi, DesktopSnapshot, MessageStreamDelta } from '@shared/types'
 
@@ -41,7 +42,7 @@ export class DesktopIpc {
         try {
           return await (command as (...input: unknown[]) => Promise<unknown>)(...args)
         } catch (error) {
-          throw new Error(error instanceof Error ? error.message : String(error), { cause: error })
+          throw new Error(productText(error instanceof Error ? error.message : String(error)), { cause: error })
         }
       })
     }

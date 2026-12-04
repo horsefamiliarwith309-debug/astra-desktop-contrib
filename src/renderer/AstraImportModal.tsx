@@ -1,13 +1,14 @@
+import { getUiLanguage, ui } from '@shared/ui-language'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Empty, Input, Listy, Modal, Skeleton, Tooltip } from 'antd'
 import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
 import type { AstraHistoryItem } from '@shared/types'
 
 const statusLabels: Record<AstraHistoryItem['status'], string> = {
-  new: '新增',
-  update: '更新',
-  running: '运行中',
-  unclaimed: '待认领',
+  get new() { return ui("新增") },
+  get update() { return ui("更新") },
+  get running() { return ui("运行中") },
+  get unclaimed() { return ui("待认领") },
 }
 
 export function AstraImportModal({
@@ -86,7 +87,7 @@ export function AstraImportModal({
 
   return (
     <Modal
-      title={<span><DownloadOutlined /> 导入 Astra 历史</span>}
+      title={<span><DownloadOutlined />{" " + ui("导入 Astra 历史")}</span>}
       open={open}
       onCancel={() => !importing && onClose()}
       width={760}
@@ -98,9 +99,8 @@ export function AstraImportModal({
       mask={{ closable: !importing }}
       destroyOnHidden
       footer={[
-        <Button key="cancel" disabled={importing} onClick={onClose}>取消</Button>,
-        <Button key="import" type="primary" loading={importing} disabled={selected.length === 0} onClick={() => void importSelected()}>
-          导入选中{selected.length ? `（${selected.length}）` : ''}
+        <Button key="cancel" disabled={importing} onClick={onClose}>{ui("取消")}</Button>,
+        <Button key="import" type="primary" loading={importing} disabled={selected.length === 0} onClick={() => void importSelected()}>{ui("导入选中")}{selected.length ? `（${selected.length}）` : ''}
         </Button>,
       ]}
     >
@@ -112,14 +112,14 @@ export function AstraImportModal({
           value={query}
           disabled={importing}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="搜索标题、消息内容或会话 ID"
-          aria-label="搜索可导入的 Astra 会话"
+          placeholder={ui("搜索标题、消息内容或会话 ID")}
+          aria-label={ui("搜索可导入的 Astra 会话")}
         />
-        <Button icon={<ReloadOutlined />} loading={loading} disabled={importing} onClick={() => void load()}>刷新</Button>
+        <Button icon={<ReloadOutlined />} loading={loading} disabled={importing} onClick={() => void load()}>{ui("刷新")}</Button>
       </div>
-      {error && <Alert className="reference-error" type="error" showIcon title="Astra 历史操作失败" description={error} />}
+      {error && <Alert className="reference-error" type="error" showIcon title={ui("Astra 历史操作失败")} description={error} />}
       {items.some((item) => item.status === 'unclaimed') && (
-        <Alert type="info" showIcon title="认领旧版历史" description="待认领的会话尚未绑定 MOI 账号。选中并导入后，它们将归属当前登录账号，其他账号不可见。请仅选择属于你的记录。" />
+        <Alert type="info" showIcon title={ui("认领旧版历史")} description={ui("待认领的会话尚未绑定 MOI 账号。选中并导入后，它们将归属当前登录账号，其他账号不可见。请仅选择属于你的记录。")} />
       )}
       <div className="astra-import-selection">
         <Checkbox
@@ -132,12 +132,12 @@ export function AstraImportModal({
               ? [...new Set([...current, ...selectablePaths])]
               : current.filter((sourcePath) => !paths.has(sourcePath)))
           }}
-        >全选当前结果</Checkbox>
-        <span>已选 {selected.length} 个 · 共 {items.length} 个会话</span>
+        >{ui("全选当前结果")}</Checkbox>
+        <span>{ui("已选") + " "}{selected.length}{" " + ui("个 · 共") + " "}{items.length}{" " + ui("个会话")}</span>
       </div>
       <div className="reference-results astra-import-results" aria-busy={loading}>
         {loading && items.length === 0 ? <Skeleton active paragraph={{ rows: 5 }} /> : filtered.length === 0 ? (
-          !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query ? '没有匹配的 Astra 会话' : '暂无可导入的 Astra 会话'} />
+          !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={query ? ui("没有匹配的 Astra 会话") : ui("暂无可导入的 Astra 会话")} />
         ) : (
           <Listy items={filtered} rowKey="sourcePath" itemRender={(item) => (
             <div className={`reference-result-row ${selected.includes(item.sourcePath) ? 'is-selected' : ''} ${item.status === 'running' ? 'is-disabled' : ''}`}>
@@ -145,15 +145,15 @@ export function AstraImportModal({
                 checked={selected.includes(item.sourcePath)}
                 disabled={importing || loading || item.status === 'running'}
                 onChange={() => toggle(item)}
-                aria-label={`选择导入 ${item.title}`}
+                aria-label={ui`选择导入 ${item.title}`}
               />
               <button type="button" className="reference-result-select" disabled={importing || loading || item.status === 'running'} onClick={() => toggle(item)}>
                 <span className="reference-result-title">
                   <Tooltip title={item.title}><strong>{item.title}</strong></Tooltip>
                   <small>{statusLabels[item.status]}</small>
                 </span>
-                <span className="reference-result-snippet">{item.preview || '暂无消息摘要'}</span>
-                <span className="reference-result-meta">{item.messageCount} 条消息 · {new Date(item.updatedAt).toLocaleString('zh-CN')} · {item.id}</span>
+                <span className="reference-result-snippet">{item.preview || ui("暂无消息摘要")}</span>
+                <span className="reference-result-meta">{item.messageCount}{" " + ui("条消息 ·") + " "}{new Date(item.updatedAt).toLocaleString(getUiLanguage())} · {item.id}</span>
               </button>
             </div>
           )} />

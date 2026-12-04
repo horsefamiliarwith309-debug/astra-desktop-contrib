@@ -1,3 +1,4 @@
+import { ui } from '@shared/ui-language'
 import { Children, isValidElement, useEffect, useState, type ReactNode } from 'react'
 import { Dropdown, Image, type MenuProps } from 'antd'
 import { CopyOutlined, DownloadOutlined, FileTextOutlined, FolderOpenOutlined, GlobalOutlined, LinkOutlined } from '@ant-design/icons'
@@ -64,7 +65,7 @@ export function MarkdownContent({
             return <p>{children}</p>
           },
           img: ({ src, alt }) => typeof src === 'string' ? (
-            <Image rootClassName="markdown-image" src={src} alt={alt || '消息图片'} preview={{ destroyOnClose: true }} />
+            <Image rootClassName="markdown-image" src={src} alt={alt || ui("消息图片")} preview={{ destroyOnClose: true }} />
           ) : null,
           a: ({ href, children, node }) => {
             if (!href || !onLinkAction) {
@@ -78,17 +79,17 @@ export function MarkdownContent({
             const filePath = external ? null : resolveDocumentPath(href, baseDirectory)
             const linkKey = `${href}:${node?.position?.start?.offset ?? 0}`
             const items: MenuProps['items'] = external ? [
-              { key: 'open-external', label: '打开链接', icon: <GlobalOutlined /> },
-              { key: 'open-embedded', label: '在内置浏览器中打开', icon: <GlobalOutlined /> },
-              { key: 'copy-link', label: '复制链接地址', icon: <LinkOutlined /> },
+              { key: 'open-external', label: ui("打开链接"), icon: <GlobalOutlined /> },
+              { key: 'open-embedded', label: ui("在内置浏览器中打开"), icon: <GlobalOutlined /> },
+              { key: 'copy-link', label: ui("复制链接地址"), icon: <LinkOutlined /> },
             ] : [
-              { key: 'open-file', label: '打开文件', icon: <FileTextOutlined />, disabled: !filePath },
-              { key: 'preview-app', label: '在 Preview 中打开', icon: <FileTextOutlined />, disabled: !filePath },
-              { key: 'open-with', label: '打开方式', children: [{ key: 'choose-application', label: '选择应用…', disabled: !filePath }] },
-              { key: 'save-as', label: '另存为…', icon: <DownloadOutlined />, disabled: !filePath },
-              { key: 'copy-path', label: '复制路径', icon: <CopyOutlined /> },
-              { key: 'copy-content', label: '复制文件内容', icon: <CopyOutlined />, disabled: !filePath || !canCopyDocumentContent(filePath) },
-              { key: 'reveal', label: '在 Finder 中显示', icon: <FolderOpenOutlined />, disabled: !filePath },
+              { key: 'open-file', label: ui("打开文件"), icon: <FileTextOutlined />, disabled: !filePath },
+              { key: 'preview-app', label: ui("在 Preview 中打开"), icon: <FileTextOutlined />, disabled: !filePath },
+              { key: 'open-with', label: ui("打开方式"), children: [{ key: 'choose-application', label: ui("选择应用…"), disabled: !filePath }] },
+              { key: 'save-as', label: ui("另存为…"), icon: <DownloadOutlined />, disabled: !filePath },
+              { key: 'copy-path', label: ui("复制路径"), icon: <CopyOutlined /> },
+              { key: 'copy-content', label: ui("复制文件内容"), icon: <CopyOutlined />, disabled: !filePath || !canCopyDocumentContent(filePath) },
+              { key: 'reveal', label: ui("在 Finder 中显示"), icon: <FolderOpenOutlined />, disabled: !filePath },
             ]
             return (
               <Dropdown

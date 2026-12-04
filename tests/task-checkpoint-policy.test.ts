@@ -24,6 +24,17 @@ describe('intermediate checkpoint policy', () => {
     expect(shouldCreateStepCheckpoint([])).toBe(false)
   })
 
+  it('checkpoints long read-only investigation after useful progress without checkpointing idle thinking', () => {
+    const reads = Array.from({ length: 4 }, (_, index) => ({
+      ...step('read', `read-${index}`),
+      startedAt: new Date(Date.UTC(2026, 11, 4, 0, 0, index * 30)).toISOString(),
+      completedAt: new Date(Date.UTC(2026, 11, 4, 0, 0, (index + 1) * 30)).toISOString(),
+    }))
+    expect(shouldCreateStepCheckpoint(reads)).toBe(true)
+    expect(shouldCreateStepCheckpoint(reads.slice(2))).toBe(false)
+    expect(shouldCreateStepCheckpoint(reads.map((item) => ({ ...item, kind: 'thinking' })))).toBe(false)
+  })
+
   it('treats a completed delegated objective as a meaningful boundary', () => {
     expect(shouldCreateStepCheckpoint([step('subagent', 'subagent')])).toBe(true)
   })

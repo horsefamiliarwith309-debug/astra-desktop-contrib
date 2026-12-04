@@ -1,3 +1,4 @@
+import { ui } from '@shared/ui-language'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Input, Modal } from 'antd'
 import { SendOutlined } from '@ant-design/icons'
@@ -30,7 +31,7 @@ export function ConversationDispatchModal({
     try {
       const task = await window.astraDesktop.dispatchConversationInstruction(origin.id, target.id, instruction.trim())
       if (task.status === 'failed') {
-        setError(task.error || '派发失败，请检查目标对话后重试。')
+        setError(task.error || ui("派发失败，请检查目标对话后重试。"))
         return
       }
       onDispatched(task)
@@ -43,35 +44,33 @@ export function ConversationDispatchModal({
 
   return (
     <Modal
-      title={<span><SendOutlined /> 派发协作任务</span>}
+      title={<span><SendOutlined />{" " + ui("派发协作任务")}</span>}
       open={Boolean(target)}
       onCancel={() => !dispatching && onClose()}
       width={560}
       destroyOnHidden
       footer={[
-        <Button key="cancel" disabled={dispatching} onClick={onClose}>取消</Button>,
-        <Button key="submit" type="primary" icon={<SendOutlined />} loading={dispatching} disabled={!instruction.trim()} onClick={() => void submit()}>
-          派发任务
-        </Button>,
+        <Button key="cancel" disabled={dispatching} onClick={onClose}>{ui("取消")}</Button>,
+        <Button key="submit" type="primary" icon={<SendOutlined />} loading={dispatching} disabled={!instruction.trim()} onClick={() => void submit()}>{ui("派发任务")}</Button>,
       ]}
     >
       {target && (
         <div className="dispatch-editor">
           <div className="dispatch-route">
-            <span>来源<strong title={origin.title}>{origin.title}</strong></span>
-            <span>目标<strong title={target.title}>{target.title}</strong></span>
+            <span>{ui("来源")}<strong title={origin.title}>{origin.title}</strong></span>
+            <span>{ui("目标")}<strong title={target.title}>{target.title}</strong></span>
           </div>
-          {error && <Alert type="error" showIcon title="派发失败" description={error} />}
+          {error && <Alert type="error" showIcon title={ui("派发失败")} description={error} />}
           <Input.TextArea
             autoFocus
-            aria-label="协作任务内容"
+            aria-label={ui("协作任务内容")}
             value={instruction}
             onChange={(event) => setInstruction(event.target.value)}
             autoSize={{ minRows: 5, maxRows: 12 }}
             maxLength={12_000}
-            placeholder="输入需要目标对话完成的任务"
+            placeholder={ui("输入需要目标对话完成的任务")}
           />
-          <div className="dispatch-note">目标忙碌时会排队，结果将回传到来源对话。</div>
+          <div className="dispatch-note">{ui("目标忙碌时会排队，结果将回传到来源对话。")}</div>
         </div>
       )}
     </Modal>

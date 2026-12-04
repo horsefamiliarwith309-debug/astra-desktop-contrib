@@ -1,3 +1,4 @@
+import { ui } from '@shared/ui-language'
 import type { CodexDetection, CodexImportProgress } from '@shared/types'
 import type { CodexImportSelection } from './CodexImportSelectionModal'
 
@@ -12,21 +13,21 @@ export function selectedCodexWorkspaces(detection: CodexDetection, selection: Co
 
 export function codexImportItems(detection: CodexDetection, selection: CodexImportSelection | null) {
   const resources: Array<{ key: ResourceKey; label: string; count: number }> = [
-    { key: 'automations', label: '定时任务', count: detection.automations },
-    { key: 'memories', label: '记忆', count: detection.memories },
+    { key: 'automations', label: ui("定时任务"), count: detection.automations },
+    { key: 'memories', label: ui("记忆"), count: detection.memories },
     { key: 'skills', label: 'Skill', count: detection.skills },
-    { key: 'mcpServers', label: 'MCP 连接器', count: detection.mcpServers },
-    { key: 'plugins', label: '插件', count: detection.plugins },
+    { key: 'mcpServers', label: ui("MCP 连接器"), count: detection.mcpServers },
+    { key: 'plugins', label: ui("插件"), count: detection.plugins },
   ]
   if (!selection) {
     return [
-      ['对话', `${detection.allowedConversations} 条可导入 · 源数据 ${detection.conversations} 条`],
-      ['工作区', `${detection.allowedWorkspaces} 个可导入 · 源数据 ${detection.workspaces} 个`],
-      ['定时任务', `${detection.automations} 个任务定义 · 保留提示词与计划`],
-      ['记忆', `${detection.memories} 条记忆`],
-      ['Skill', `${detection.skills} 个 Skill · 导入后自动注册`],
-      ['MCP 连接器', `${detection.mcpServers} 个连接器 · 无凭据自动启用`],
-      ['插件', `${detection.plugins} 个插件 · 按兼容性展示`],
+      [ui("对话"), ui`${detection.allowedConversations} 条可导入 · 源数据 ${detection.conversations} 条`],
+      [ui("工作区"), ui`${detection.allowedWorkspaces} 个可导入 · 源数据 ${detection.workspaces} 个`],
+      [ui("定时任务"), ui`${detection.automations} 个任务定义 · 保留提示词与计划`],
+      [ui("记忆"), ui`${detection.memories} 条记忆`],
+      ['Skill', ui`${detection.skills} 个 Skill · 导入后自动注册`],
+      [ui("MCP 连接器"), ui`${detection.mcpServers} 个连接器 · 无凭据自动启用`],
+      [ui("插件"), ui`${detection.plugins} 个插件 · 按兼容性展示`],
     ] as const
   }
 
@@ -37,24 +38,24 @@ export function codexImportItems(detection: CodexDetection, selection: CodexImpo
     : 0
   const resourceDetails = resources.map(({ key, label, count }) => {
     const selected = selection.resources?.[key] !== false
-    const suffix = key === 'automations' ? '个任务定义'
-      : key === 'memories' ? '条记忆'
-        : key === 'skills' ? '个 Skill'
-          : key === 'mcpServers' ? '个连接器' : '个插件'
-    return [label, selected ? `本次导入 ${count} ${suffix}` : '本次不导入'] as const
+    const suffix = key === 'automations' ? ui("个任务定义")
+      : key === 'memories' ? ui("条记忆")
+        : key === 'skills' ? ui("个 Skill")
+          : key === 'mcpServers' ? ui("个连接器") : ui("个插件")
+    return [label, selected ? ui`本次导入 ${count} ${suffix}` : ui("本次不导入")] as const
   })
   return [
-    ['对话', selection.includeConversations !== false ? `本次导入 ${conversations} 条 · 来自 ${workspaces.length} 个工作区` : '本次不导入'],
-    ['工作区', hasWorkspaces ? `本次已选 ${workspaces.length} 个 · 可导入共 ${detection.allowedWorkspaces} 个` : '本次不导入'],
+    [ui("对话"), selection.includeConversations !== false ? ui`本次导入 ${conversations} 条 · 来自 ${workspaces.length} 个工作区` : ui("本次不导入")],
+    [ui("工作区"), hasWorkspaces ? ui`本次已选 ${workspaces.length} 个 · 可导入共 ${detection.allowedWorkspaces} 个` : ui("本次不导入")],
     ...resourceDetails,
   ] as const
 }
 
 export function codexSelectionLabel(detection: CodexDetection, selection: CodexImportSelection | null): string {
-  if (!selection) return '全部内容'
+  if (!selection) return ui("全部内容")
   const hasWorkspaces = selection.includeConversations !== false || selection.includeWorkspaces !== false
-  if (!hasWorkspaces) return '仅导入所选资源'
-  return `本次已选 ${selectedCodexWorkspaces(detection, selection).length} 个工作区`
+  if (!hasWorkspaces) return ui("仅导入所选资源")
+  return ui`本次已选 ${selectedCodexWorkspaces(detection, selection).length} 个工作区`
 }
 
 export function codexImportPercent(progress: CodexImportProgress): number | undefined {
@@ -73,10 +74,10 @@ export function codexImportRemainingMs(progress: CodexImportProgress, now: numbe
 
 export function formatCodexImportRemaining(durationMs: number): string {
   const seconds = Math.max(1, Math.ceil(durationMs / 1000))
-  if (seconds < 60) return `${seconds} 秒`
+  if (seconds < 60) return ui`${seconds} 秒`
   const minutes = Math.ceil(seconds / 60)
-  if (minutes < 60) return `${minutes} 分钟`
+  if (minutes < 60) return ui`${minutes} 分钟`
   const hours = Math.floor(minutes / 60)
   const remainingMinutes = minutes % 60
-  return remainingMinutes ? `${hours} 小时 ${remainingMinutes} 分钟` : `${hours} 小时`
+  return remainingMinutes ? ui`${hours} 小时 ${remainingMinutes} 分钟` : ui`${hours} 小时`
 }

@@ -1,13 +1,14 @@
+import { ui } from '@shared/ui-language'
 import type { CollaborationTask, CollaborationTaskStatus } from '@shared/types'
 
 export type CollaborationFilter = 'all' | 'queued' | 'running' | 'completed' | 'failed'
 
 export const collaborationStatusLabels: Record<CollaborationTaskStatus, string> = {
-  queued: '排队',
-  running: '运行中',
-  completed: '已完成',
-  failed: '失败',
-  interrupted: '已停止',
+  get queued() { return ui("排队") },
+  get running() { return ui("运行中") },
+  get completed() { return ui("已完成") },
+  get failed() { return ui("失败") },
+  get interrupted() { return ui("已停止") },
 }
 
 export const collaborationStatusColors: Record<CollaborationTaskStatus, string> = {

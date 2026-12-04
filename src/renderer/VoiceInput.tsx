@@ -1,3 +1,4 @@
+import { ui } from '@shared/ui-language'
 import { useEffect, useState } from 'react'
 import { App as AntApp, Button, Select, Tooltip } from 'antd'
 import { AudioOutlined, CloseOutlined, LoadingOutlined, SettingOutlined, StopOutlined } from '@ant-design/icons'
@@ -74,10 +75,10 @@ export function VoiceInput({
       <div className="voice-control is-active" aria-live="polite">
         <span className="voice-status">
           {recording ? <AudioOutlined /> : <LoadingOutlined spin />}
-          {recording ? `录音中 ${formatElapsed(state.elapsedMs)}` : state.status === 'transcribing' ? '正在转文字…' : '正在请求权限…'}
+          {recording ? ui`录音中 ${formatElapsed(state.elapsedMs)}` : state.status === 'transcribing' ? ui("正在转文字…") : ui("正在请求权限…")}
         </span>
-        <Tooltip title="停止并转文字"><Button type="text" size="small" icon={<StopOutlined />} aria-label="停止语音输入" disabled={!recording || busy} loading={busy && !recording} onClick={() => void stop()} /></Tooltip>
-        <Tooltip title="取消录音"><Button type="text" size="small" icon={<CloseOutlined />} aria-label="取消语音输入" disabled={busy} onClick={() => void cancel()} /></Tooltip>
+        <Tooltip title={ui("停止并转文字")}><Button type="text" size="small" icon={<StopOutlined />} aria-label={ui("停止语音输入")} disabled={!recording || busy} loading={busy && !recording} onClick={() => void stop()} /></Tooltip>
+        <Tooltip title={ui("取消录音")}><Button type="text" size="small" icon={<CloseOutlined />} aria-label={ui("取消语音输入")} disabled={busy} onClick={() => void cancel()} /></Tooltip>
       </div>
     )
   }
@@ -87,18 +88,18 @@ export function VoiceInput({
       <Select
         size="small"
         value={state.locale}
-        aria-label="语音语言"
+        aria-label={ui("语音语言")}
         className="voice-locale"
         disabled={disabled || busy}
-        options={[{ value: 'zh-CN', label: '中文' }, { value: 'en-US', label: 'EN' }]}
+        options={[{ value: 'zh-CN', label: ui("中文") }, { value: 'en-US', label: 'EN' }]}
         onChange={(locale: VoiceInputLocale) => setState((current) => ({ ...current, locale }))}
       />
-      <Tooltip title="语音输入（本地转文字）"><Button type="text" size="small" icon={<AudioOutlined />} aria-label="开始语音输入" disabled={disabled || busy} loading={busy} onClick={() => void start()} /></Tooltip>
-      <Tooltip title="语音权限配置"><Button type="text" size="small" icon={<SettingOutlined />} aria-label="语音权限配置" disabled={disabled || busy} onClick={onConfigurePermissions} /></Tooltip>
+      <Tooltip title={ui("语音输入（本地转文字）")}><Button type="text" size="small" icon={<AudioOutlined />} aria-label={ui("开始语音输入")} disabled={disabled || busy} loading={busy} onClick={() => void start()} /></Tooltip>
+      <Tooltip title={ui("语音权限配置")}><Button type="text" size="small" icon={<SettingOutlined />} aria-label={ui("语音权限配置")} disabled={disabled || busy} onClick={onConfigurePermissions} /></Tooltip>
       {state.status === 'error' && (
         <span className="voice-error" role="alert">
-          {state.error || '语音输入不可用'}
-          {permissionError && <Button type="link" size="small" onClick={onConfigurePermissions}>一键配置</Button>}
+          {state.error || ui("语音输入不可用")}
+          {permissionError && <Button type="link" size="small" onClick={onConfigurePermissions}>{ui("一键配置")}</Button>}
         </span>
       )}
     </div>

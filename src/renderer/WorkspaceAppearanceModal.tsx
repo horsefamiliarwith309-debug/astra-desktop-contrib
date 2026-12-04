@@ -1,3 +1,4 @@
+import { ui } from '@shared/ui-language'
 import { useEffect, useState } from 'react'
 import { Button, Input, Modal, Radio, Tooltip } from 'antd'
 import type { Workspace, WorkspaceColor, WorkspaceMetadataPatch, WorkspaceShape } from '@shared/types'
@@ -5,21 +6,21 @@ import { WORKSPACE_COLORS, WORKSPACE_EMOJIS, WORKSPACE_SHAPES } from '@shared/ty
 import { WorkspaceIcon } from './WorkspaceIcon'
 
 const colorLabels: Record<WorkspaceColor, string> = {
-  terracotta: '陶土色',
-  blue: '蓝色',
-  green: '绿色',
-  gold: '金色',
-  purple: '紫色',
-  cyan: '青色',
-  pink: '粉色',
-  slate: '石板色',
+  get terracotta() { return ui("陶土色") },
+  get blue() { return ui("蓝色") },
+  get green() { return ui("绿色") },
+  get gold() { return ui("金色") },
+  get purple() { return ui("紫色") },
+  get cyan() { return ui("青色") },
+  get pink() { return ui("粉色") },
+  get slate() { return ui("石板色") },
 }
 
 const shapeLabels: Record<WorkspaceShape, string> = {
-  rounded: '圆角',
-  circle: '圆形',
-  square: '方形',
-  diamond: '菱形',
+  get rounded() { return ui("圆角") },
+  get circle() { return ui("圆形") },
+  get square() { return ui("方形") },
+  get diamond() { return ui("菱形") },
 }
 
 type WorkspaceAppearanceModalProps = {
@@ -44,12 +45,12 @@ export function WorkspaceAppearanceModal({ workspace, busy, onCancel, onSave }: 
   const preview = workspace ? { ...workspace, emoji: emoji || undefined, color, shape } : null
   return (
     <Modal
-      title={`设置外观 · ${workspace?.name || '工作区'}`}
+      title={ui`设置外观 · ${workspace?.name || ui("工作区")}`}
       open={Boolean(workspace)}
       onCancel={() => !busy && onCancel()}
       onOk={() => onSave({ emoji: emoji || null, color, shape })}
-      okText="保存"
-      cancelText="取消"
+      okText={ui("保存")}
+      cancelText={ui("取消")}
       confirmLoading={busy}
       width={460}
       wrapClassName="workspace-appearance-modal"
@@ -63,22 +64,22 @@ export function WorkspaceAppearanceModal({ workspace, busy, onCancel, onSave }: 
             <Tooltip title={preview.path}><span className="workspace-appearance-path">{preview.path}</span></Tooltip>
           </div>
           <div className="workspace-appearance-field">
-            <label htmlFor="workspace-emoji">表情</label>
+            <label htmlFor="workspace-emoji">{ui("表情")}</label>
             <Input
               id="workspace-emoji"
-              aria-label="工作区表情"
+              aria-label={ui("工作区表情")}
               value={emoji}
               onChange={(event) => setEmoji(event.target.value)}
-              placeholder="输入一个表情"
+              placeholder={ui("输入一个表情")}
               maxLength={32}
               allowClear
             />
-            <div className="workspace-emoji-grid" aria-label="常用表情">
+            <div className="workspace-emoji-grid" aria-label={ui("常用表情")}>
               {WORKSPACE_EMOJIS.map((candidate) => (
                 <Button
                   key={candidate}
                   type="text"
-                  aria-label={`使用表情 ${candidate}`}
+                  aria-label={ui`使用表情 ${candidate}`}
                   aria-pressed={emoji === candidate}
                   className={emoji === candidate ? 'selected' : ''}
                   onClick={() => setEmoji(candidate)}
@@ -89,9 +90,9 @@ export function WorkspaceAppearanceModal({ workspace, busy, onCancel, onSave }: 
             </div>
           </div>
           <div className="workspace-appearance-field">
-            <label>形状</label>
+            <label>{ui("形状")}</label>
             <Radio.Group
-              aria-label="工作区形状"
+              aria-label={ui("工作区形状")}
               optionType="button"
               buttonStyle="outline"
               value={shape}
@@ -101,13 +102,13 @@ export function WorkspaceAppearanceModal({ workspace, busy, onCancel, onSave }: 
             />
           </div>
           <div className="workspace-appearance-field">
-            <label>颜色</label>
-            <div className="workspace-color-options" aria-label="工作区颜色">
+            <label>{ui("颜色")}</label>
+            <div className="workspace-color-options" aria-label={ui("工作区颜色")}>
               {WORKSPACE_COLORS.map((candidate) => (
                 <Tooltip key={candidate} title={colorLabels[candidate]}>
                   <Button
                     shape="circle"
-                    aria-label={`使用颜色${colorLabels[candidate]}`}
+                    aria-label={ui`使用颜色${colorLabels[candidate]}`}
                     aria-pressed={color === candidate}
                     className={`workspace-color-swatch workspace-color-${candidate} ${color === candidate ? 'selected' : ''}`}
                     onClick={() => setColor(candidate)}

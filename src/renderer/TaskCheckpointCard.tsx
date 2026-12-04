@@ -1,3 +1,4 @@
+import { getUiLanguage, productText, ui } from '@shared/ui-language'
 import { useState } from 'react'
 import { Button, Tag, Timeline, Tooltip } from 'antd'
 import {
@@ -15,19 +16,19 @@ import {
 import type { TaskCheckpoint } from '@shared/types'
 
 const kindLabels: Record<TaskCheckpoint['kind'], string> = {
-  turn_started: '任务开始',
-  step_completed: '步骤完成',
-  turn_completed: '任务完成',
-  turn_failed: '任务失败',
-  turn_interrupted: '任务中断',
-  manual: '手动保存',
+  get turn_started() { return ui("任务开始") },
+  get step_completed() { return ui("步骤完成") },
+  get turn_completed() { return ui("任务完成") },
+  get turn_failed() { return ui("任务失败") },
+  get turn_interrupted() { return ui("任务中断") },
+  get manual() { return ui("手动保存") },
 }
 
 const statusLabels: Record<TaskCheckpoint['status'], string> = {
-  running: '进行中',
-  completed: '已完成',
-  failed: '失败',
-  interrupted: '已中断',
+  get running() { return ui("进行中") },
+  get completed() { return ui("已完成") },
+  get failed() { return ui("失败") },
+  get interrupted() { return ui("已中断") },
 }
 
 const statusColors: Record<TaskCheckpoint['status'], string> = {
@@ -48,7 +49,7 @@ function StatusIcon({ status }: { status: TaskCheckpoint['status'] }) {
 function formatTime(value: string): string {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  return date.toLocaleTimeString(getUiLanguage(), { hour: '2-digit', minute: '2-digit', second: '2-digit' })
 }
 
 export function TaskCheckpointCard({
@@ -74,7 +75,7 @@ export function TaskCheckpointCard({
       <div className="task-checkpoint-item" data-checkpoint-id={checkpoint.id}>
         <div className="task-checkpoint-copy">
           <div className="task-checkpoint-heading">
-            <strong title={checkpoint.label}>{checkpoint.label}</strong>
+            <strong title={checkpoint.kind === 'manual' ? checkpoint.label : productText(checkpoint.label)}>{checkpoint.kind === 'manual' ? checkpoint.label : productText(checkpoint.label)}</strong>
             <Tag color={statusColors[checkpoint.status]} variant="outlined" icon={<StatusIcon status={checkpoint.status} />}>
               {statusLabels[checkpoint.status]}
             </Tag>
@@ -82,23 +83,19 @@ export function TaskCheckpointCard({
           <div className="task-checkpoint-meta">
             <span>{kindLabels[checkpoint.kind]}</span>
             <span>{formatTime(checkpoint.createdAt)}</span>
-            {checkpoint.fileCount !== undefined && <span>{checkpoint.fileCount} 个文件</span>}
+            {checkpoint.fileCount !== undefined && <span>{checkpoint.fileCount}{" " + ui("个文件")}</span>}
             {checkpoint.additions !== undefined && <span className="task-checkpoint-additions">+{checkpoint.additions}</span>}
             {checkpoint.deletions !== undefined && <span className="task-checkpoint-deletions">−{checkpoint.deletions}</span>}
-            {checkpoint.resumedAt && <span>已续跑</span>}
+            {checkpoint.resumedAt && <span>{ui("已续跑")}</span>}
           </div>
-          {checkpoint.unavailableReason && <div className="task-checkpoint-warning">{checkpoint.unavailableReason}</div>}
+          {checkpoint.unavailableReason && <div className="task-checkpoint-warning">{productText(checkpoint.unavailableReason)}</div>}
         </div>
         <div className="task-checkpoint-actions">
-          <Tooltip title={checkpoint.unavailableReason || "留在当前对话，从这个检查点继续任务；保留后续聊天和当前文件"}>
-            <Button size="small" type="primary" icon={<PlayCircleOutlined />} disabled={busy || checkpoint.status === 'running' || Boolean(checkpoint.unavailableReason)} onClick={() => onResume(checkpoint)}>
-              继续
-            </Button>
+          <Tooltip title={productText(checkpoint.unavailableReason) || ui("留在当前对话，从这个检查点继续任务；保留后续聊天和当前文件")}>
+            <Button size="small" type="primary" icon={<PlayCircleOutlined />} disabled={busy || checkpoint.status === 'running' || Boolean(checkpoint.unavailableReason)} onClick={() => onResume(checkpoint)}>{ui("继续")}</Button>
           </Tooltip>
-          <Tooltip title={checkpoint.unavailableReason || "从这个检查点创建独立分支，并在新对话继续任务"}>
-            <Button size="small" icon={<BranchesOutlined />} disabled={busy || checkpoint.status === 'running' || Boolean(checkpoint.unavailableReason)} onClick={() => onBranch(checkpoint)}>
-              分支
-            </Button>
+          <Tooltip title={productText(checkpoint.unavailableReason) || ui("从这个检查点创建独立分支，并在新对话继续任务")}>
+            <Button size="small" icon={<BranchesOutlined />} disabled={busy || checkpoint.status === 'running' || Boolean(checkpoint.unavailableReason)} onClick={() => onBranch(checkpoint)}>{ui("分支")}</Button>
           </Tooltip>
         </div>
       </div>
@@ -106,17 +103,17 @@ export function TaskCheckpointCard({
   }))
 
   return (
-    <section className="task-checkpoint-card" aria-label="任务检查点">
+    <section className="task-checkpoint-card" aria-label={ui("任务检查点")}>
       <div className="task-checkpoint-header">
         <HistoryOutlined />
-        <strong>任务检查点</strong>
+        <strong>{ui("任务检查点")}</strong>
         <span>{checkpoints.length}</span>
-        <Tooltip title={expanded ? '收起较早检查点' : '显示全部检查点'}>
+        <Tooltip title={expanded ? ui("收起较早检查点") : ui("显示全部检查点")}>
           <Button
             type="text"
             size="small"
             icon={expanded ? <UpOutlined /> : <DownOutlined />}
-            aria-label={expanded ? '收起任务检查点' : '展开任务检查点'}
+            aria-label={expanded ? ui("收起任务检查点") : ui("展开任务检查点")}
             aria-expanded={expanded}
             onClick={() => setExpanded((current) => !current)}
           />
@@ -128,9 +125,7 @@ export function TaskCheckpointCard({
         styles={{ item: { paddingBottom: 12 }, itemRail: { borderColor: 'var(--color-border)' } }}
       />
       {hiddenCount > 0 && (
-        <button type="button" className="task-checkpoint-more" onClick={() => setExpanded(true)}>
-          再显示 {hiddenCount} 个检查点
-        </button>
+        <button type="button" className="task-checkpoint-more" onClick={() => setExpanded(true)}>{ui("再显示")}{hiddenCount}{ui("个检查点")}</button>
       )}
     </section>
   )

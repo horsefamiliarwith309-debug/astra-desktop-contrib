@@ -1,3 +1,4 @@
+import { ui } from '@shared/ui-language'
 import { useState } from 'react'
 import { App as AntApp, Button, Tooltip } from 'antd'
 import { CheckOutlined, CopyOutlined } from '@ant-design/icons'
@@ -23,12 +24,12 @@ export function CodeBlock({ code, language = '', className = '' }: { code: strin
     <div className={`code-block${isDiff ? ' is-diff' : ''}${className ? ` ${className}` : ''}`}>
       <div className="code-block-toolbar">
         <span>{language || 'code'}</span>
-        <Tooltip title={copied ? '已复制' : '复制代码'}>
+        <Tooltip title={copied ? ui("已复制") : ui("复制代码")}>
           <Button
             type="text"
             size="small"
             icon={copied ? <CheckOutlined /> : <CopyOutlined />}
-            aria-label={copied ? '代码已复制' : '复制代码'}
+            aria-label={copied ? ui("代码已复制") : ui("复制代码")}
             onClick={() => void copy()}
           />
         </Tooltip>

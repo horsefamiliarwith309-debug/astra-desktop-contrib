@@ -1,3 +1,4 @@
+import { getUiLanguage, ui } from '@shared/ui-language'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { App as AntApp, Alert, Button, Empty, Form, Input, Listy, Modal, Select, Skeleton, Switch, Tabs, Tag, Tooltip } from 'antd'
 import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons'
@@ -6,10 +7,10 @@ import { WORKSPACE_MEMORY_KINDS } from '@shared/types'
 import { WorkspaceBriefingPanel } from './WorkspaceBriefingPanel'
 
 const kindLabels: Record<WorkspaceMemoryKind, string> = {
-  preference: '稳定偏好',
-  convention: '技术约定',
-  verification: '验证方式',
-  decision: '明确决定',
+  get preference() { return ui("稳定偏好") },
+  get convention() { return ui("技术约定") },
+  get verification() { return ui("验证方式") },
+  get decision() { return ui("明确决定") },
 }
 
 type EditorTarget = WorkspaceMemory | 'new' | null
@@ -74,23 +75,23 @@ export function MemoryCenter({ snapshot, onBack }: { snapshot: DesktopSnapshot; 
 
   const remove = (memory: WorkspaceMemory) => {
     modal.confirm({
-      title: memory.status === 'candidate' ? '忽略这条候选记忆？' : '删除这条长期记忆？',
+      title: memory.status === 'candidate' ? ui("忽略这条候选记忆？") : ui("删除这条长期记忆？"),
       content: memory.content,
-      okText: memory.status === 'candidate' ? '忽略' : '删除',
+      okText: memory.status === 'candidate' ? ui("忽略") : ui("删除"),
       okButtonProps: { danger: true },
-      cancelText: '取消',
-      onOk: () => run(memory.id, () => window.astraDesktop.deleteWorkspaceMemory(memory.id), memory.status === 'candidate' ? '已忽略候选' : '记忆已删除'),
+      cancelText: ui("取消"),
+      onOk: () => run(memory.id, () => window.astraDesktop.deleteWorkspaceMemory(memory.id), memory.status === 'candidate' ? ui("已忽略候选") : ui("记忆已删除")),
     })
   }
 
   const clear = () => {
     modal.confirm({
-      title: `清空 ${workspace?.name || '当前工作区'} 的记忆？`,
-      content: `将删除 ${confirmed.length} 条长期记忆和 ${candidates.length} 条候选记忆，不影响任何会话。`,
-      okText: '全部清空',
+      title: ui`清空 ${workspace?.name || ui("当前工作区")} 的记忆？`,
+      content: ui`将删除 ${confirmed.length} 条长期记忆和 ${candidates.length} 条候选记忆，不影响任何会话。`,
+      okText: ui("全部清空"),
       okButtonProps: { danger: true },
-      cancelText: '取消',
-      onOk: () => run('clear', () => window.astraDesktop.clearWorkspaceMemories(workspaceId), '工作区记忆已清空'),
+      cancelText: ui("取消"),
+      onOk: () => run('clear', () => window.astraDesktop.clearWorkspaceMemories(workspaceId), ui("工作区记忆已清空")),
     })
   }
 
@@ -102,7 +103,7 @@ export function MemoryCenter({ snapshot, onBack }: { snapshot: DesktopSnapshot; 
       if (editorTarget === 'new') await window.astraDesktop.createWorkspaceMemory(workspaceId, values.kind, values.content)
       else await window.astraDesktop.updateWorkspaceMemory(editorTarget.id, values)
       setEditorTarget(null)
-      message.success(editorTarget === 'new' ? '长期记忆已创建' : '记忆已更新')
+      message.success(editorTarget === 'new' ? ui("长期记忆已创建") : ui("记忆已更新"))
       await load()
     } catch (cause) {
       setEditorError(cause instanceof Error ? cause.message : String(cause))
@@ -114,18 +115,18 @@ export function MemoryCenter({ snapshot, onBack }: { snapshot: DesktopSnapshot; 
   const renderMemory = (memory: WorkspaceMemory) => (
     <article className="memory-row">
       <div className="memory-main">
-        <div className="memory-title"><Tag>{kindLabels[memory.kind]}</Tag><time>{new Date(memory.updatedAt).toLocaleString('zh-CN')}</time></div>
+        <div className="memory-title"><Tag>{kindLabels[memory.kind]}</Tag><time>{new Date(memory.updatedAt).toLocaleString(getUiLanguage())}</time></div>
         <span className="memory-content">{memory.content}</span>
-        {memory.sourceConversationId && <small className="memory-source">来源会话：{snapshot.conversations.find((conversation) => conversation.id === memory.sourceConversationId)?.title || memory.sourceConversationId}</small>}
+        {memory.sourceConversationId && <small className="memory-source">{ui("来源会话：")}{snapshot.conversations.find((conversation) => conversation.id === memory.sourceConversationId)?.title || memory.sourceConversationId}</small>}
       </div>
       <div className="memory-actions">{memory.status === 'candidate' ? [
-        <Tooltip key="confirm" title="确认并启用"><Button type="text" size="small" icon={<CheckOutlined />} aria-label={`确认记忆 ${memory.content}`} loading={busyId === memory.id} onClick={() => void run(memory.id, () => window.astraDesktop.confirmWorkspaceMemory(memory.id), '记忆已确认并启用')} /></Tooltip>,
-        <Tooltip key="edit" title="编辑候选"><Button type="text" size="small" icon={<EditOutlined />} aria-label={`编辑候选 ${memory.content}`} onClick={() => setEditorTarget(memory)} /></Tooltip>,
-        <Tooltip key="delete" title="忽略候选"><Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={`忽略候选 ${memory.content}`} onClick={() => remove(memory)} /></Tooltip>,
+        <Tooltip key="confirm" title={ui("确认并启用")}><Button type="text" size="small" icon={<CheckOutlined />} aria-label={ui`确认记忆 ${memory.content}`} loading={busyId === memory.id} onClick={() => void run(memory.id, () => window.astraDesktop.confirmWorkspaceMemory(memory.id), ui("记忆已确认并启用"))} /></Tooltip>,
+        <Tooltip key="edit" title={ui("编辑候选")}><Button type="text" size="small" icon={<EditOutlined />} aria-label={ui`编辑候选 ${memory.content}`} onClick={() => setEditorTarget(memory)} /></Tooltip>,
+        <Tooltip key="delete" title={ui("忽略候选")}><Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={ui`忽略候选 ${memory.content}`} onClick={() => remove(memory)} /></Tooltip>,
       ] : [
-        <Switch key="enabled" checked={memory.enabled} loading={busyId === memory.id} onChange={(enabled) => void run(memory.id, () => window.astraDesktop.updateWorkspaceMemory(memory.id, { enabled }), enabled ? '记忆已启用' : '记忆已停用')} aria-label={`${memory.enabled ? '停用' : '启用'}记忆 ${memory.content}`} />,
-        <Tooltip key="edit" title="编辑记忆"><Button type="text" size="small" icon={<EditOutlined />} aria-label={`编辑记忆 ${memory.content}`} onClick={() => setEditorTarget(memory)} /></Tooltip>,
-        <Tooltip key="delete" title="删除记忆"><Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={`删除记忆 ${memory.content}`} onClick={() => remove(memory)} /></Tooltip>,
+        <Switch key="enabled" checked={memory.enabled} loading={busyId === memory.id} onChange={(enabled) => void run(memory.id, () => window.astraDesktop.updateWorkspaceMemory(memory.id, { enabled }), enabled ? ui("记忆已启用") : ui("记忆已停用"))} aria-label={ui`${memory.enabled ? ui("停用") : ui("启用")}记忆 ${memory.content}`} />,
+        <Tooltip key="edit" title={ui("编辑记忆")}><Button type="text" size="small" icon={<EditOutlined />} aria-label={ui`编辑记忆 ${memory.content}`} onClick={() => setEditorTarget(memory)} /></Tooltip>,
+        <Tooltip key="delete" title={ui("删除记忆")}><Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={ui`删除记忆 ${memory.content}`} onClick={() => remove(memory)} /></Tooltip>,
       ]}</div>
     </article>
   )
@@ -138,58 +139,58 @@ export function MemoryCenter({ snapshot, onBack }: { snapshot: DesktopSnapshot; 
     <div className="memory-view">
       <header className="main-header import-header">
         <div className="header-title">
-          <Button type="text" icon={<ArrowLeftOutlined />} aria-label="返回聊天" onClick={onBack} />
-          <div><h1>记忆中心</h1><div className="header-subtitle">{workspace?.path}</div></div>
+          <Button type="text" icon={<ArrowLeftOutlined />} aria-label={ui("返回聊天")} onClick={onBack} />
+          <div><h1>{ui("记忆中心")}</h1><div className="header-subtitle">{workspace?.path}</div></div>
         </div>
         <div className="memory-header-actions">
-          <Button danger icon={<DeleteOutlined />} disabled={memories.length === 0} loading={busyId === 'clear'} onClick={clear}>清空</Button>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditorTarget('new')}>新增记忆</Button>
+          <Button danger icon={<DeleteOutlined />} disabled={memories.length === 0} loading={busyId === 'clear'} onClick={clear}>{ui("清空")}</Button>
+          <Button type="primary" icon={<PlusOutlined />} onClick={() => setEditorTarget('new')}>{ui("新增记忆")}</Button>
         </div>
       </header>
       <div className="memory-scroll">
         <div className="memory-content-shell">
           <div className="memory-toolbar">
-            <Select value={workspaceId} onChange={setWorkspaceId} options={snapshot.workspaces.map((item) => ({ value: item.id, label: item.name }))} aria-label="记忆工作区" />
-            <span>{confirmed.filter((memory) => memory.enabled).length} 条已启用 · {candidates.length} 条待确认</span>
+            <Select value={workspaceId} onChange={setWorkspaceId} options={snapshot.workspaces.map((item) => ({ value: item.id, label: item.name }))} aria-label={ui("记忆工作区")} />
+            <span>{confirmed.filter((memory) => memory.enabled).length}{" " + ui("条已启用 ·") + " "}{candidates.length}{" " + ui("条待确认")}</span>
           </div>
-          {error && <Alert className="memory-error" type="error" showIcon title="操作失败" description={error} action={<Button size="small" onClick={() => void load()}>重新加载</Button>} />}
+          {error && <Alert className="memory-error" type="error" showIcon title={ui("操作失败")} description={error} action={<Button size="small" onClick={() => void load()}>{ui("重新加载")}</Button>} />}
           {loading && memories.length === 0 ? <Skeleton active paragraph={{ rows: 6 }} /> : (
             <Tabs
               defaultActiveKey="confirmed"
               items={[
                 {
                   key: 'confirmed',
-                  label: `长期记忆 ${confirmed.length}`,
-                  children: memoryList(confirmed, '暂无长期记忆'),
+                  label: ui`长期记忆 ${confirmed.length}`,
+                  children: memoryList(confirmed, ui("暂无长期记忆")),
                 },
                 {
                   key: 'candidates',
-                  label: `待确认 ${candidates.length}`,
-                  children: memoryList(candidates, '暂无待确认记忆'),
+                  label: ui`待确认 ${candidates.length}`,
+                  children: memoryList(candidates, ui("暂无待确认记忆")),
                 },
-                { key: 'briefing', label: '工作区简报', children: <WorkspaceBriefingPanel workspaceId={workspaceId} /> },
+                { key: 'briefing', label: ui("工作区简报"), children: <WorkspaceBriefingPanel workspaceId={workspaceId} /> },
               ]}
             />
           )}
         </div>
       </div>
       <Modal
-        title={editorTarget === 'new' ? '新增长期记忆' : editorTarget?.status === 'candidate' ? '编辑候选记忆' : '编辑长期记忆'}
+        title={editorTarget === 'new' ? ui("新增长期记忆") : editorTarget?.status === 'candidate' ? ui("编辑候选记忆") : ui("编辑长期记忆")}
         open={Boolean(editorTarget)}
         onCancel={() => busyId !== 'editor' && setEditorTarget(null)}
         onOk={() => form.submit()}
-        okText="保存"
-        cancelText="取消"
+        okText={ui("保存")}
+        cancelText={ui("取消")}
         confirmLoading={busyId === 'editor'}
         destroyOnHidden
       >
-        {editorError && <Alert className="memory-editor-error" type="error" showIcon title="保存失败" description={editorError} />}
+        {editorError && <Alert className="memory-editor-error" type="error" showIcon title={ui("保存失败")} description={editorError} />}
         <Form form={form} layout="vertical" onFinish={(values) => void saveEditor(values)} requiredMark={false}>
-          <Form.Item name="kind" label="类型" rules={[{ required: true, message: '请选择记忆类型' }]}>
+          <Form.Item name="kind" label={ui("类型")} rules={[{ required: true, message: ui("请选择记忆类型") }]}>
             <Select options={WORKSPACE_MEMORY_KINDS.map((kind) => ({ value: kind, label: kindLabels[kind] }))} />
           </Form.Item>
-          <Form.Item name="content" label="内容" rules={[{ required: true, whitespace: true, message: '请输入记忆内容' }, { max: 2000, message: '单条记忆不能超过 2000 个字符' }]}>
-            <Input.TextArea autoSize={{ minRows: 4, maxRows: 10 }} maxLength={2000} showCount aria-label="记忆内容" />
+          <Form.Item name="content" label={ui("内容")} rules={[{ required: true, whitespace: true, message: ui("请输入记忆内容") }, { max: 2000, message: ui("单条记忆不能超过 2000 个字符") }]}>
+            <Input.TextArea autoSize={{ minRows: 4, maxRows: 10 }} maxLength={2000} showCount aria-label={ui("记忆内容")} />
           </Form.Item>
         </Form>
       </Modal>

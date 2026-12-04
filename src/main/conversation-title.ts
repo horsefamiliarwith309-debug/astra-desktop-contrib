@@ -5,8 +5,10 @@ export const CONVERSATION_TITLE_MARKER = '[conversation-title]'
 export const CONVERSATION_TITLE_MAX_LENGTH = 32
 
 export function fallbackConversationTitle(text: string): string {
-  const source = text.replace(/\s+/g, ' ').trim()
-  return source.length > 42 ? `${source.slice(0, 42)}…` : source
+  const source = text.replace(/https?:\/\/[^\s)）]+/gi, '').replace(/\s+/g, ' ').trim()
+  const request = source.replace(/^(?:(?:你好|您好|麻烦你?|请你?|帮我|我希望(?:你)?)[，、：:\s]*)+/u, '')
+  const firstSentence = (request || source).split(/[。！？!?]|\.(?=\s)/u, 1)[0].trim()
+  return normalizeConversationTitle(firstSentence) || (text.trim() ? '链接与资料' : '')
 }
 
 export function normalizeConversationTitle(value: string): string {
@@ -33,7 +35,7 @@ export function requestConversationTitle(
   threadId: string,
   text: string,
   model: string,
-  timeoutMs = 20_000,
+  timeoutMs = 45_000,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     let output = ''
@@ -48,9 +50,11 @@ export function requestConversationTitle(
       else resolve(normalizeConversationTitle(output))
     }
     const onNotification = (method: string, params: Record<string, unknown>) => {
-      if (method === 'item/completed') {
+      if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+        output = (output + params.delta).slice(0, 2_000)
+      } else if (method === 'item/completed') {
         const item = params.item as { type?: string; text?: string }
-        if (item?.type === 'agentMessage' && typeof item.text === 'string') output = item.text
+        if (item?.type === 'agentMessage' && typeof item.text === 'string' && item.text.trim()) output = item.text
       } else if (method === 'turn/completed') {
         if (params.status === 'completed') finish()
         else finish(new Error('会话标题生成失败。'))

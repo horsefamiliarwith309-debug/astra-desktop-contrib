@@ -304,9 +304,26 @@ input.on('line', (line) => {
       emitStepScenario(turnId, prompt.includes('[checkpoint]'))
       return
     }
+    const releaseFirstTurn = process.env.ASTRA_FAKE_FIRST_TURN_RELEASE
+    if (releaseFirstTurn && prompt.includes('[hold-title]') && !prompt.includes('[conversation-title]')) {
+      const timer = setInterval(() => {
+        if (!existsSync(releaseFirstTurn)) return
+        clearInterval(timer)
+        completeTurn(turnId, 'completed', responseText)
+      }, 100)
+      timer.unref()
+      return
+    }
     const titleDelay = prompt.includes('[conversation-title]') ? Number(process.env.ASTRA_FAKE_TITLE_DELAY_MS || 0) : 0
     const delay = titleDelay || (prompt.includes('[hold-title]') ? 10_000 : prompt.includes('[brief-hold]') ? 3_000 : prompt.includes('[hold]') ? 60_000 : Number(process.env.ASTRA_FAKE_TURN_DELAY_MS || 40))
-    setTimeout(() => completeTurn(turnId, 'completed', responseText), delay)
+    setTimeout(() => {
+      if (prompt.includes('[conversation-title]') && prompt.includes('[title-delta]')) {
+        send({ jsonrpc: '2.0', method: 'item/agentMessage/delta', params: { delta: responseText } })
+        send({ jsonrpc: '2.0', method: 'turn/completed', params: { status: 'completed', turn: { id: turnId } } })
+      } else {
+        completeTurn(turnId, 'completed', responseText)
+      }
+    }, delay)
     return
   }
   if (frame.method === 'approval/respond') {
