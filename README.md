@@ -1,32 +1,40 @@
 # Astra Desktop
 
-Astra Desktop is a local agent workspace for macOS. It uses the Astra CLI to run model tasks and brings sessions across multiple workspaces, file changes, subagents, browser and desktop automation, resource imports, and release tools into one Electron app.
+English · [简体中文](README_zh-CN.md)
 
-Astra Desktop is under active development. See the [latest release](https://github.com/matrixorigin/astra-desktop/releases/latest) for the current version. Refer to each repository for its access and licensing terms.
+Astra Desktop is a macOS app for running Astra agents in your project folders. Organize conversations by project, follow tool calls as they happen, review file changes after a task, and resume or branch conversations from checkpoints. The app runs tasks through your local Astra CLI.
+
+[Download for macOS](https://github.com/matrixorigin/astra-desktop/releases/latest) · [Core capabilities](#core-capabilities) · [Local development](#local-development) · [Contributing](CONTRIBUTING.md)
 
 ## Download and installation
 
-Download the latest installer from the [Matrix Origin releases page](https://github.com/matrixorigin/astra-desktop/releases/latest).
+1. **Install the desktop app.** Under **Assets** on the latest release, choose the DMG ending in `-arm64.dmg` for Apple Silicon or `-x64.dmg` for Intel. Open it and drag **Astra Desktop** to **Applications**.
+2. **Install a compatible Astra CLI.** For hosted MOI, follow the [official Astra client installation guide](https://docs.matrixorigin.cn/moi/en/5.0/tutorials/astra-cli-first-use.html#install-the-client). If your deployment supplies its own Astra / MOI installer, use that installer. Run `astra --version` in Terminal and check that it reports **0.2.15 or later**.
+3. **Connect and start a conversation.** Open Astra Desktop, choose **Sign in and connect** (登录并连接), and complete authorization in your browser. If you already ran `astra login` in Terminal, choose **Refresh sign-in status** (刷新登录状态) under **Settings → Connection** (设置 → 连接). Once connected, select a project workspace and choose **New conversation** (新建会话).
 
-1. Under **Assets**, choose the macOS DMG for your Mac. Choose **Apple Silicon (arm64)** for Apple M-series chips or **Intel (x86_64)** for Intel chips.
-2. Open the DMG, drag **Astra Desktop** to **Applications**, and open it from there.
-3. Install Astra CLI 0.2.15 or later. Open the desktop app, click **Sign in and connect** (登录并连接), and authorize the Astra CLI in your browser. You can also run `astra login` in a terminal and refresh the status under **Settings → Connection** (设置 → 连接). Once connected, select a workspace and start a conversation. See the [runtime requirements](#runtime-requirements).
+Preview DMGs use ad hoc signing and may be blocked on first launch. After confirming the DMG came from the release page, follow [Apple's Open Anyway instructions](https://support.apple.com/en-us/102445).
 
-Preview installers use temporary signing and have yet to be notarized by Apple. macOS may block the app the first time you open it. After confirming that the installer came from the release page above, follow [Apple's instructions](https://support.apple.com/en-us/102445) to allow it to open in **System Settings → Privacy & Security**.
+### Runtime requirements
 
-## Feedback and contributions
+- macOS and a working model account or provider configuration. Installation and acceptance testing currently use Apple Silicon.
+- An executable Astra CLI 0.2.15 or later. For an existing managed installation, run `astra update check` to check for a newer build.
 
-If you encounter a problem, find a workflow awkward, or have an idea for an improvement, [open an issue](https://github.com/matrixorigin/astra-desktop/issues/new/choose). Use the repository for feedback and collaboration.
+The desktop app and Terminal share local Astra credentials. Signing out or switching accounts in either one affects both.
 
-Search for duplicates first. Use the issue template to provide the original description, environment, steps to reproduce, actual and expected behavior, and redacted screenshots or logs. Open one issue per problem before making a change, then link it from the pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
+If Terminal finds `astra` but the app reports it missing or outdated, check **Settings → Connection** (设置 → 连接). The app searches its own `PATH` and common install locations, including `~/.local/bin`, `/opt/homebrew/bin`, and `/usr/local/bin`. For a custom path, set the following in the shell that launches the app.
+
+```sh
+export ASTRA_DESKTOP_BIN=/absolute/path/to/astra
+```
 
 ## Core capabilities
+
+![Astra Desktop workspace with a conversation list, model picker, and Astra connection status](docs/blog/images/01-workspace.png)
 
 ### Agent workflows
 
 - Manage multiple workspaces and sessions. Queue messages, edit and resend them, regenerate responses, and branch conversations.
 - Transcribe Chinese and English speech locally. When recording ends, the app inserts editable text into the active input field.
-- Schedule daily, weekly, and interval tasks with their own workspace, model, permissions, and run history.
 - View subagent activity, collaborate across sessions, and use workspace memory and context compression. A new task sends the current input by default. Workspace briefs and memory are displayed locally. Add an explicit reference to include context from another session.
 - Follow commands, file reads, tool calls, and task status in real time.
 - Select the models and reasoning levels offered by the Astra CLI. The interface supports the providers exposed by the CLI.
@@ -53,7 +61,7 @@ Search for duplicates first. Use the issue template to provide the original desc
 
 ### Scheduled tasks
 
-- Daily, weekly, and interval tasks run in dedicated sessions and preserve your current workspace, conversation, and global model and permission settings.
+- Schedule daily, weekly, or interval tasks with their own workspace, model, permissions, and run history. Each task runs in a dedicated session while you continue your current conversation.
 - Approval prompts offer one-time approval or denial. An unanswered prompt automatically denies the request after 120 seconds.
 - Scheduling stops while the app is closed. On restart, the app runs one catch-up occurrence for runs missed in the past 24 hours and marks older occurrences as skipped.
 
@@ -62,10 +70,9 @@ Search for duplicates first. Use the issue template to provide the original desc
 The following comparison was checked against local Codex CLI `0.171.0-alpha.13.2` on November 28, 2026.
 
 - Astra Desktop supports sessions across multiple workspaces, subagents, session collaboration, message queuing and interruption, MCP and OAuth, skill and plugin diagnostics, an embedded browser, macOS automation, read-only Codex import, conversation checkpoints with resume and branching, and local releases.
-- Astra Desktop runs tasks through the Astra CLI's local stdio App Server. The Codex App Server protocol is incompatible with this connection.
+- The desktop integration uses the Astra CLI's local stdio App Server protocol.
 - Codex features still pending include remote control, Cloud Tasks, native fork and worktree workflows, top-level agent management, the standalone `review` command, and `migrate-rollouts`.
 - Codex Hooks and Apps support compatibility diagnostics only.
-- Preview and stable builds with a GitHub Releases update feed offer **Update and restart** (更新并重启). Older preview builds require a one-time manual install of a DMG with the update feed enabled.
 
 ### Automation and resource compatibility
 
@@ -74,6 +81,7 @@ The following comparison was checked against local Codex CLI `0.171.0-alpha.13.2
 - Import Codex and Astra sessions, skills, MCP configurations, and plugins. Codex conversations are saved as Astra snapshots. Regular workspaces reuse the original project folder, where file edits from continued conversations are written.
 - When a Codex session comes from a Git worktree, Astra creates a separate worktree for that source. It shares the Git object database and preserves staged and uncommitted changes and non-ignored work. The import skips common untracked runtime outputs and symlinks pointing outside the workspace.
 - Imported conversations remain available when their working directory is unavailable. Existing workspace copies created by older Astra versions remain usable and are reused on reimport.
+- Older Astra sessions without a linked MOI account appear as **Unclaimed** (待认领) under **Import Astra history** (导入 Astra 历史). Select sessions and confirm the import to link them to your current account.
 - Plugin diagnostics check skills, MCP, Hooks, Apps, and built-in alternatives individually.
 
 ### MCP configuration
@@ -90,28 +98,9 @@ The following comparison was checked against local Codex CLI `0.171.0-alpha.13.2
 - Build, back up, install, verify the running version, and roll back on failure with one command.
 - Settings shows the app version and build commit so you can identify an older installation.
 
-## Runtime requirements
-
-- macOS. Installation and acceptance testing currently use Apple Silicon (arm64).
-- Node.js 26, pnpm 11, and the Xcode Command Line Tools to build from source.
-- Git.
-- An executable Astra CLI 0.2.15 or later and a working model account or provider configuration.
-
-For hosted MOI, use the Astra or MOI installer provided by your deployment and check the version with `astra --version`. The desktop app runs `astra login` and loads models after authorization. You can also run `astra login` in a terminal and refresh the status under **Settings → Connection** (设置 → 连接). On an existing installation, check for updates with `astra update check`. See the [MOI CLI installation instructions](https://github.com/matrixorigin/moi-cli#requirements-and-installation).
-
-The desktop app and terminal share local credentials and both offer sign-in. Switching accounts or signing out in either one affects the other. One-click sign-in runs `astra login` directly without requesting a deployment URL or a separate CLI upgrade. The app keeps the account-generation check when the CLI supports `--expected-auth-generation`. With other compatible versions, it omits the optional argument and uses the existing CLI sign-in and execution flow.
-
-Astra sessions that were never linked to a MOI account before an upgrade appear as **Unclaimed** (待认领) under **Import Astra history** (导入 Astra 历史). Choose the sessions and confirm the import to link them to your current account. First sign-in leaves unclaimed history available for you to review.
-
-The app searches for the CLI automatically. If the CLI is missing or too old, **Settings → Connection** (设置 → 连接) shows setup guidance. You can also specify the executable explicitly.
-
-```sh
-export ASTRA_DESKTOP_BIN=/absolute/path/to/astra
-```
-
 ## Local development
 
-Install dependencies and check the Electron runtime.
+Building from source requires macOS, Git, Node.js 26, pnpm 11, and the Xcode Command Line Tools. Install dependencies and check the Electron runtime.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -126,7 +115,7 @@ pnpm dev
 
 `electron-vite` builds the Electron app. The preload exposes a limited IPC API to the React renderer. The main process handles the Astra CLI, files, Git, MCP, automation, and local data.
 
-The CLI's stdio responses determine session binding and task results. The desktop app stores the local conversation view, workspace state, and file interaction state. Main-process communication, conversation persistence, and IPC live in `src/main/turn-execution.ts`, `src/main/conversation-persistence.ts`, and `src/main/desktop-ipc.ts`, respectively.
+The CLI's stdio responses determine session binding and task results. The desktop app stores the local conversation view, workspace state, and file interaction state. See [turn execution](src/main/turn-execution.ts), [conversation persistence](src/main/conversation-persistence.ts), and [desktop IPC](src/main/desktop-ipc.ts) for the entry points. The desktop app uses the CLI's `--expected-auth-generation` check when available.
 
 ## Checks and tests
 
@@ -198,7 +187,9 @@ The standard `pnpm dist` builds Intel and Apple Silicon DMGs and generates the r
 
 ### Distribution and updates
 
-Once the repository publishes a complete Latest Release, installed builds with an update feed check at startup and hourly. When an update is available, an **Upgrade** notice (升级) appears in the lower-left corner. Click and confirm to download, verify, install, and restart. For older builds, install a recent DMG manually to enable updates. After that, follow the [release process](docs/RELEASE.md#github-发布与自动更新) to publish automatically when a version bump is merged into the default branch. Publishing requires a version bump.
+Builds with a GitHub Releases update feed check at startup and hourly. Open **Upgrade** (升级) in the lower-left corner and choose **Update and restart** (更新并重启) to download, verify, and install the new version. To enable updates on an older build without a feed, install the latest DMG manually.
+
+For maintainers, merging a version bump to `main` starts the [GitHub release workflow](docs/RELEASE.md#github-发布与自动更新).
 
 ## Configuration and data security
 
@@ -224,11 +215,8 @@ docs/          Release and maintenance documentation
 
 ## Version management
 
-Source and collaboration repository is [matrixorigin/astra-desktop](https://github.com/matrixorigin/astra-desktop).
+Prepare a version bump using the [release guide](docs/RELEASE.md#版本自动递增). Before publishing an installer, check the source, test evidence, and release artifacts for credentials or private data, and verify the signing and distribution licenses.
 
-1. Create or reuse an issue, then start a feature branch and a separate worktree from the latest `main`.
-2. Implement and test the change, including testing the running interface for UI changes.
-3. Push the branch, open a PR, and merge after checks pass.
-4. Build the release manifest and installer from the merged commit.
+## Feedback and contributions
 
-Before publishing an installer, check the source, test evidence, and release artifacts for credentials or private data, and verify the signing and distribution licenses.
+Search existing issues before [reporting a bug or suggesting an improvement](https://github.com/matrixorigin/astra-desktop/issues/new/choose). Include your app version, environment, reproduction steps, and redacted screenshots or logs where available. See [CONTRIBUTING.md](CONTRIBUTING.md) for the pull request workflow.
