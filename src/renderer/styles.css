@@ -1281,8 +1281,9 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
   .composer-area { padding: 8px 12px 10px; }
   .composer { padding: 10px; }
   .composer-context { display: none; }
+  .composer-toolbar { flex-direction: column; align-items: stretch; gap: 8px; }
   .composer-tools { flex: 0 0 auto; }
-  .composer-controls { flex: 1; min-width: 0; gap: 4px; }
+  .composer-controls { flex: 0 0 auto; min-width: 0; gap: 4px; }
   .permission-select { width: 92px; }
   .model-select { width: 116px; }
   .queued-message { margin-left: 0; }

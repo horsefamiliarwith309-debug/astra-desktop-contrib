@@ -911,6 +911,8 @@ export interface DesktopSnapshot {
   update?: UpdateSnapshot
   runningConversationIds: string[]
   quietConversationIds?: string[]
+  unclaimedConversationCount?: number
+  reconnectingConversations?: Array<{ conversationId: string; attempt: number; maxAttempts: number }>
   revision?: number
   approvals: Approval[]
   notifications: DesktopNotificationSnapshot

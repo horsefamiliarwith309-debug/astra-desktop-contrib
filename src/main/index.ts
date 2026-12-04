@@ -1,13 +1,16 @@
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, protocol, shell } from 'electron'
 import electronUpdater from 'electron-updater'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
 import { access, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { UpdateService } from './update-service'
+import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { AppCloseGuard } from './app-close-guard'
 import { describeTurnError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
+import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnect } from './turn-reconnect'
 import { countRunningTasks, pauseRunningTurns } from './turn-shutdown'
 import { cliError, findExecutable, loginAstra, logoutMoi, moiCliArgs, moiDeploymentUrl, readAuth, readModels, readSupportedVersion, refreshCredentials, runCli, startThreadWithAuthRecovery, supportsMoiCliGeneration } from './cli'
 import { DesktopStore } from './store'
@@ -111,6 +114,10 @@ protocol.registerSchemesAsPrivileged([{
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
 }])
 
+const userDataPath = desktopUserDataPath(app.getPath('appData'), app.getPath('userData'),
+  app.commandLine.hasSwitch('user-data-dir'))
+mkdirSync(userDataPath, { recursive: true, mode: 0o700 })
+app.setPath('userData', userDataPath)
 const store = new DesktopStore()
 let memoryStore: WorkspaceMemoryStore | null = null
 let conversationSearchInitialized = false
@@ -169,6 +176,8 @@ interface ActiveTurn {
   scheduledRunId?: string
 }
 const activeTurns = new Map<string, ActiveTurn>()
+const reconnectingTurns = new Map<string, number>()
+const recoveryOperations = new Set<ActiveTurn>()
 const workOperations = new Set<string>()
 const workProcesses = new Map<string, ChildProcessWithoutNullStreams>()
 const startingTurnBaselines = new Map<string, WorkspaceTreeSnapshot>()
@@ -327,6 +336,7 @@ async function snapshot(publish = false): Promise<DesktopSnapshot> {
     models,
     workspaces: orderWorkspaces(data.workspaces),
     conversations: snapshotConversations(conversations, activeConversationId),
+    unclaimedConversationCount: auth.session ? data.conversations.filter((item) => !item.moiOwner && item.source !== 'codex').length : 0,
     subagents: snapshotConversations(data.subagents.filter((conversation) => Boolean(conversation.parentId && visibleIds.has(conversation.parentId))), activeConversationId,
       (conversation) => Boolean(activeConversationId && conversation.parentId === activeConversationId)),
     works: data.works.filter((work) => work.moiOwner === moiOwner(auth.session)),
@@ -335,6 +345,8 @@ async function snapshot(publish = false): Promise<DesktopSnapshot> {
     update: updateService?.snapshot(),
     voice: voiceInputService?.snapshot() || { status: 'idle', locale: 'zh-CN', elapsedMs: 0 },
     runningConversationIds: runningConversationIds().filter((id) => visibleIds.has(id)),
+    reconnectingConversations: [...reconnectingTurns].filter(([id]) => visibleIds.has(id))
+      .map(([conversationId, attempt]) => ({ conversationId, attempt, maxAttempts: MAX_RECONNECT_ATTEMPTS })),
     quietConversationIds: [...activeTurns.values()].filter((turn) => turn.quiet && visibleIds.has(turn.conversationId))
       .map((turn) => turn.conversationId),
     approvals: [...approvals.values()].map(({ approval }) => approval).filter((approval) => visibleIds.has(approval.conversationId)),
@@ -875,7 +887,7 @@ async function bindConversation(
     (method, params) => handleNotification(conversation.id, current, method, params),
     async (error) => {
       if (activeTurns.get(conversation.id)?.process === current) {
-        await failTurn(conversation.id, error?.message ?? 'Astra CLI 连接中断，未收到任务结果。', { connectionLost: true })
+        beginTurnReconnect(conversation, current, error?.message || 'Astra CLI 连接中断，未收到任务结果。')
       }
     },
     trackTurnSettlement,
@@ -1097,6 +1109,19 @@ async function handleNotification(conversationId: string, current: AstraProcess,
   if (!conversation) return
   const active = activeTurns.get(conversationId)
   if (!active || active.process !== current) return
+  const failureText = String((params.error as { message?: string } | undefined)?.message || params.message || '')
+  if (!interruptedTurns.has(conversationId) && isTransientConnectionError(failureText)) {
+    if (method === 'turn/completed' && params.status !== 'completed') {
+      beginTurnReconnect(conversation, current, failureText)
+      return
+    }
+    if (method === 'error') {
+      reconnectingTurns.set(conversationId, 1)
+      void broadcast()
+      return
+    }
+  }
+  if (!recoveryOperations.has(active) && method !== 'warning') reconnectingTurns.delete(conversationId)
   const resumedOutput = active.quiet
   active.lastActivityAt = Date.now()
   active.quiet = false
@@ -1258,6 +1283,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       stopSubagentPolling(conversationId)
       await stopProcessInstance(current)
       activeTurns.delete(conversationId)
+      reconnectingTurns.delete(conversationId)
       interruptedTurns.delete(conversationId)
       clearApprovals(conversationId)
       setRunning()
@@ -1309,6 +1335,7 @@ async function failTurn(
   try {
     const interrupted = interruptedTurns.delete(conversationId)
     activeTurns.delete(conversationId)
+    reconnectingTurns.delete(conversationId)
     clearApprovals(conversationId)
     stopSubagentPolling(conversationId)
     await failRunningSubagents(conversationId, text, 'stopped')
@@ -1351,6 +1378,80 @@ async function failTurn(
   } finally {
     if (active) await disposeWorkspaceTree(active.changeBaseline).catch(() => undefined)
   }
+}
+
+function beginTurnReconnect(conversation: Conversation, current: AstraProcess, reason: string): void {
+  const active = activeTurns.get(conversation.id)
+  if (!active || active.process !== current || recoveryOperations.has(active)) return
+  if (interruptedTurns.has(conversation.id)) {
+    void failTurn(conversation.id, 'Task stopped.')
+    return
+  }
+  const revision = authRevision
+  recoveryOperations.add(active)
+  const response = [...conversation.messages].reverse().find((item) => item.role === 'assistant')
+  if (response) response.status = 'streaming'
+  const alive = () => activeTurns.get(conversation.id) === active && authRevision === revision
+    && !interruptedTurns.has(conversation.id)
+  const recovery = observeWithReconnect({
+    alive,
+    progress: async (attempt) => {
+      if (attempt === null) reconnectingTurns.delete(conversation.id)
+      else reconnectingTurns.set(conversation.id, attempt)
+      await broadcast()
+    },
+    probe: async () => {
+      const { session } = await requireRuntimeAuth(revision)
+      const { stdout } = await runCli(executable, [...moiCliArgs(session), 'session', 'show', active.threadId,
+        '--execution', '--transcript', '--run-events'], workspaceForConversation(conversation).path, 10_000)
+        .catch((error) => { throw cliError(error) })
+      await requireRuntimeAuth(revision)
+      const inspection = parseAstraSessionInspection(JSON.parse(stdout))
+      const since = Date.parse(conversation.messages.find((item) => item.role === 'assistant' && item.status === 'streaming')?.createdAt || '')
+      const run = active.runId ? inspection.runs.find((item) => item.runId === active.runId)
+        : inspection.runs.filter((item) => item.depth === 0 && item.createdAt && Date.parse(item.createdAt) >= since)
+          .sort((a, b) => Date.parse(b.createdAt!) - Date.parse(a.createdAt!))[0]
+      if (!run) throw new Error('网络连接恢复时尚未找到原任务，请等待服务端同步。')
+      active.runId = run.runId
+      const completed = /^(completed|succeeded|finished)$/i.test(run.status)
+      const failed = /^(failed|cancelled|canceled|interrupted|stopped)$/i.test(run.status)
+      return { done: completed || failed, completed, failed, messages: messagesForRun(inspection, run.runId) }
+    },
+    accept: async (observation) => {
+      const message = [...conversation.messages].reverse().find((item) => item.role === 'assistant' && item.status === 'streaming')
+      if (message) {
+        const assistants = observation.messages.filter((item) => item.role === 'assistant')
+        const text = assistants.map((item) => item.text).filter(Boolean).join('\n\n')
+        if (text.length >= message.text.length) message.text = text
+        const canonicalTools = assistants.flatMap((item) => item.tools)
+        if (canonicalTools.length) message.tools = canonicalTools
+      }
+      active.lastActivityAt = Date.now()
+      active.quiet = false
+      if (observation.done) {
+        await handleNotification(conversation.id, current, 'turn/completed', {
+          turn: { id: active.turnId }, status: observation.completed ? 'completed' : 'failed',
+          ...(observation.failed ? { error: { message: '服务端确认原任务已结束且未成功，请检查任务记录后继续。' } } : {}),
+        })
+      } else {
+        await conversationPersistence.save(conversation)
+        await broadcast()
+      }
+    },
+  }).catch(async (error) => {
+    if (!alive()) return
+    await failTurn(conversation.id, `Astra task failed. 无法恢复原任务连接（最多重连 ${MAX_RECONNECT_ATTEMPTS} 次）：${errorText(error)}\n${reason}`, { connectionLost: true })
+    await stopProcessInstance(current)
+  }).finally(async () => {
+    if (activeTurns.get(conversation.id) === active && authRevision !== revision) {
+      await failTurn(conversation.id, 'MOI 会话已变更，原任务的连接恢复已停止。请回到原账号检查任务结果。', { connectionLost: true })
+      await stopProcessInstance(current)
+    }
+    recoveryOperations.delete(active)
+    if (activeTurns.get(conversation.id) === active || !activeTurns.has(conversation.id)) reconnectingTurns.delete(conversation.id)
+    void broadcast()
+  })
+  trackTurnSettlement(recovery)
 }
 
 const turnStallWatchdog = setInterval(() => {
@@ -1793,6 +1894,17 @@ async function interruptConversation(conversationId: string): Promise<void> {
     if (startingTurns.has(conversationId)) throw new Error('目标对话正在启动，请稍后取消。')
     return
   }
+  if (recoveryOperations.has(active)) {
+    const revision = authRevision
+    const { session } = await requireRuntimeAuth(revision)
+    await runCli(executable, [...moiCliArgs(session), 'session', 'cancel', active.threadId], store.getCurrent().workspaces.find((item) => item.id === active.workspaceId)?.path, 10_000)
+    await requireRuntimeAuth(revision)
+    if (activeTurns.get(conversationId) !== active) return
+    interruptedTurns.add(conversationId)
+    await failTurn(conversationId, 'Task stopped.')
+    await stopProcessInstance(active.process)
+    return
+  }
   interruptedTurns.add(conversationId)
   try {
     await active.process.request('turn/interrupt', { threadId: active.threadId, turnId: active.turnId })
@@ -1803,6 +1915,7 @@ async function interruptConversation(conversationId: string): Promise<void> {
 }
 
 async function interruptTurnForQuit(active: ActiveTurn): Promise<void> {
+  if (recoveryOperations.has(active)) return interruptConversation(active.conversationId)
   interruptedTurns.add(active.conversationId)
   try {
     await active.process.request('turn/interrupt', {
@@ -2495,6 +2608,7 @@ async function updateConversationModel(target: ConversationTarget, patch: Partia
   const reasoningEffort = patch.reasoningEffort ?? (model === current.model ? current.reasoningEffort : undefined)
   if (reasoningEffort && !available.reasoningEfforts.includes(reasoningEffort)) throw new Error('模型不支持这个推理强度。')
   conversation.modelSelection = { model, reasoningEffort }
+  conversation.model = model
   if (model !== current.model) applyModelContextChange(conversation, available)
   await store.save()
   await broadcast()
@@ -2605,7 +2719,7 @@ async function updateConversationMetadata(ids: string[], input: ConversationMeta
   }
   if (patch.archivedAt) {
     for (const conversation of targets) {
-      if (conversation) await conversationPersistence.save(conversation)
+      if (conversation && !conversation.snapshotReadError) await conversationPersistence.save(conversation)
     }
   }
   for (const taskId of interruptedTaskIds) {
@@ -2626,18 +2740,18 @@ async function updateConversationMetadata(ids: string[], input: ConversationMeta
   await broadcast()
 }
 
-async function removeSubagentsForParents(parentIds: ReadonlySet<string>): Promise<void> {
+function removeSubagentsForParents(parentIds: ReadonlySet<string>): string[] {
   const data = store.getCurrent()
   const removed = data.subagents.filter((item) => item.parentId && parentIds.has(item.parentId))
-  if (removed.length === 0) return
+  if (removed.length === 0) return []
   data.subagents = data.subagents.filter((item) => !removed.includes(item))
+  const files: string[] = []
   for (const subagent of removed) {
     conversationPersistence.forget(subagent.id)
     if (!subagent.sourcePath || !isAstraConversationPath(subagent.sourcePath)) continue
-    await unlink(subagent.sourcePath).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-    })
+    files.push(subagent.sourcePath)
   }
+  return files
 }
 
 async function deleteConversations(ids: string[]): Promise<void> {
@@ -2651,7 +2765,7 @@ async function deleteConversations(ids: string[]): Promise<void> {
   const idSet = new Set(uniqueIds)
   const targets = data.conversations.filter((conversation) => idSet.has(conversation.id))
   if (targets.length === 0) return
-  await removeSubagentsForParents(idSet)
+  const subagentPaths = removeSubagentsForParents(idSet)
   data.deletedConversationIds = [...new Set([...data.deletedConversationIds, ...targets.map((conversation) => conversation.id)])]
   data.conversations = data.conversations.filter((conversation) => !idSet.has(conversation.id))
   data.collaborationTasks = data.collaborationTasks.filter((task) => !idSet.has(task.originConversationId) && !idSet.has(task.targetConversationId))
@@ -2669,14 +2783,18 @@ async function deleteConversations(ids: string[]): Promise<void> {
       conversation.workspaceId === data.settings.activeWorkspaceId && !conversation.archivedAt
     ))?.id || null
   }
-  const snapshotPaths = new Set(targets.flatMap((conversation) => [conversation.sourcePath, conversation.astraSnapshotPath].filter((value): value is string => Boolean(value))))
+  // Commit tombstones before cleanup: an unreadable file must not resurrect a deleted chat on restart.
+  await store.save()
+  await broadcast()
+  const cleanupError = (error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') console.warn('会话记录已删除，部分本地缓存未能清理：', error)
+  }
+  const snapshotPaths = new Set([...subagentPaths, ...targets.flatMap((conversation) => [conversation.sourcePath, conversation.astraSnapshotPath].filter((value): value is string => Boolean(value)))])
   for (const snapshotPath of snapshotPaths) {
     if (!isAstraConversationPath(snapshotPath) && !isCodexImportConversationPath(snapshotPath)) continue
-    await unlink(snapshotPath).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-    })
+    await unlink(snapshotPath).catch(cleanupError)
   }
-  await Promise.all(targets.flatMap((conversation) => conversation.checkpoints || []).map((checkpoint) => removeTaskCheckpointData(checkpoint)))
+  await Promise.all(targets.flatMap((conversation) => conversation.checkpoints || []).map((checkpoint) => removeTaskCheckpointData(checkpoint).catch(cleanupError)))
   const referencedAttachments = new Set(data.conversations.flatMap((conversation) => (
     conversation.messages.flatMap((message) => message.attachments?.map((attachment) => attachment.path) || [])
   )))
@@ -2685,12 +2803,8 @@ async function deleteConversations(ids: string[]): Promise<void> {
   )))
   for (const attachmentPath of attachmentPaths) {
     if (referencedAttachments.has(attachmentPath) || !isAttachmentPath(attachmentPath)) continue
-    await unlink(attachmentPath).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-    })
+    await unlink(attachmentPath).catch(cleanupError)
   }
-  await store.save()
-  await broadcast()
 }
 
 async function startSideTask(id: string): Promise<Conversation> {
@@ -3134,7 +3248,7 @@ function desktopCommands(): DesktopCommands {
           installation.sha512,
           installation.signing,
           path.join(app.getPath('userData'), 'update-install-error.log'),
-          ...process.argv.slice(1),
+          ...updateLaunchArgs(process.argv.slice(1), app.getPath('userData')),
         ], {
           detached: true,
           stdio: ['ignore', 'ignore', 'inherit', 'ipc'],

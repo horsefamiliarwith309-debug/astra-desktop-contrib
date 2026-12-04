@@ -244,6 +244,7 @@ function SubagentStep({
 function RunSteps({
   steps,
   streaming,
+  status,
   subagents,
   onOpenLink,
   baseDirectory,
@@ -251,6 +252,7 @@ function RunSteps({
 }: {
   steps: NonNullable<ChatMessage['steps']>
   streaming: boolean
+  status: ChatMessage['status']
   subagents?: Conversation[]
   onOpenLink: (href: string) => void
   baseDirectory?: string
@@ -272,7 +274,8 @@ function RunSteps({
   if (steps.length === 0) return null
   const completed = steps.filter((step) => step.status === 'completed').length
   const failed = steps.filter((step) => step.status === 'failed').length
-  const running = steps.some((step) => step.status === 'running')
+  const running = streaming
+  const unsuccessful = status === 'failed' || status === 'interrupted'
   const startedAt = Math.min(...steps.map((step) => new Date(step.startedAt).getTime()))
   const endedAt = streaming ? now : Math.max(...steps.map((step) => new Date(step.completedAt || step.startedAt).getTime()))
   const editedFiles = new Set(steps.filter((step) => step.kind === 'edit' && step.status === 'completed').map((step) => step.detail || step.id)).size
@@ -282,8 +285,8 @@ function RunSteps({
     <div className={`run-steps ${streaming ? 'is-running' : ''}`}>
       <button className="run-steps-header" type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
         <span className="run-steps-chevron">{expanded ? <DownOutlined /> : <RightOutlined />}</span>
-        {running ? <LoadingOutlined className="run-steps-spinner" spin /> : failed > 0 ? <CloseCircleFilled className="run-steps-failed" /> : <CheckCircleFilled className="run-steps-done" />}
-        <strong>{running ? `正在执行 · ${formatDuration(endedAt - startedAt)}` : failed > 0 ? `执行结束 · ${failed} 个步骤失败` : `执行完成 · ${formatDuration(endedAt - startedAt)}`}</strong>
+        {running ? <LoadingOutlined className="run-steps-spinner" spin /> : unsuccessful || failed > 0 ? <CloseCircleFilled className="run-steps-failed" /> : <CheckCircleFilled className="run-steps-done" />}
+        <strong>{running ? `正在执行 · ${formatDuration(endedAt - startedAt)}` : unsuccessful ? status === 'failed' ? '任务失败' : '任务已停止' : failed > 0 ? `执行结束 · ${failed} 个步骤失败` : `执行完成 · ${formatDuration(endedAt - startedAt)}`}</strong>
         <span className="run-steps-count">步骤 {completed}/{steps.length}</span>
       </button>
       {expanded && (
@@ -485,7 +488,7 @@ export function MessageView({
       <div className="assistant-body">
         <div className="assistant-name">{agentName || 'Astra'}</div>
         {message.steps && message.steps.length > 0 ? (
-          <RunSteps steps={message.steps} streaming={message.status === 'streaming'} subagents={subagents} onOpenLink={onOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
+          <RunSteps steps={message.steps} streaming={message.status === 'streaming'} status={message.status} subagents={subagents} onOpenLink={onOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
         ) : message.tools.length > 0 && (
           <ToolList tools={message.tools} streaming={message.status === 'streaming'} />
         )}

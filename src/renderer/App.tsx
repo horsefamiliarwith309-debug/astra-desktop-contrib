@@ -174,7 +174,7 @@ async function readAttachment(file: File): Promise<FileAttachmentInput> {
 
 type WorkspaceAction = 'pin' | 'rename' | 'appearance' | 'open' | 'archive' | 'remove'
 
-const WORKSPACE_CONVERSATION_PREVIEW_COUNT = 5
+const WORKSPACE_CONVERSATION_PREVIEW_COUNT = 15
 
 type SidebarDisplayGroup = {
   key: string
@@ -286,7 +286,7 @@ function Sidebar({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [openWorkspaceMenuId, setOpenWorkspaceMenuId] = useState<string | null>(null)
   const [collapsedWorkspaceIds, setCollapsedWorkspaceIds] = useState<Set<string>>(new Set())
-  const [expandedWorkspaceIds, setExpandedWorkspaceIds] = useState<Set<string>>(new Set())
+  const [workspacePageSizes, setWorkspacePageSizes] = useState<Record<string, number>>({})
   const [recentCollapsed, setRecentCollapsed] = useState(false)
   const [searchIds, setSearchIds] = useState<Set<string> | null>(null)
   useEffect(() => {
@@ -330,7 +330,8 @@ function Sidebar({
       ...snapshot.workspaces.map((workspace) => {
         const allItems = buildWorkspaceConversationItems(conversations, workspace.id)
         const collapsed = !batchMode && collapsedWorkspaceIds.has(workspace.id)
-        const showAll = batchMode || expandedWorkspaceIds.has(workspace.id)
+        const visibleCount = workspacePageSizes[workspace.id] || WORKSPACE_CONVERSATION_PREVIEW_COUNT
+        const showAll = batchMode || visibleCount >= allItems.length
         return {
           key: `workspace:${workspace.id}`,
           label: workspace.name,
@@ -338,7 +339,7 @@ function Sidebar({
           totalItems: allItems.length,
           collapsed,
           showAll,
-          items: collapsed ? [] : showAll ? allItems : allItems.slice(0, WORKSPACE_CONVERSATION_PREVIEW_COUNT),
+          items: collapsed ? [] : showAll ? allItems : allItems.slice(0, visibleCount),
         }
       }),
       ...(recentItems.length > 0 ? [recentGroup] : []),
@@ -347,6 +348,11 @@ function Sidebar({
   const displayedIds = displayGroups.flatMap((group) => group.items.map((conversation) => conversation.id))
   const selected = new Set(selectedIds)
   const workspaceNames = new Map(snapshot.workspaces.map((workspace) => [workspace.id, workspace.name]))
+  const restoreMenuFocus = (selector: string) => {
+    window.requestAnimationFrame(() => {
+      if (document.activeElement === document.body) document.querySelector<HTMLButtonElement>(selector)?.focus()
+    })
+  }
   const toggleSelection = (id: string) => {
     onSelectionChange(selected.has(id) ? selectedIds.filter((item) => item !== id) : [...selectedIds, id])
   }
@@ -394,22 +400,11 @@ function Sidebar({
       { key: 'archive', label: '归档工作区内会话', icon: <InboxOutlined />, disabled: running || !hasActiveConversations },
       { key: 'remove', label: '移除工作区', icon: <DeleteOutlined />, danger: true, disabled: running || snapshot.workspaces.length <= 1 },
     ]
-    return (
-      <Dropdown
-        open={openWorkspaceMenuId === workspace.id}
-        onOpenChange={(open) => setOpenWorkspaceMenuId(open ? workspace.id : null)}
-        trigger={['contextMenu']}
-        placement="bottomLeft"
-        classNames={{ root: `workspace-menu-overlay workspace-menu-${workspace.id}` }}
-        menu={{ items: menuItems, onClick: ({ key }) => {
-          setOpenWorkspaceMenuId(null)
-          onWorkspaceAction(workspace, key as WorkspaceAction)
-        } }}
-      >
+    const header = (
         <div
           className={`workspace-group-header ${active ? 'active' : ''} ${openWorkspaceMenuId === workspace.id ? 'menu-open' : ''}`}
           data-workspace-id={workspace.id}
-          onContextMenu={(event) => { event.preventDefault(); setOpenWorkspaceMenuId(workspace.id) }}
+          onContextMenu={(event) => { event.preventDefault(); setOpenMenuId(null); setOpenWorkspaceMenuId(workspace.id) }}
         >
           <Tooltip title={<span><strong>{workspace.name}</strong><br />{unavailable ? '目录不可用 · ' : ''}{workspace.path}</span>}>
             <Button
@@ -421,7 +416,7 @@ function Sidebar({
               onKeyDown={(event) => {
                 if (event.shiftKey && event.key === 'F10') {
                   event.preventDefault()
-                  setOpenWorkspaceMenuId(workspace.id)
+                  setOpenMenuId(null); setOpenWorkspaceMenuId(workspace.id)
                 }
               }}
               className="workspace-group-select"
@@ -441,7 +436,7 @@ function Sidebar({
             aria-haspopup="menu"
             aria-expanded={openWorkspaceMenuId === workspace.id}
             className="workspace-group-menu-button"
-            onClick={() => setOpenWorkspaceMenuId(workspace.id)}
+            onClick={() => { setOpenMenuId(null); setOpenWorkspaceMenuId(workspace.id) }}
           />
           <Button
             type="text"
@@ -450,9 +445,25 @@ function Sidebar({
             aria-label={`${collapsed ? '展开' : '收起'}工作区 ${workspace.name}`}
             aria-expanded={!collapsed}
             className="workspace-group-toggle"
-            onClick={() => toggleWorkspaceSet(setCollapsedWorkspaceIds, workspace.id)}
+            onClick={() => { toggleWorkspaceSet(setCollapsedWorkspaceIds, workspace.id); setWorkspacePageSizes((current) => ({ ...current, [workspace.id]: WORKSPACE_CONVERSATION_PREVIEW_COUNT })) }}
           />
         </div>
+    )
+    if (openWorkspaceMenuId !== workspace.id) return header
+    return (
+      <Dropdown
+        autoFocus
+        open={openWorkspaceMenuId === workspace.id}
+        onOpenChange={(open) => { if (open) setOpenMenuId(null); else restoreMenuFocus(`[data-workspace-id="${CSS.escape(workspace.id)}"] .workspace-group-menu-button`); setOpenWorkspaceMenuId((current) => open ? workspace.id : current === workspace.id ? null : current) }}
+        trigger={['contextMenu']}
+        placement="bottomLeft"
+        classNames={{ root: `workspace-menu-overlay workspace-menu-${workspace.id}` }}
+        menu={{ items: menuItems, onClick: ({ key }) => {
+          setOpenWorkspaceMenuId(null)
+          onWorkspaceAction(workspace, key as WorkspaceAction)
+        } }}
+      >
+        {header}
       </Dropdown>
     )
   }
@@ -528,8 +539,9 @@ function Sidebar({
               </h2>
             ) : <h2>{group.label}</h2>}
             {group.items.map((conversation) => {
+              const menuId = `${group.key}:${conversation.id}`
               const isRunning = snapshot.runningConversationIds.includes(conversation.id)
-              const rowClassName = `conversation-item ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === conversation.id ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
+              const rowClassName = `conversation-item ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === menuId ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
               const menuItems: MenuProps['items'] = [
                 { key: 'rename', label: '重命名', icon: <EditOutlined /> },
                 { key: 'batch', label: batchMode ? '退出批量操作' : '批量操作', icon: <CheckSquareOutlined /> },
@@ -552,8 +564,8 @@ function Sidebar({
                 { type: 'divider' },
                 conversation.archivedAt
                   ? { key: 'restore-main', label: '恢复归档', icon: <RollbackOutlined /> }
-                  : { key: 'archive', label: '归档', icon: <InboxOutlined />, disabled: isRunning },
-                { key: 'delete', label: '永久删除', icon: <DeleteOutlined />, danger: true, disabled: isRunning },
+                  : { key: 'archive', label: isRunning ? '归档（请先停止任务）' : '归档', icon: <InboxOutlined />, disabled: isRunning },
+                { key: 'delete', label: isRunning ? '永久删除（请先停止任务）' : '永久删除', icon: <DeleteOutlined />, danger: true, disabled: isRunning },
               ]
               const content = (
                 <>
@@ -575,17 +587,20 @@ function Sidebar({
                   )}
                   </button>
                   {conversation.unread && <span className="conversation-unread-dot" aria-label="未读" />}
-                  {isRunning && <LoadingOutlined className="conversation-running" spin title="运行中" aria-label="运行中" />}
-                  {!batchMode && <Button type="text" size="small" icon={<MoreOutlined />} aria-label={`会话菜单 ${conversation.title}`} className="conversation-menu-button" onClick={(event) => { event.stopPropagation(); setOpenMenuId(conversation.id) }} />}
+                  {isRunning && <LoadingOutlined className="conversation-running" spin title={snapshot.reconnectingConversations?.some((item) => item.conversationId === conversation.id) ? '正在重连' : '运行中'} aria-label={snapshot.reconnectingConversations?.some((item) => item.conversationId === conversation.id) ? '正在重连' : '运行中'} />}
+                  {!batchMode && <Button type="text" size="small" icon={<MoreOutlined />} aria-label={`会话菜单 ${conversation.title}`} aria-haspopup="menu" aria-expanded={openMenuId === menuId} className="conversation-menu-button" onClick={(event) => { event.stopPropagation(); setOpenWorkspaceMenuId(null); setOpenMenuId(menuId) }} />}
                   <time>{timeLabel(conversation.updatedAt)}</time>
                 </>
               )
               if (batchMode) return <div key={conversation.id} className={rowClassName}>{content}</div>
+              const row = <div key={conversation.id} className={rowClassName} data-conversation-id={conversation.id} data-menu-id={menuId} onContextMenu={(event) => { event.preventDefault(); setOpenWorkspaceMenuId(null); setOpenMenuId(menuId) }}>{content}</div>
+              if (openMenuId !== menuId) return row
               return (
                 <Dropdown
                   key={conversation.id}
-                  open={openMenuId === conversation.id}
-                  onOpenChange={(open) => setOpenMenuId(open ? conversation.id : null)}
+                  autoFocus
+                  open={openMenuId === menuId}
+                  onOpenChange={(open) => { if (open) setOpenWorkspaceMenuId(null); else restoreMenuFocus(`[data-menu-id="${CSS.escape(menuId)}"] .conversation-menu-button`); setOpenMenuId((current) => open ? menuId : current === menuId ? null : current) }}
                   trigger={['contextMenu']}
                   classNames={{ root: 'conversation-menu-overlay' }}
                   menu={{ items: menuItems, onClick: ({ key }) => {
@@ -605,7 +620,7 @@ function Sidebar({
                     else if (key === 'delete') onDelete([conversation.id])
                   } }}
                 >
-                  <div className={rowClassName} onContextMenu={(event) => { event.preventDefault(); setOpenMenuId(conversation.id) }}>{content}</div>
+                  {row}
                 </Dropdown>
               )
             })}
@@ -613,9 +628,12 @@ function Sidebar({
               <div className="workspace-conversation-empty">暂无会话</div>
             )}
             {group.workspace && !group.collapsed && !batchMode && (group.totalItems || 0) > WORKSPACE_CONVERSATION_PREVIEW_COUNT && (
-              <button type="button" className="workspace-show-more" onClick={() => toggleWorkspaceSet(setExpandedWorkspaceIds, group.workspace!.id)}>
-                {group.showAll ? '收起' : `展开显示 (${(group.totalItems || 0) - group.items.length})`}
-              </button>
+              <Button type="text" className="workspace-show-more" onClick={() => setWorkspacePageSizes((current) => ({
+                ...current,
+                [group.workspace!.id]: group.showAll ? WORKSPACE_CONVERSATION_PREVIEW_COUNT : group.items.length + WORKSPACE_CONVERSATION_PREVIEW_COUNT,
+              }))}>
+                {group.showAll ? '收起到前 15 条' : `展示更多（还有 ${(group.totalItems || 0) - group.items.length} 条）`}
+              </Button>
             )}
           </section>
         ))}
@@ -1026,6 +1044,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   ))
   const queuedMessages = conversation?.messages.filter((message) => message.role === 'user' && message.status === 'queued') || []
   const running = snapshot?.runningConversationIds.includes(conversation?.id || '') || false
+  const reconnecting = snapshot?.reconnectingConversations?.find((item) => item.conversationId === conversation?.id)
   const approval = snapshot?.approvals.find((item) => item.conversationId === conversation?.id) || null
   const scheduledApproval = snapshot?.approvals.find((item) => item.scheduledRunId && (view !== 'chat' || item.conversationId !== conversation?.id)) || null
   const activeWorkspace = snapshot?.workspaces.find((item) => item.id === snapshot?.settings.activeWorkspaceId)
@@ -1291,7 +1310,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
   const deleteConversations = useCallback((ids: string[]) => {
     modal.confirm({
       title: `永久删除 ${ids.length} 个会话？`,
-      content: '只删除 Astra Desktop 内的记录、快照和未共享附件，并阻止再次导入；不会修改 Codex 或 Astra 来源数据。',
+      content: `将永久删除：${(snapshot?.conversations || []).filter((item) => ids.includes(item.id)).map((item) => item.title).join('、')}。只删除 Astra Desktop 内的记录、快照和未共享附件，并阻止再次导入；不会修改 Codex 或 Astra 来源数据。`,
       okText: '永久删除',
       cancelText: '取消',
       okButtonProps: { danger: true },
@@ -1301,7 +1320,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
         return execute(() => window.astraDesktop.deleteConversations(ids), `已永久删除 ${ids.length} 个会话`)
       },
     })
-  }, [execute, modal])
+  }, [execute, modal, snapshot?.conversations])
 
   const startSideTask = useCallback((id: string) => {
     void execute(async () => {
@@ -2186,6 +2205,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
           />
         )}
         {error && <Alert className="error-alert" type="error" showIcon closable={{ onClose: () => setError('') }} title="操作失败" description={error} />}
+        {Boolean(snapshot.unclaimedConversationCount) && (
+          <Alert className="readonly-alert" type="info" showIcon title={`发现 ${snapshot.unclaimedConversationCount} 个升级前的本地会话`}
+            description="原有记录仍保存在本机。请确认要恢复的会话并关联当前账号，即可继续查看和使用。"
+            action={<Button onClick={() => setAstraImportOpen(true)}>恢复历史会话</Button>} />
+        )}
         <AutomationBar
           state={automation}
           busy={automationBusy}
@@ -2251,7 +2275,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange }: WorkspaceAppProps) {
                 />
                 )
               })}
-              {running && !approval && snapshot.quietConversationIds?.includes(conversation.id) && (
+              {reconnecting && (
+                <Alert className="turn-reconnect-alert" type="info" showIcon icon={<LoadingOutlined spin />}
+                  title={`连接暂时中断，正在重连 ${reconnecting.attempt}/${reconnecting.maxAttempts}`}
+                  description="正在恢复原任务的状态与输出，不会重复发送你的指令。你也可以停止任务。" />
+              )}
+              {running && !reconnecting && !approval && snapshot.quietConversationIds?.includes(conversation.id) && (
                 <Alert type="info" showIcon title="Astra 暂时没有新输出，任务仍在运行。你可以继续等待，或手动停止任务。" />
               )}
               {approval && <ApprovalCard approval={approval} busy={approvalBusy} onRespond={(decision) => {
