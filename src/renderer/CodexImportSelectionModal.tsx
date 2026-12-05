@@ -1,20 +1,15 @@
 import { ui } from '@shared/ui-language'
-import { useEffect, useMemo, useState } from 'react'
-import { Button, Checkbox, Empty, Input, Modal } from 'antd'
-import type { CodexDetection, CodexImportOptions } from '@shared/types'
+import { useEffect, useState } from 'react'
+import { Button, Checkbox, Empty, Input, Modal, Tabs } from 'antd'
+import type { CodexDetection, CodexImportItem, CodexImportOptions, CodexResourceKey } from '@shared/types'
 
-type ResourceKey = 'automations' | 'memories' | 'skills' | 'mcpServers' | 'plugins'
-type Resources = NonNullable<CodexImportOptions['resources']>
+export type CodexImportSelection = Pick<CodexImportOptions,
+  'includeConversations' | 'includeWorkspaces' | 'includeWorkspaceSkills' | 'selectedWorkspaces' | 'selectedConversationIds' | 'resources' | 'selectedResources'>
 
-export type CodexImportSelection = Pick<CodexImportOptions, 'includeConversations' | 'includeWorkspaces' | 'selectedWorkspaces' | 'resources'>
-
-const resourceLabels: Array<{ key: ResourceKey; label: string; count: (detection: CodexDetection) => number }> = [
-  { key: 'automations', get label() { return ui("定时任务") }, count: (detection) => detection.automations },
-  { key: 'memories', get label() { return ui("记忆") }, count: (detection) => detection.memories },
-  { key: 'skills', label: 'Skill', count: (detection) => detection.skills },
-  { key: 'mcpServers', get label() { return ui("MCP 连接器") }, count: (detection) => detection.mcpServers },
-  { key: 'plugins', get label() { return ui("插件") }, count: (detection) => detection.plugins },
-]
+type Group = 'workspaces' | 'conversations' | CodexResourceKey
+const groups: Group[] = ['workspaces', 'conversations', 'skills', 'mcpServers', 'plugins', 'memories', 'automations']
+const resourceGroups: CodexResourceKey[] = ['skills', 'mcpServers', 'plugins', 'memories', 'automations']
+const PAGE_SIZE = 80
 
 export function CodexImportSelectionModal({ open, detection, initialSelection, onCancel, onConfirm }: {
   open: boolean
@@ -23,109 +18,134 @@ export function CodexImportSelectionModal({ open, detection, initialSelection, o
   onCancel: () => void
   onConfirm: (selection: CodexImportSelection) => void
 }) {
-  const [includeConversations, setIncludeConversations] = useState(true)
-  const [includeWorkspaces, setIncludeWorkspaces] = useState(true)
-  const [resources, setResources] = useState<Resources>({})
-  const [selectedWorkspaces, setSelectedWorkspaces] = useState<string[]>([])
+  const [active, setActive] = useState<Group>('workspaces')
+  const [chosen, setChosen] = useState<Partial<Record<Group, string[]>>>({})
+  const [includeWorkspaceSkills, setIncludeWorkspaceSkills] = useState(false)
   const [query, setQuery] = useState('')
-  const workspaceItems = detection.workspaceItems || []
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const labels: Record<Group, string> = {
+    workspaces: ui("工作区"),
+    conversations: ui("对话"),
+    skills: 'Skill',
+    mcpServers: ui("MCP 连接器"),
+    plugins: ui("插件"),
+    memories: ui("记忆"),
+    automations: ui("定时任务"),
+  }
 
   useEffect(() => {
     if (!open) return
-    setIncludeConversations(initialSelection?.includeConversations !== false)
-    setIncludeWorkspaces(initialSelection?.includeWorkspaces !== false)
-    setResources({
-      ...Object.fromEntries(resourceLabels.map(({ key }) => [key, true])),
-      ...initialSelection?.resources,
+    setChosen({
+      ...initialSelection?.selectedResources,
+      workspaces: initialSelection?.selectedWorkspaces,
+      conversations: initialSelection?.selectedConversationIds,
     })
-    setSelectedWorkspaces(initialSelection?.selectedWorkspaces ?? workspaceItems.map((workspace) => workspace.path))
+    setActive('workspaces')
+    setIncludeWorkspaceSkills(initialSelection?.includeWorkspaceSkills === true)
     setQuery('')
-  }, [open, detection, initialSelection])
+    setLimit(PAGE_SIZE)
+  }, [open, initialSelection])
 
-  const filteredWorkspaces = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase()
-    return normalized ? workspaceItems.filter((workspace) => `${workspace.name} ${workspace.path}`.toLocaleLowerCase().includes(normalized)) : workspaceItems
-  }, [query, workspaceItems])
-  const selected = new Set(selectedWorkspaces)
-  const hasWorkspaceSelection = includeConversations || includeWorkspaces
-  const hasResourceSelection = Object.values(resources).some(Boolean)
-  const valid = (hasWorkspaceSelection || hasResourceSelection) && (!hasWorkspaceSelection || selected.size > 0)
+  const projects = new Map(detection.workspaceItems.map((item) => [item.path, item.name]))
+  const items: Record<Group, CodexImportItem[]> = {
+    workspaces: detection.workspaceItems.map((item) => ({
+      id: item.path, label: item.name, detail: item.path,
+    })),
+    conversations: (detection.conversationItems || []).map((item) => ({
+      ...item, detail: projects.get(item.workspacePath) || item.workspacePath,
+    })),
+    skills: detection.resourceItems?.skills || [],
+    mcpServers: detection.resourceItems?.mcpServers || [],
+    plugins: detection.resourceItems?.plugins || [],
+    memories: detection.resourceItems?.memories || [],
+    automations: detection.resourceItems?.automations || [],
+  }
+  const selected = (group: Group) => {
+    const available = new Set(items[group].map((item) => item.id))
+    return (chosen[group] || []).filter((id) => available.has(id))
+  }
+  const selectedIds = new Set(selected(active))
+  const total = groups.reduce((sum, group) => sum + selected(group).length, 0)
+  const normalized = query.trim().toLocaleLowerCase()
+  const matches = items[active].filter((item) => [item.label, item.detail].some((value) => value?.toLocaleLowerCase().includes(normalized)))
+  const toggle = (id: string, checked: boolean) => {
+    if (checked) selectedIds.add(id)
+    else selectedIds.delete(id)
+    setChosen({ ...chosen, [active]: [...selectedIds] })
+  }
+  const confirm = () => {
+    const selectedWorkspaces = selected('workspaces')
+    const selectedConversationIds = selected('conversations')
+    const selectedResources = Object.fromEntries(resourceGroups.map((group) => [group, selected(group)])) as Record<CodexResourceKey, string[]>
+    onConfirm({
+      includeWorkspaces: Boolean(selectedWorkspaces.length),
+      includeWorkspaceSkills: includeWorkspaceSkills && selectedWorkspaces.length > 0,
+      includeConversations: Boolean(selectedConversationIds.length),
+      selectedWorkspaces,
+      selectedConversationIds,
+      resources: Object.fromEntries(resourceGroups.map((group) => [group, selectedResources[group].length > 0])),
+      selectedResources,
+    })
+  }
 
   return (
     <Modal
       wrapClassName="codex-import-selection-modal"
       title={ui("选择 Codex 导入内容")}
       open={open}
-      width={680}
-      okText={hasWorkspaceSelection ? ui`确认选择（${selected.size}）` : ui("确认选择")}
+      width={720}
+      okText={ui`确认选择（${total}）`}
       cancelText={ui("取消")}
-      okButtonProps={{ disabled: !valid }}
+      okButtonProps={{ disabled: !total }}
       onCancel={onCancel}
-      onOk={() => onConfirm({
-        includeConversations,
-        includeWorkspaces,
-        selectedWorkspaces: hasWorkspaceSelection ? selectedWorkspaces : [],
-        resources,
-      })}
+      onOk={confirm}
     >
-      <div className="codex-selection-resources">
-        <Checkbox
-          checked={includeConversations}
-          onChange={(event) => {
-            setIncludeConversations(event.target.checked)
-            if (event.target.checked) setIncludeWorkspaces(true)
-          }}
-        >{ui("对话（")}{detection.allowedConversations}）
-        </Checkbox>
-        <Checkbox checked={includeWorkspaces} disabled={includeConversations} onChange={(event) => setIncludeWorkspaces(event.target.checked)}>{ui("工作区（")}{detection.allowedWorkspaces}）
-        </Checkbox>
-        {resourceLabels.map(({ key, label, count }) => (
-          <Checkbox
-            key={key}
-            checked={resources[key] !== false}
-            onChange={(event) => setResources((current) => ({ ...current, [key]: event.target.checked }))}
-          >
-            {label}（{count(detection)}）
-          </Checkbox>
-        ))}
-      </div>
-
-      <section className="codex-selection-workspaces">
-        <div className="codex-selection-workspace-heading">
-          <strong>{ui("选择工作区")}</strong>
-          <span aria-live="polite">{ui("已选") + " "}{selected.size}{" " + ui("个 · 共") + " "}{workspaceItems.length}{" " + ui("个")}</span>
-        </div>
-        <div className="codex-selection-workspace-tools">
-          <Input.Search
-            aria-label={ui("搜索 Codex 工作区")}
-            placeholder={ui("搜索名称或路径")}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          <Button onClick={() => setSelectedWorkspaces(workspaceItems.map((workspace) => workspace.path))}>{ui("全选")}</Button>
-          <Button onClick={() => setSelectedWorkspaces([])}>{ui("清空")}</Button>
-        </div>
-        <div className="codex-selection-workspace-list">
-          {filteredWorkspaces.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={ui("没有匹配的工作区")} /> : filteredWorkspaces.map((workspace) => (
-            <Checkbox
-              key={workspace.path}
-              className="codex-selection-workspace-item"
-              checked={selected.has(workspace.path)}
-              disabled={!hasWorkspaceSelection}
-              onChange={(event) => setSelectedWorkspaces((current) => event.target.checked
-                ? [...new Set([...current, workspace.path])]
-                : current.filter((workspacePath) => workspacePath !== workspace.path))}
-            >
-              <span className="codex-selection-workspace-copy">
-                <span><strong>{workspace.name}</strong><small>{workspace.conversations}{" " + ui("条对话")}{workspace.available ? '' : ui(" · 目录不可用")}</small></span>
-                <code>{workspace.path}</code>
-              </span>
-            </Checkbox>
-          ))}
-        </div>
-        {!hasWorkspaceSelection && <div className="codex-selection-hint">{ui("当前只导入资源，不创建工作区或导入对话。")}</div>}
-        {hasWorkspaceSelection && selected.size === 0 && <div className="codex-selection-hint">{ui("至少选择一个工作区，或关闭对话与工作区。")}</div>}
-      </section>
+      <Tabs
+        activeKey={active}
+        onChange={(key) => { setActive(key as Group); setQuery(''); setLimit(PAGE_SIZE) }}
+        items={groups.map((key) => ({
+          key,
+          label: selected(key).length ? `${labels[key]} · ${selected(key).length}` : labels[key],
+          children: key === active ? (
+            <section className="codex-selection-workspaces">
+              <div className="codex-selection-workspace-tools">
+                <Input.Search
+                  aria-label={ui("搜索导入条目")}
+                  placeholder={ui("搜索导入条目")}
+                  value={query}
+                  onChange={(event) => { setQuery(event.target.value); setLimit(PAGE_SIZE) }}
+                />
+                <Button disabled={!matches.length} onClick={() => setChosen({
+                  ...chosen, [key]: [...new Set([...selectedIds, ...matches.map((item) => item.id)])],
+                })}>{ui("全选")}</Button>
+                <Button disabled={!selectedIds.size} onClick={() => setChosen({ ...chosen, [key]: [] })}>{ui("清空")}</Button>
+              </div>
+              <div className="codex-selection-workspace-heading">
+                <span aria-live="polite">{ui`已选 ${selectedIds.size} 项 · 共 ${items[key].length} 项`}</span>
+              </div>
+              <div className="codex-selection-workspace-list">
+                {matches.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={ui("没有匹配的导入条目")} /> : matches.slice(0, limit).map((item) => (
+                  <Checkbox key={item.id} className="codex-selection-workspace-item" checked={selectedIds.has(item.id)} onChange={(event) => toggle(item.id, event.target.checked)}>
+                    <span className="codex-selection-workspace-copy">
+                      <strong>{item.label}</strong>
+                      {item.detail && <small title={item.detail}>{item.detail}</small>}
+                    </span>
+                  </Checkbox>
+                ))}
+                {matches.length > limit && <Button type="link" onClick={() => setLimit((current) => current + PAGE_SIZE)}>{ui("展示更多")}</Button>}
+              </div>
+              {key === 'conversations' && <p className="codex-selection-hint">{ui("对话沿用轻量导入。会话所需的工作区会按需建立。")}</p>}
+              {key === 'skills' && <>
+                <p className="codex-selection-hint">{ui("导入选中的全局 Skill 及随附文件。同名的 Astra Skill 保留原版本。")}</p>
+                <Checkbox checked={includeWorkspaceSkills && selected('workspaces').length > 0} disabled={!selected('workspaces').length}
+                  onChange={(event) => setIncludeWorkspaceSkills(event.target.checked)}>
+                  {ui("同时导入所选独立工作区的项目 Skill")}
+                </Checkbox>
+              </>}
+            </section>
+          ) : null,
+        }))}
+      />
     </Modal>
   )
 }

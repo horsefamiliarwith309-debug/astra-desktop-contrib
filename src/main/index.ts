@@ -1703,6 +1703,7 @@ async function importCodex(options: CodexImportOptions = {}): Promise<CodexImpor
       const existingByWorkspace = new Map<string, Set<string>>()
       for (const memory of imported.memories || []) {
         if (typeof memory.threadId !== 'string' || typeof memory.memory !== 'string' || !memory.memory.trim()) continue
+        if (options.selectedResources?.memories && !options.selectedResources.memories.includes(memory.threadId)) continue
         const conversation = data.conversations.find((item) => item.id === `codex:${memory.threadId}`)
         if (!conversation) continue
         let existing = existingByWorkspace.get(conversation.workspaceId)
@@ -4108,6 +4109,10 @@ async function createWindow(): Promise<void> {
   await setupAutomation()
 }
 
+function checkForUpdatesInBackground(trigger: 'timer' | 'foreground' = 'timer'): void {
+  void updateService?.checkAutomatically(trigger).catch((error) => console.error('自动检查更新失败：', error))
+}
+
 if (!singleInstanceLock) {
   app.quit()
 } else {
@@ -4125,13 +4130,8 @@ if (!singleInstanceLock) {
     desktopIpc.register(desktopCommands())
     await setupFeatureServices()
     await createWindow()
-    const autoCheckUpdate = () => {
-      const service = updateService
-      if (!service || ['downloading', 'downloaded', 'installing'].includes(service.snapshot().phase)) return
-      void service.check().catch((error) => console.error('自动检查更新失败：', error))
-    }
-    autoCheckUpdate()
-    updateCheckTimer = setInterval(autoCheckUpdate, 60 * 60_000)
+    checkForUpdatesInBackground()
+    updateCheckTimer = setInterval(checkForUpdatesInBackground, 60_000)
     const updateFailurePath = path.join(app.getPath('userData'), 'update-install-error.log')
     try {
       await access(updateFailurePath)
@@ -4172,8 +4172,10 @@ if (!singleInstanceLock) {
     if (process.platform !== 'darwin') app.quit()
   })
   powerMonitor.on('resume', () => {
+    checkForUpdatesInBackground('foreground')
     void scheduledTaskService?.tick().catch((error) => console.error('Scheduled task catch-up failed:', errorText(error)))
   })
+  app.on('browser-window-focus', () => checkForUpdatesInBackground('foreground'))
   app.on('before-quit', (event) => {
     if (waitForAuthBeforeQuit(event) || closeGuard.handleClose(event)) return
     clearInterval(turnStallWatchdog)

@@ -46,25 +46,20 @@ export function UpdateSettings({ value, onCheck, updating, actionError, onUpdate
   }
 
   const updateError = actionError || value.restartError || value.error
-  let primaryAction: ReactNode
-  if (value.canDownload || value.canInstall || updating) {
-    primaryAction = (
-      <Button className="update-primary-action" type="primary" icon={<RocketOutlined />} loading={updating} disabled={checking} onClick={onUpdate}>{ui("更新并重启")}</Button>
-    )
-  } else {
-    primaryAction = (
-      <Button
-        className="update-primary-action"
-        type="primary"
-        icon={value.phase === 'up-to-date' ? <CheckCircleOutlined /> : <ReloadOutlined />}
-        loading={checking || value.phase === 'checking'}
-        disabled={checking || !value.feedConfigured || value.phase === 'unsupported' || value.phase === 'installing'}
-        onClick={() => void check()}
-      >
-        {value.phase === 'checking' ? ui("检查中") : ui("检查更新")}
-      </Button>
-    )
-  }
+  const canUpdate = value.canDownload || value.canInstall || updating
+  const canCheck = value.feedConfigured && !['unsupported', 'downloading', 'downloaded', 'installing'].includes(value.phase)
+  const checkAction: ReactNode = (
+    <Button
+      className={canUpdate ? undefined : "update-primary-action"}
+      type={canUpdate ? "default" : "primary"}
+      icon={value.phase === 'up-to-date' ? <CheckCircleOutlined /> : <ReloadOutlined />}
+      loading={checking || value.phase === 'checking'}
+      disabled={!canCheck || updating}
+      onClick={() => void check()}
+    >
+      {value.phase === 'checking' ? ui("检查中") : ui("检查更新")}
+    </Button>
+  )
 
   return (
     <div className="update-settings">
@@ -88,7 +83,11 @@ export function UpdateSettings({ value, onCheck, updating, actionError, onUpdate
 
       {value.releaseNotes && value.phase !== 'downloading' && <div className="update-release-notes">{value.releaseNotes}</div>}
 
-      <div className="update-actions">{primaryAction}</div>
+      <div className="update-actions">
+        {canUpdate && <Button className="update-primary-action" type="primary" icon={<RocketOutlined />} loading={updating} disabled={checking} onClick={onUpdate}>{ui("更新并重启")}</Button>}
+        {checkAction}
+      </div>
+      {value.feedConfigured && value.phase !== 'unsupported' && <p className="settings-help">{ui("应用运行时会自动检查更新。")}</p>}
       {value.checkedAt && <p className="settings-help">{ui("上次检查：")}{new Date(value.checkedAt).toLocaleString(getUiLanguage())}</p>}
 
     </div>

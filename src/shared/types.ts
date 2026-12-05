@@ -745,6 +745,14 @@ export interface CapabilityCenterSnapshot {
   resourceError?: string
 }
 
+export type CodexResourceKey = 'automations' | 'memories' | 'skills' | 'mcpServers' | 'plugins'
+
+export interface CodexImportItem {
+  id: string
+  label: string
+  detail?: string
+}
+
 export interface CodexDetection {
   available: boolean
   conversations: number
@@ -760,6 +768,8 @@ export interface CodexDetection {
   plugins: number
   unavailableWorkspaces: number
   workspaceItems: Array<{ path: string; name: string; conversations: number; available: boolean }>
+  conversationItems?: Array<CodexImportItem & { workspacePath: string }>
+  resourceItems?: Record<CodexResourceKey, CodexImportItem[]>
 }
 
 export interface CodexImportSummary {
@@ -781,8 +791,11 @@ export interface CodexImportOptions {
   includeArchived?: boolean
   includeConversations?: boolean
   includeWorkspaces?: boolean
+  includeWorkspaceSkills?: boolean
   selectedWorkspaces?: string[]
-  resources?: Partial<Record<'automations' | 'memories' | 'skills' | 'mcpServers' | 'plugins', boolean>>
+  selectedConversationIds?: string[]
+  resources?: Partial<Record<CodexResourceKey, boolean>>
+  selectedResources?: Partial<Record<CodexResourceKey, string[]>>
 }
 
 export interface CodexImportResult extends CodexImportSummary {

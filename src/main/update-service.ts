@@ -56,6 +56,10 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+const UPDATE_POLL_INTERVAL = 60 * 60_000
+const UPDATE_FOREGROUND_INTERVAL = 15 * 60_000
+const UPDATE_RETRY_INTERVAL = 2 * 60_000
+
 export class UpdateService {
   private readonly listeners = new Set<(state: UpdateSnapshot) => void>()
   private checkPromise: Promise<UpdateSnapshot> | null = null
@@ -64,6 +68,7 @@ export class UpdateService {
   private downloaded: { file: string; sha512: string; version: string; signing: 'developer-id' | 'preview' | 'local-test' } | null = null
   private feedUrl = ''
   private previewReleaseBase = ''
+  private lastCheckFinishedAt: number | undefined
   private state: UpdateSnapshot
 
   constructor(private readonly options: UpdateServiceOptions) {
@@ -118,6 +123,16 @@ export class UpdateService {
     return () => this.listeners.delete(listener)
   }
 
+  async checkAutomatically(trigger: 'timer' | 'foreground' = 'timer'): Promise<void> {
+    if (!this.feedUrl || !this.options.packaged || (this.options.platform ?? process.platform) !== 'darwin') return
+    if (this.checkPromise || this.downloadPromise || this.state.availableVersion) return
+    const interval = this.state.phase === 'error' ? UPDATE_RETRY_INTERVAL
+      : trigger === 'foreground' ? UPDATE_FOREGROUND_INTERVAL : UPDATE_POLL_INTERVAL
+    const now = (this.options.now?.() ?? new Date()).getTime()
+    if (this.lastCheckFinishedAt !== undefined && now >= this.lastCheckFinishedAt && now - this.lastCheckFinishedAt < interval) return
+    await this.check()
+  }
+
   async check(): Promise<UpdateSnapshot> {
     if (this.checkPromise) return this.checkPromise
     if (this.state.phase === 'downloading' || this.state.phase === 'downloaded' || this.state.phase === 'installing') {
@@ -137,7 +152,7 @@ export class UpdateService {
     this.patch({ phase: 'checking', availableVersion: undefined, releaseNotes: undefined, error: undefined })
     this.checkPromise = (async () => {
       try {
-        const result = await this.options.updater.checkForUpdates()
+        const result = await Promise.resolve().then(() => this.options.updater.checkForUpdates())
         if (!result?.isUpdateAvailable) {
           this.patch({ phase: 'up-to-date', checkedAt: (this.options.now?.() ?? new Date()).toISOString(), error: undefined })
         } else {
@@ -153,6 +168,7 @@ export class UpdateService {
       } catch (error) {
         this.patch({ phase: 'error', error: errorMessage(error) })
       } finally {
+        this.lastCheckFinishedAt = (this.options.now?.() ?? new Date()).getTime()
         this.checkPromise = null
       }
       return this.snapshot()
