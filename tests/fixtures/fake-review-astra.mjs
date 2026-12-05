@@ -87,6 +87,16 @@ input.on('line', (line) => {
   if (frame.method === 'turn/start') {
     if (process.env.ASTRA_QA_TURN_LOG) appendFileSync(process.env.ASTRA_QA_TURN_LOG, `${JSON.stringify({ ...frame.params, cwd: process.cwd() })}\n`)
     const prompt = (frame.params?.input || []).map((item) => item.text || '').join('\n')
+    if (scheduledGate && prompt.includes('[scheduled-active-run]')) {
+      const attemptLog = `${scheduledGate}.log`
+      const attempts = existsSync(attemptLog) ? readFileSync(attemptLog, 'utf8').trim().split('\n').length : 0
+      const accepted = attempts >= 3
+      logEvent(scheduledGate, { method: frame.method, accepted })
+      if (!accepted) {
+        send({ jsonrpc: '2.0', id: frame.id, error: { code: -32602, message: 'session already has an active run' } })
+        return
+      }
+    }
     if (prompt.includes('[reject-turn]')) {
       send({ jsonrpc: '2.0', id: frame.id, error: { code: -32000, message: 'Fixture rejected turn admission' } })
       return
