@@ -11,7 +11,7 @@ import { UpdateService } from './update-service'
 import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
-import { createTaskWorkspace, taskSandbox } from './task-workspace'
+import { createTaskWorkspace, releaseTaskWorktree, taskSandbox } from './task-workspace'
 import { interjectionIntent, isAdmittedConversationMessage, settleGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint } from './task-checkpoint-policy'
@@ -209,6 +209,7 @@ const conversationCreations = new Map<string, Promise<Conversation>>()
 const liveProcesses = new Set<AstraProcess>()
 const collaborationSessions = new Map<string, { token: string; process: AstraProcess }>()
 const pendingCollaborationDispatches = new Map<string, { originConversationId: string; operation: Promise<CollaborationTask> }>()
+const releasingCollaborationWorktrees = new Set<string>()
 const automationProcesses = new Map<string, AstraProcess>()
 const approvals = new Map<string, { approval: Approval; process: AstraProcess }>()
 const subagentPollers = new Map<string, NodeJS.Timeout>()
@@ -295,6 +296,12 @@ function workspaceForConversation(conversation: Conversation): Workspace {
   const workspace = data.workspaces.find((item) => item.id === conversation.workspaceId)
   if (!workspace) throw new Error('Project not found.')
   return conversation.delegatedWorkspace ? { ...workspace, path: conversation.delegatedWorkspace.path } : workspace
+}
+
+function assertCollaborationWorkspaceAvailable(conversation: Conversation): void {
+  if (conversation.delegatedWorkspace?.releasedAt || releasingCollaborationWorktrees.has(conversation.id)) {
+    throw new Error('此协作 worktree 已释放或正在释放，历史记录仍可查看。')
+  }
 }
 
 function activeConversation(): Conversation | null {
@@ -397,7 +404,7 @@ function runningConversationIds(): string[] {
 }
 
 function isConversationBusy(id: string): boolean {
-  return activeTurns.has(id) || startingTurns.has(id)
+  return activeTurns.has(id) || startingTurns.has(id) || releasingCollaborationWorktrees.has(id)
 }
 
 function runningTaskCount(): number {
@@ -2017,6 +2024,7 @@ async function performCollaborationDispatch(
   }
   const origin = data.conversations.find((item) => item.id === originConversationId && visibleConversation(item))
   if (!origin) throw new Error('来源对话不存在。')
+  assertCollaborationWorkspaceAvailable(origin)
   const now = new Date().toISOString()
   const selection = conversationModel(origin, data.settings, models)
   const target: Conversation | undefined = targetConversationId === null ? {
@@ -2034,6 +2042,7 @@ async function performCollaborationDispatch(
   } : data.conversations.find((item) => item.id === targetConversationId && visibleConversation(item))
   const depth = validateCollaborationDispatch(origin, target, instruction, data.collaborationTasks)
   if (!target) throw new Error('目标对话不存在。')
+  assertCollaborationWorkspaceAvailable(target)
   if (targetConversationId === null) {
     if (scope !== undefined && scope !== 'read-only' && scope !== 'worktree') throw new Error('任务工作区模式无效。')
     const source = workspaceForConversation(origin)
@@ -2175,6 +2184,42 @@ async function retryCollaborationTask(taskId: string): Promise<CollaborationTask
   if (!task) throw new Error('协作任务不存在。')
   if (!['failed', 'interrupted'].includes(task.status)) throw new Error('只有失败或已停止的任务可以重试。')
   return dispatchConversationInstruction(task.originConversationId, task.targetConversationId, task.instruction, undefined, task.id)
+}
+
+async function releaseCollaborationWorkspace(taskId: string): Promise<void> {
+  await conversationPersistence.hydrate()
+  const data = await store.load()
+  const task = data.collaborationTasks.find((item) => item.id === taskId)
+  const target = task && data.conversations.find((item) => item.id === task.targetConversationId && visibleConversation(item))
+  const workspace = target?.delegatedWorkspace
+  if (!target || workspace?.mode !== 'worktree') throw new Error('此工作区不属于该协作任务。')
+  if (workspace.releasedAt) {
+    await conversationPersistence.save(target)
+    await store.save()
+    return
+  }
+  const pending = data.collaborationTasks.some((item) => item.targetConversationId === target.id
+    && (item.status === 'queued' || item.status === 'running'))
+  if (pending || target.messages.some(isQueuedInterjection) || isConversationBusy(target.id)) {
+    throw new Error('请先结束此 worktree 中所有运行和排队的任务。')
+  }
+  if (data.conversations.some((item) => item.parentId === target.id)) {
+    throw new Error('仍有从此会话创建的分支或侧边任务，暂时无法释放 worktree。')
+  }
+  releasingCollaborationWorktrees.add(target.id)
+  try {
+    await releaseTaskWorktree(delegatedTaskRoot(), target.id, workspace)
+    const released = { ...workspace, releasedAt: new Date().toISOString() }
+    target.delegatedWorkspace = released
+    for (const record of data.collaborationTasks) {
+      if (record.targetConversationId === target.id) record.executionWorkspace = released
+    }
+    await conversationPersistence.save(target)
+    await store.save()
+  } finally {
+    releasingCollaborationWorktrees.delete(target.id)
+    await broadcast()
+  }
 }
 
 async function continueCollaborationTask(taskId: string): Promise<Conversation> {
@@ -2393,6 +2438,7 @@ async function startTurn(
   revision = authRevision,
 ): Promise<void> {
   const conversationId = conversation.id
+  assertCollaborationWorkspaceAvailable(conversation)
   if (conversation.snapshotReadError) throw new Error(conversation.snapshotReadError)
   if (pausingForQuit) throw new Error('Astra Desktop 正在暂停任务并退出。')
   if (isConversationBusy(conversationId)) throw new Error('This conversation is still working on the previous task.')
@@ -2706,6 +2752,7 @@ async function compactConversation(id: string): Promise<void> {
   const data = await store.load()
   const conversation = data.conversations.find((item) => item.id === id && visibleConversation(item))
   if (!conversation) throw new Error('Conversation not found.')
+  assertCollaborationWorkspaceAvailable(conversation)
   if (isConversationBusy(id)) throw new Error('请先停止运行中的任务，再手动压缩上下文。')
   if (conversation.source === 'codex' && !conversation.runtimeId) throw new Error('Codex 导入会话需要先接续一次，才能手动压缩。')
   if (conversation.resumeUnavailable) throw new Error('这个历史会话只读，无法手动压缩。')
@@ -2826,6 +2873,7 @@ async function sendMessage(
     const prompt = text.trim()
     await conversationPersistence.hydrate()
     let conversation = resolveConversationTarget(target)
+    if (conversation) assertCollaborationWorkspaceAvailable(conversation)
     const initialReferences = resolveConversationReferences(referenceIds, conversation?.id)
     if (!prompt && files.length === 0 && initialReferences.length === 0) throw new Error('请输入消息或添加附件、对话引用。')
     if (conversation?.snapshotReadError) throw new Error(conversation.snapshotReadError)
@@ -2840,6 +2888,7 @@ async function sendMessage(
     await requireRuntimeAuth(revision)
     // Attachment I/O can overlap a conversation deletion or workspace switch.
     resolveConversationTarget({ workspaceId: conversation.workspaceId, conversationId: conversation.id })
+    assertCollaborationWorkspaceAvailable(conversation)
     const references = resolveConversationReferences(referenceIds, conversation.id)
     const legacy = conversation.referencesSeeded ? [] : conversation.references || []
     if (new Set([...legacy, ...references].map((reference) => reference.conversationId)).size > MAX_CONVERSATION_REFERENCES) {
@@ -3152,6 +3201,7 @@ async function startSideTask(id: string): Promise<Conversation> {
   const data = await store.load()
   const parent = data.conversations.find((conversation) => conversation.id === id && visibleConversation(conversation))
   if (!parent) throw new Error('Conversation not found.')
+  assertCollaborationWorkspaceAvailable(parent)
   const workspace = workspaceForConversation(parent)
   const selection = conversationModel(parent, data.settings, models)
   const threadId = await startNativeThreadId(workspace, observed.session, revision, resolveTurnExecutionContext(data.settings, undefined, selection))
@@ -3194,6 +3244,7 @@ async function createMessageBranch(
   const data = await store.load()
   const parent = data.conversations.find((conversation) => conversation.id === conversationId && visibleConversation(conversation))
   if (!parent) throw new Error('Conversation not found.')
+  assertCollaborationWorkspaceAvailable(parent)
   const plan = action === 'branch'
     ? planConversationBranch(parent, messageId, action)
     : action === 'checkpoint'
@@ -3939,6 +3990,7 @@ function desktopCommands(): DesktopCommands {
     },
     cancelCollaborationTask,
     retryCollaborationTask,
+    releaseCollaborationWorkspace,
     continueCollaborationTask,
     importHistory,
     listAstraHistory,

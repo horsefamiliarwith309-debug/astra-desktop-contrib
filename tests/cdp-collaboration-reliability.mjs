@@ -108,6 +108,7 @@ async function launch() {
       ...process.env,
       ASTRA_DESKTOP_BIN: fakeAstra,
       ASTRA_LOCAL_STATE_ROOT: stateRoot,
+      ASTRA_CLI_CREDENTIALS_DIR: path.join(evidence, 'credentials'),
       CODEX_HOME: path.join(evidence, 'codex'),
       MOI_AUTH_DIR: path.join(evidence, 'moi'),
       ASTRA_FAKE_MOI_STATE: moiState,
@@ -359,6 +360,29 @@ try {
     assert.equal(JSON.parse(log.trim()).cwd, task.executionWorkspace.path)
   }
   assert.notEqual(isolatedA.executionWorkspace.path, isolatedB.executionWorkspace.path)
+  const checkoutA = isolatedA.executionWorkspace.checkout
+  const checkoutB = isolatedB.executionWorkspace.checkout
+  await writeFile(path.join(checkoutA, 'local-result.txt'), 'uncommitted result\n')
+  const releaseA = `window.astraDesktop.releaseCollaborationWorkspace(${JSON.stringify(isolatedA.id)})`
+  const dirtyRelease = await evaluate(`${releaseA}.catch((error) => error.message)`)
+  assert.match(dirtyRelease, /worktree 含未提交或本地文件/)
+  assert.equal(await readFile(path.join(checkoutA, 'local-result.txt'), 'utf8'), 'uncommitted result\n')
+  await rm(path.join(checkoutA, 'local-result.txt'))
+  await openAppNavigation(evaluate, waitFor, '协作中心')
+  await waitFor('Boolean(document.querySelector(".collaboration-view"))')
+  await evaluate(`document.querySelector('[data-task-id="${isolatedA.id}"] button[aria-label^="查看结果"]').click()`)
+  await waitFor('document.querySelector(".collaboration-result-drawer")?.textContent.includes("释放 worktree")')
+  await evaluate(`[...document.querySelectorAll('.collaboration-result-drawer button')].find((button) => button.textContent.trim() === '释放 worktree').click()`)
+  await waitFor('document.querySelector(".ant-popconfirm")?.textContent.includes("释放此协作 worktree")')
+  await screenshot('collaboration-release-worktree-1440')
+  await screenshot('collaboration-release-worktree-390', 390, 844)
+  await evaluate(`[...document.querySelectorAll('.ant-popconfirm button')].find((button) => button.textContent.trim() === '释放 worktree').click()`)
+  await waitFor('document.querySelector(".collaboration-result-drawer")?.textContent.includes("worktree 已释放")')
+  await assert.rejects(readFile(path.join(checkoutA, 'fixture.txt')), { code: 'ENOENT' })
+  assert.equal(await readFile(path.join(checkoutB, 'fixture.txt'), 'utf8'), 'baseline\n')
+  assert.equal(await readFile(path.join(repo, 'fixture.txt'), 'utf8'), 'baseline\n')
+  await evaluate('document.querySelector(".collaboration-result-drawer .ant-drawer-close").click()')
+  await screenshot('collaboration-release-worktree-done-1440')
 
   const reviewer = { id: 'reviewer', name: 'QA Reviewer', mode: 'read-only', enabled: true, allowDelegation: false, maxMinutes: 1,
     model: 'scheduled-model', reasoningEffort: 'high', prompt: 'QA 确认 Agent 使用定义里的提示词' }
@@ -383,6 +407,9 @@ try {
   await waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.auth.signedIn)', 30_000, 'fixture authentication after restart')
   const persistedDuplicate = await dispatch('origin-a', null, '子任务输入 A', requestId, 'worktree')
   assert.equal(persistedDuplicate.targetConversationId, isolatedA.targetConversationId)
+  assert.ok(persistedDuplicate.executionWorkspace.releasedAt)
+  await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(isolatedA.targetConversationId)})`)
+  await waitFor('document.querySelector(".connection-alert")?.textContent.includes("此会话仅可查看") && document.querySelector(".composer-input")?.disabled')
   const interrupted = await waitTask(runningBeforeRestart.id, 'interrupted')
   const resumed = await waitTask(queuedBeforeRestart.id, 'completed')
   assert.match(interrupted.error, /避免重复执行/)
@@ -411,6 +438,7 @@ try {
     redirectedTaskStatus: 'completed',
     independentConversationIds: [isolatedA.targetConversationId, isolatedB.targetConversationId],
     idempotentAfterRestart: persistedDuplicate.targetConversationId === isolatedA.targetConversationId,
+    ownedWorktreeReleased: true,
     reviewedPermissionMode: reviewTurn.permissionMode,
     restartedRunningStatus: interrupted.status,
     restartedQueuedStatus: resumed.status,

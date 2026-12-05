@@ -281,6 +281,7 @@ export interface DelegatedTaskWorkspace {
   repositoryRoot?: string
   branch?: string
   baseCommit?: string
+  releasedAt?: string
 }
 
 export interface CollaborationTask {
@@ -1066,6 +1067,7 @@ export type DesktopApi = {
   saveDelegatedAgents(workspaceId: string, scope: DelegatedAgentScope, input: string): Promise<void>
   cancelCollaborationTask(taskId: string): Promise<CollaborationTask>
   retryCollaborationTask(taskId: string): Promise<CollaborationTask>
+  releaseCollaborationWorkspace(taskId: string): Promise<void>
   continueCollaborationTask(taskId: string): Promise<Conversation>
   listAstraHistory(): Promise<AstraHistoryItem[]>
   importHistory(sourcePaths: string[], revision?: number): Promise<{ imported: number; updated: number }>

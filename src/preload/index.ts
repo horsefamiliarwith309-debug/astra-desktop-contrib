@@ -64,6 +64,7 @@ const api: DesktopApi = {
   saveDelegatedAgents: (workspaceId, scope, input) => ipcRenderer.invoke('astra:saveDelegatedAgents', workspaceId, scope, input),
   cancelCollaborationTask: (taskId) => ipcRenderer.invoke('astra:cancelCollaborationTask', taskId),
   retryCollaborationTask: (taskId) => ipcRenderer.invoke('astra:retryCollaborationTask', taskId),
+  releaseCollaborationWorkspace: (taskId) => ipcRenderer.invoke('astra:releaseCollaborationWorkspace', taskId),
   continueCollaborationTask: (taskId) => ipcRenderer.invoke('astra:continueCollaborationTask', taskId),
   listAstraHistory: () => ipcRenderer.invoke('astra:listAstraHistory'),
   importHistory: (sourcePaths, revision) => ipcRenderer.invoke('astra:importHistory', sourcePaths, revision),
