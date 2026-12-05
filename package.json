@@ -1,6 +1,6 @@
 {
   "name": "astra-desktop",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "A native macOS workspace for the local Astra agent CLI",
   "private": true,
   "type": "module",
