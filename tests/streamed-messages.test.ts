@@ -81,10 +81,13 @@ describe('desktop message deltas', () => {
     expect(applyMessageDelta(current, event({ revision: 2_049, offset: 2_047 }))).toBe(current)
   })
 
-  it('ignores a legacy reasoning-text delta', () => {
-    const initial = snapshot()
-    const step = { id: 'reason', kind: 'thinking' as const, title: 'Thinking', status: 'running' as const, startedAt: now }
-    initial.conversations[0].messages[1].steps = [step]
-    expect(applyMessageDelta(initial, event({ revision: 2, stepId: step.id, text: 'private test marker' }))).toBe(initial)
+  it('extends a reasoning step once and prefers a newer authoritative snapshot', () => {
+    const step = { id: 'reason', kind: 'thinking' as const, title: 'Thinking', detail: 'first', status: 'running' as const, startedAt: now }
+    const first = applyMessageDelta(snapshot(), event({ revision: 2, steps: [step], stepId: step.id, text: 'first' }))!
+    const second = applyMessageDelta(first, event({ revision: 3, stepId: step.id, offset: 5, text: ' next' }))!
+    expect(second.conversations[0].messages[1].steps?.[0].detail).toBe('first next')
+    const final = { ...snapshot(), revision: 4 }
+    expect(acceptSnapshot(second, final)).toBe(final)
+    expect(applyMessageDelta(final, event({ revision: 3, stepId: step.id, offset: 5, text: ' next' }))).toBe(final)
   })
 })

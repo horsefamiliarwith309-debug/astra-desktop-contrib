@@ -90,10 +90,20 @@ export function completeToolCall(
   return completedSteps
 }
 
-export function startThinkingStep(steps: RunStep[], now: string, id: string): boolean {
-  if (steps.some((step) => step.kind === 'thinking' && step.status === 'running')) return false
-  steps.push({ id, kind: 'thinking', title: '思考', status: 'running', startedAt: now })
-  return true
+export function startThinkingStep(steps: RunStep[], now: string, id: string): RunStep {
+  const running = steps.find((step) => step.kind === 'thinking' && step.status === 'running')
+  if (running) return running
+  const step: RunStep = { id, kind: 'thinking', title: '思考', status: 'running', startedAt: now }
+  steps.push(step)
+  return step
+}
+
+export function appendThinkingDetail(step: RunStep, delta: string): string {
+  const detail = step.detail ?? ''
+  if (detail.length >= MAX_DETAIL_CHARS) return ''
+  const appended = delta.slice(0, MAX_DETAIL_CHARS - detail.length)
+  step.detail = detail + appended
+  return appended
 }
 
 export function completeThinkingStep(steps: RunStep[], now: string): boolean {

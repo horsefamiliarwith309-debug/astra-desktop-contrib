@@ -49,7 +49,7 @@ await writeFile(otherChat.sourcePath, JSON.stringify({
   ...otherChat, version: 1,
   messages: [{ id: 'other-seed', role: 'assistant', text: 'Independent history', status: 'completed', createdAt: now, tools: [],
     steps: [
-      { id: 'legacy-thought', kind: 'thinking', title: '思考', detail: 'synthetic-private-reasoning-history', status: 'completed', durationMs: 6000, startedAt: now },
+      { id: 'legacy-thought', kind: 'thinking', title: '思考', detail: 'Review the saved result.\nCheck the sample output.\nThen verify the result.', status: 'completed', durationMs: 6000, startedAt: now },
       { id: 'legacy-tool', kind: 'command', title: '终端命令', detail: 'git status', status: 'completed', durationMs: 1200, startedAt: now },
     ],
   }],
@@ -333,9 +333,33 @@ try {
   assert.equal((await frames()).at(-1).params.threadId, held.threadId)
 
   await switchTo(otherChat)
-  assert((await conversation(otherChat.id)).messages[0].steps.find((item) => item.kind === 'thinking').detail === undefined)
+  const historicalMessage = (await conversation(otherChat.id)).messages[0]
+  assert.equal(historicalMessage.steps.find((item) => item.kind === 'thinking').detail,
+    'Review the saved result.\nCheck the sample output.\nThen verify the result.')
+  const historicalArticle = `[data-message-id=${JSON.stringify(historicalMessage.id)}]`
+  const historicalDetail = `${historicalArticle} .run-step-detail`
+  await waitForUi(`${query(historicalDetail)}?.textContent.includes('Review the saved result.')`, 'historical thinking detail')
+  await click(`${historicalArticle} .run-steps-header`)
+  assert(await evaluate(`${query(historicalDetail)}.classList.contains('is-expanded')`))
   assert(await evaluate('document.body.textContent.includes("Independent history")'))
-  assert(!await evaluate('document.body.innerHTML.includes("synthetic-private-reasoning-history")'))
+  const thinkingEvidence = process.env.ASTRA_QA_THINKING_EVIDENCE
+  if (thinkingEvidence) {
+    await mkdir(thinkingEvidence, { recursive: true })
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+      await delay(200)
+      const clip = await evaluate(`(() => {
+        const step = ${query(historicalDetail)}.closest('.run-step');
+        step.scrollIntoView({ block: 'center' });
+        const { x, y, width, height } = step.getBoundingClientRect();
+        if (x < 0 || x + width > innerWidth || step.scrollWidth > step.clientWidth) throw new Error('Thinking step overflows viewport');
+        return { x, y, width, height, scale: 1 };
+      })()`)
+      const capture = await cdp('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false })
+      await writeFile(path.join(thinkingEvidence, `thinking-detail-${width}.png`), Buffer.from(capture.result.data, 'base64'))
+    }
+    await cdp('Emulation.clearDeviceMetricsOverride')
+  }
   await click('.composer-send')
   await finished(otherChat.id, 2)
   const lastTurn = (await frames()).at(-1).params
@@ -343,17 +367,25 @@ try {
   await switchTo(await conversation(chatA.id))
   const liveGuidance = process.env.ASTRA_QA_LIVE_GUIDANCE === '1'
   const beforeGuidance = (await frames()).length
-  await evaluate(`window.astraDesktop.onEvent((event) => {
-    if (JSON.stringify(event).includes('synthetic-private-reasoning-')) window.testReasoningLeak = true
+  await evaluate(`window.testThinkingChunks = []; window.astraDesktop.onEvent((event) => {
+    if (event.messageDelta?.stepId) window.testThinkingChunks.push(event.messageDelta.text)
   }); true`)
   await call('sendMessage', '保持审批等待，用来验证实时补充', [], scopeA)
   const guideApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'guidance turn approval')
   const receiptSelector = '.composer-interjection-feedback'
   const seeReceipt = (copy) => waitForUi(`document.querySelector(${JSON.stringify(receiptSelector)})?.textContent.includes(${JSON.stringify(copy)})`, copy)
-  const thinking = (await conversation(chatA.id)).messages.flatMap((item) => item.steps || []).find((step) => step.kind === 'thinking')
+  const thinkingMessage = (await conversation(chatA.id)).messages.find((item) => item.steps?.some((step) => step.kind === 'thinking'))
+  const thinking = thinkingMessage?.steps.find((step) => step.kind === 'thinking')
+  const firstChunk = 'Check the sample output. '
+  const secondChunk = 'Then verify the result.'
+  const reasoningArticle = `[data-message-id=${JSON.stringify(thinkingMessage?.id)}]`
+  const reasoningDetail = query(`${reasoningArticle} .run-step-detail`)
   assert.equal(thinking?.status, 'completed')
-  assert.equal(thinking?.detail, undefined)
-  assert.equal(await evaluate('Boolean(window.testReasoningLeak || document.body.innerHTML.includes("synthetic-private-reasoning-"))'), false)
+  assert.equal(thinking?.detail, firstChunk + secondChunk)
+  assert.equal(thinkingMessage.text, '')
+  assert.deepEqual(await evaluate('window.testThinkingChunks'), [firstChunk, secondChunk])
+  await waitForUi(`${reasoningDetail}?.textContent === ${JSON.stringify(firstChunk + secondChunk)}`, 'reasoning detail before task completion')
+  assert(await evaluate(`${query(reasoningArticle)}.querySelector('.run-steps.is-running') !== null`))
   await writeFile(authGate, 'hold first submission')
   await setInput('.composer-input', '补充：请保留现有测试')
   await click('.composer-send')
@@ -456,8 +488,7 @@ try {
   assert.deepEqual(toolFrames.map(({ method }) => method), liveGuidance ? ['turn/start', 'turn/guide'] : ['turn/start', 'turn/start'])
   assert((await conversation(chatA.id)).messages.some((item) => item.text === (liveGuidance
     ? 'The running task applied the follow-up.' : 'The long task finished.')))
-  assert.equal(await evaluate('Boolean(window.testReasoningLeak || document.body.innerHTML.includes("synthetic-private-reasoning-"))'), false)
-  console.log(JSON.stringify({ immediateReceiptBeforeAuth: true, toolActiveDuringReceipt: true, reasoningHidden: true }))
+  console.log(JSON.stringify({ immediateReceiptBeforeAuth: true, toolActiveDuringReceipt: true, historicalThinkingShown: true, liveThinkingSeparatedFromAnswer: true }))
   console.log(JSON.stringify({ explicitStop: true, replacement: true, liveGuidance, oldCliQueue: !liveGuidance }))
 
   const stored = JSON.parse(await readFile(path.join(userData, 'workspace.json'), 'utf8'))

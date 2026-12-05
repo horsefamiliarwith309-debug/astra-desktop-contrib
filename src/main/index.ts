@@ -30,7 +30,7 @@ import { canUseImportedWorkspace, isCodexWorkspace } from './codex-workspace'
 import { isAstraConversationPath, saveAstraConversationSnapshot } from './astra-conversations'
 import { codexContinuationPrompt, findEmptyConversation, normalizeEmptyConversations, sideTaskContinuationPrompt } from './conversation-context'
 import { ConversationBrowsers } from './browser'
-import { snapshotConversations, visibleRunSteps } from './conversation-snapshot'
+import { snapshotConversations } from './conversation-snapshot'
 import { AutomationBridge } from './automation-bridge'
 import { automationInstructions } from './automation-instructions'
 import { automationRoot, automationWrapperPath } from './automation-paths'
@@ -55,7 +55,7 @@ import { configureMcpCredential as configureMcpCredentialConfig, configureWechat
 import { authorizeAndSaveMcpOAuth } from './mcp-oauth'
 import { CapabilityEventStore } from './capability-events'
 import { readCapabilityCenter } from './capability-center'
-import { completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
+import { appendThinkingDetail, completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
 import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection } from './subagents'
 import { attachmentRoot, isAttachmentPath, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { withFilePrompt } from './file-policy'
@@ -1277,9 +1277,23 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     if (!offset) startMessageStep(messageSteps(message), now, crypto.randomUUID())
     message.text += delta
     message.status = 'streaming'
-    messageDelta = { messageId: message.id, updatedAt: now, offset, text: delta, ...(!offset && { steps: visibleRunSteps(message.steps) }) }
-  } else if (method === 'item/reasoning/textDelta'
-    || ((method === 'item/started' || method === 'item/completed') && (params.item as { type?: unknown })?.type === 'reasoning')) {
+    messageDelta = { messageId: message.id, updatedAt: now, offset, text: delta, ...(!offset && { steps: message.steps }) }
+  } else if (method === 'item/reasoning/textDelta') {
+    const delta = params.delta || params.text
+    if (typeof delta !== 'string' || !delta) return
+    const message = streamingMessage(conversation)
+    if (message.role !== 'assistant') return
+    const step = startThinkingStep(messageSteps(message), now, crypto.randomUUID())
+    const offset = step.detail?.length ?? 0
+    const text = appendThinkingDetail(step, delta)
+    message.status = 'streaming'
+    if (text) {
+      messageDelta = { messageId: message.id, updatedAt: now, offset, text, stepId: step.id, ...(!offset && { steps: message.steps }) }
+    } else {
+      if (resumedOutput) void broadcast()
+      return
+    }
+  } else if ((method === 'item/started' || method === 'item/completed') && (params.item as { type?: unknown })?.type === 'reasoning') {
     const message = streamingMessage(conversation)
     if (message.role !== 'assistant') return
     const changed = method === 'item/completed'

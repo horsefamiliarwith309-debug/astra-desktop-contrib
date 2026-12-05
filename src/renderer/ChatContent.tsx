@@ -164,7 +164,7 @@ function SubagentActivityMessages({
                   <StepIcon step={step} />
                   <div className="subagent-work-copy">
                     <strong>{productText(step.title)}</strong>
-                    {step.kind !== 'thinking' && step.detail && <span title={step.detail}>{step.detail}</span>}
+                    {step.detail && <span title={step.detail}>{step.detail}</span>}
                   </div>
                 </div>
               ))}
@@ -321,7 +321,7 @@ function RunSteps({
                 <StepIcon step={step} />
                 <div className="run-step-copy">
                   <div className="run-step-title">{productText(step.title)}{step.durationMs !== undefined && step.status !== 'running' && <span>{formatDuration(step.durationMs)}</span>}</div>
-                  {step.kind !== 'thinking' && step.detail && <div className="run-step-detail" title={step.detail}>{step.detail}</div>}
+                  {step.detail && <div className={`run-step-detail${expanded && step.kind === 'thinking' ? ' is-expanded' : ''}`} title={step.detail}>{step.detail}</div>}
                 </div>
               </div>
             )
