@@ -1,5 +1,13 @@
 export const ACTIVE_RUN_RETRY_ATTEMPTS = 3
 export const ACTIVE_RUN_RETRY_DELAY_MS = 300
+export const SCHEDULED_ACTIVE_RUN_RETRY_ATTEMPTS = 8
+export const SCHEDULED_ACTIVE_RUN_RETRY_DELAY_MS = 1_000
+
+export function activeRunRetryPolicy(scheduled = false): { attempts: number; delayMs: number } {
+  return scheduled
+    ? { attempts: SCHEDULED_ACTIVE_RUN_RETRY_ATTEMPTS, delayMs: SCHEDULED_ACTIVE_RUN_RETRY_DELAY_MS }
+    : { attempts: ACTIVE_RUN_RETRY_ATTEMPTS, delayMs: ACTIVE_RUN_RETRY_DELAY_MS }
+}
 
 export function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds))

@@ -16,7 +16,7 @@ import { interjectionIntent, isAdmittedConversationMessage, settleGuidance, upda
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
-import { describeTurnError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
+import { activeRunRetryPolicy, describeTurnError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
 import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnect } from './turn-reconnect'
 import { countRunningTasks, pauseRunningTurns } from './turn-shutdown'
 import { cliError, findExecutable, loginAstra, logoutMoi, moiCliArgs, moiDeploymentUrl, readAuth, readModels, readSupportedVersion, refreshCredentials, runCli, startThreadWithAuthRecovery, supportsMoiCliGeneration } from './cli'
@@ -2544,6 +2544,7 @@ async function startTurn(
 
     let historyReseeded = false
     let queuedPersistence: Promise<void> | undefined
+    const retryPolicy = activeRunRetryPolicy(Boolean(scheduledRunId))
     const dispatched = await withActiveRunRetry(async () => {
       if (current) {
         await stopProcessInstance(current)
@@ -2609,7 +2610,7 @@ async function startTurn(
         turnId: id,
         localSaveError: persistence.status === 'rejected' ? errorText(persistence.reason) : undefined,
       }
-    })
+    }, retryPolicy.attempts, retryPolicy.delayMs)
     if (!dispatched) return
     scheduleConversationTitle(conversation, observed.session, revision)
     const { turnId, notifications, current: acceptedProcess, threadId, localSaveError } = dispatched
