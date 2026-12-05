@@ -1104,6 +1104,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   ))
   const queuedMessages = conversation?.messages.filter((message) => message.role === 'user' && message.status === 'queued') || []
   const running = snapshot?.runningConversationIds.includes(conversation?.id || '') || false
+  const canGuideRunningTurn = snapshot?.liveGuidanceConversationIds?.includes(conversation?.id || '') || false
   const lastUserIndex = conversation?.messages.reduce((index, message, current) => (
     message.role === 'user' && message.status !== 'queued' ? current : index
   ), -1) ?? -1
@@ -2792,7 +2793,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     />
                   </Dropdown>
                 )}
-                <Tooltip title={running ? ui("补充消息将排队，明确指令可停止或改向") : ui("发送消息")}>
+                <Tooltip title={running
+                  ? canGuideRunningTurn && !pendingFiles.length && !draftReferences.length
+                    ? ui("文字补充和提问会进入当前任务")
+                    : ui("补充消息将排队，明确指令可停止或改向")
+                  : ui("发送消息")}>
                   <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || checkpointBusy || !hasComposerInput} onClick={() => void submit()} aria-label={ui("发送消息")} className={running ? 'composer-send is-interjection' : 'composer-send'} />
                 </Tooltip>
               </div>

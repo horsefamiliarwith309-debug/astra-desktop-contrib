@@ -3,6 +3,7 @@ import { astraConversationPath, conversationRecoveryHint, isAstraConversationPat
 import { migrateCodexWorkspacePaths, readCodexConversationSnapshot, recoverCodexImportMetadata } from './codex-import'
 import { extendConversationFromJournal, findAstraJournal, isAstraJournalPath, readAstraJournal } from './journal'
 import { markMissingCheckpointAnchors, restoreCheckpointMessageIds } from './task-checkpoints'
+import { updateGuidance } from './interjection'
 import type { DesktopStore } from './store'
 
 export class ConversationPersistence {
@@ -158,6 +159,9 @@ export class ConversationPersistence {
 
   private applySnapshot(conversation: Conversation, snapshot: Pick<Conversation, 'messages' | 'title' | 'model' | 'createdAt' | 'updatedAt'>): void {
     conversation.messages = snapshot.messages
+    for (const message of conversation.messages) {
+      if (message.guidance) updateGuidance(message, 'unconfirmed')
+    }
     conversation.model = snapshot.model
     conversation.createdAt = snapshot.createdAt
     conversation.updatedAt = snapshot.updatedAt

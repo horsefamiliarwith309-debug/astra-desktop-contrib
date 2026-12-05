@@ -31,6 +31,7 @@ if (args[0] === 'model' && args[1] === 'list') {
 }
 
 let turnSequence = 0
+const liveGuidance = process.env.ASTRA_QA_LIVE_GUIDANCE === '1'
 let activeTurn
 const pendingApprovals = new Map()
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
@@ -46,8 +47,12 @@ function complete(turnId, text) {
 input.on('line', (line) => {
   if (!line.trim()) return
   const frame = JSON.parse(line)
-  if (process.env.ASTRA_QA_RPC_LOG && ['turn/start', 'turn/interrupt'].includes(frame.method)) {
+  if (process.env.ASTRA_QA_RPC_LOG && ['turn/start', 'turn/interrupt', 'turn/guide'].includes(frame.method)) {
     appendFileSync(process.env.ASTRA_QA_RPC_LOG, `${JSON.stringify(frame)}\n`)
+  }
+  if (frame.method === 'initialize' && liveGuidance) {
+    send({ id: frame.id, result: { capabilities: { activeRunGuidance: true } } })
+    return
   }
   const gate = process.env.ASTRA_QA_BIND_GATE
   if (frame.method === 'thread/resume' && gate && existsSync(gate)) {
@@ -107,6 +112,33 @@ input.on('line', (line) => {
     } else {
       setTimeout(completeTurn, 60)
     }
+    return
+  }
+  if (frame.method === 'turn/guide' && liveGuidance) {
+    const { threadId, turnId, intentId, text } = frame.params
+    if (activeTurn?.threadId !== threadId || activeTurn?.turnId !== turnId || text.includes('拒绝投递')) {
+      send({ id: frame.id, error: { message: 'Guidance was not admitted.', data: { code: 'guidance_not_sent' } } })
+      return
+    }
+    const result = { intentId, runId: 'fixture-run', status: 'accepted_remote', eventIndex: 3 }
+    if (text.includes('回执异常')) {
+      send({ id: frame.id, result: { ...result, intentId: 'wrong-intent' } })
+      return
+    }
+    send({ id: frame.id, result })
+    setTimeout(() => {
+      if (activeTurn?.turnId !== turnId) return
+      const rest = { intentId, turnId, content: text, delivery: 'guide_current_run' }
+      if (text.includes('未能采纳')) {
+        send({ method: 'turn/userIntentReturned', params: { ...rest, status: 'returned' } })
+        return
+      }
+      send({ method: 'turn/userIntentApplied', params: { ...rest, status: 'applied' } })
+      if (text.includes('顺便问')) {
+        send({ method: 'item/agentMessage/delta', params: { turnId, delta: '简答：检查会保留现有测试。任务继续执行。' } })
+      }
+      send({ method: 'warning', params: { turnId, message: '运行时状态：停止 当前无须等待' } })
+    }, 180)
     return
   }
   if (frame.method === 'turn/interrupt') {

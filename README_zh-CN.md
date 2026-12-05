@@ -83,7 +83,7 @@ export ASTRA_DESKTOP_BIN=/absolute/path/to/astra
 
 [查看 Agent 定义示例](README.md#independent-collaboration-tasks)。可选配置 `model` 和 `reasoningEffort` 使用已连接的 Astra CLI 提供的标识。桌面版按轮次执行时间预算，并限制本地写入。按工具设置名单及约束远端运行需要上游支持。
 
-Astra CLI 0.2.16 的桌面接口支持中断轮次。普通补充消息会等待当前轮结束，明确停止、改向或开始新任务可以立即中断。普通补充要进入正在执行的轮次，需要 CLI 提供相应接口。
+当 Astra CLI 支持运行中投递时，普通文字补充和提问会进入当前任务。对话会显示服务端是否接收，以及任务是否采纳。明确停止、改向或开始新任务可以中断当前轮次。使用 0.2.16 等旧版 CLI 时，普通补充会排队。带附件或会话引用的消息可在下一轮发送。
 
 ### 自动化与资源兼容
 

@@ -24,9 +24,9 @@ afterEach(async () => {
 })
 
 describe('interjection intent', () => {
-  it('leaves refinements and side questions in place and honors stop, redirection, and replacement', () => {
-    expect(interjectionIntent('补充：请保留原有测试', 'steer')).toBe('queue')
-    expect(interjectionIntent('顺便问一下，改为何种策略比较好？', 'steer')).toBe('queue')
+  it('guides the active turn for refinements and side questions and honors explicit control commands', () => {
+    expect(interjectionIntent('补充：请保留原有测试', 'steer')).toBe('guide')
+    expect(interjectionIntent('顺便问一下，改为何种策略比较好？', 'steer')).toBe('guide')
     expect(interjectionIntent('请立即停下！', 'steer')).toBe('stop')
     expect(interjectionIntent('请立即改为处理新方向', 'steer')).toBe('redirect')
     expect(interjectionIntent('新任务：准备下一版', 'steer')).toBe('replace')

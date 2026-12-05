@@ -100,7 +100,7 @@ The following comparison was checked against local Codex CLI `0.171.0-alpha.13.2
 
 Optional `model` and `reasoningEffort` use identifiers shown by the connected Astra CLI. The desktop enforces local write scope and a wall-clock limit per turn. Per-tool allowlists and remote execution limits require support from the CLI or service.
 
-Astra CLI 0.2.16 exposes local turn interruption through its App Server. Ordinary follow-up messages wait for the current turn. Explicit stop, redirect, and new-task actions can interrupt it. The running CLI must expose in-turn input before the desktop can deliver ordinary follow-ups to a turn already in progress.
+During a turn, text follow-ups and questions go to the same active run when the Astra CLI advertises active-run guidance. The conversation shows whether the Server accepted the input and whether the run applied it. Explicit stop, redirect, and new-task actions can interrupt the turn. With older CLIs such as 0.2.16, ordinary follow-ups are queued. Attachments and conversation references can also be queued for the next turn.
 
 ### Automation and resource compatibility
 

@@ -14,6 +14,7 @@ type Launcher = (command: string, args: string[], options: SpawnOptionsWithoutSt
 
 export class AstraProcess {
   readonly events = new EventEmitter()
+  supportsActiveRunGuidance = false
   private child: ChildProcessWithoutNullStreams | null = null
   private pending = new Map<number, PendingRequest>()
   private nextId = 1
@@ -105,7 +106,9 @@ export class AstraProcess {
       this.failAll(error)
       this.events.emit('exit', error)
     })
-    await this.request('initialize', {})
+    const initialized = await this.request('initialize', {})
+    const capabilities = initialized.capabilities as { activeRunGuidance?: unknown } | undefined
+    this.supportsActiveRunGuidance = capabilities?.activeRunGuidance === true
   }
 
   private consume(chunk: string): void {

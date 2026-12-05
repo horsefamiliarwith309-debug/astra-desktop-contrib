@@ -120,6 +120,8 @@ export interface ToolCall {
   durationMs?: number
 }
 
+export type LiveGuidanceStatus = 'submitting' | 'accepted' | 'applied' | 'returned' | 'unconfirmed'
+
 export type ChatMessage = {
   id: string
   role: MessageRole
@@ -136,6 +138,8 @@ export type ChatMessage = {
   moiGeneration?: string
   continuationOfTaskId?: string
   interjection?: boolean
+  guidance?: { turnId: string; status: LiveGuidanceStatus }
+  queuedFollowUpToTurnId?: string
   changes?: WorkspaceChangeSet
   checkpointIds?: string[]
   conversationReferences?: ConversationReference[]
@@ -968,6 +972,7 @@ export interface DesktopSnapshot {
   voice?: VoiceInputState
   update?: UpdateSnapshot
   runningConversationIds: string[]
+  liveGuidanceConversationIds?: string[]
   quietConversationIds?: string[]
   unclaimedConversationCount?: number
   reconnectingConversations?: Array<{ conversationId: string; attempt: number; maxAttempts: number }>

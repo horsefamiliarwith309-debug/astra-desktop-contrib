@@ -75,7 +75,7 @@ const child = spawn(electron, ['.', '--no-sandbox', '--disable-gpu', `--remote-d
   env: {
     ...process.env, ELECTRON_RUN_AS_NODE: undefined, TMPDIR: root,
     ASTRA_DESKTOP_BIN: path.join(appRoot, 'tests', 'fixtures', 'fake-notifications-astra.mjs'),
-    ASTRA_LOCAL_STATE_ROOT: stateRoot, CODEX_HOME: path.join(root, 'codex'),
+    ASTRA_LOCAL_STATE_ROOT: stateRoot, ASTRA_CLI_CREDENTIALS_DIR: path.join(root, 'credentials'), CODEX_HOME: path.join(root, 'codex'),
     MOI_AUTH_DIR: path.join(root, 'moi'), ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
     ASTRA_QA_TURN_LOG: turnLog, ASTRA_QA_BIND_GATE: gate, ASTRA_QA_RPC_LOG: rpcLog, ASTRA_QA_TERMINAL_GATE: terminalGate,
   },
@@ -113,12 +113,13 @@ try {
     pending.delete(frame.id)
     resolve(frame)
   })
+  const cdp = (method, params = {}) => new Promise((resolve) => {
+    const id = ++sequence
+    pending.set(id, resolve)
+    socket.send(JSON.stringify({ id, method, params }))
+  })
   const evaluate = async (expression) => {
-    const frame = await new Promise((resolve) => {
-      const id = ++sequence
-      pending.set(id, resolve)
-      socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }))
-    })
+    const frame = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
     const result = frame.result
     if (result?.exceptionDetails || frame.error) throw new Error(JSON.stringify(result?.exceptionDetails || frame.error))
     return result.result.value
@@ -328,6 +329,67 @@ try {
   await finished(otherChat.id, 2)
   const lastTurn = (await frames()).at(-1).params
   assert.equal(lastTurn.model, 'alternate-model(thinking:high)')
+  await switchTo(await conversation(chatA.id))
+  const liveGuidance = process.env.ASTRA_QA_LIVE_GUIDANCE === '1'
+  const beforeGuidance = (await frames()).length
+  await call('sendMessage', '保持审批等待，用来验证实时补充', [], scopeA)
+  const guideApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'guidance turn approval')
+  await call('sendMessage', '补充：请保留现有测试', [], scopeA)
+  if (liveGuidance) {
+    const statusOf = async (text) => (await conversation(chatA.id)).messages.find((item) => item.text === text)?.guidance?.status
+    await waitFor(async () => await statusOf('补充：请保留现有测试') === 'applied', 'first follow-up applied to the active turn')
+    await setInput('.composer-input', '顺便问一下，检查会删测试吗？')
+    await click('.composer-send')
+    await waitFor(async () => await statusOf('顺便问一下，检查会删测试吗？') === 'applied', 'side question applied')
+    await waitFor(async () => (await conversation(chatA.id)).messages.some((item) => item.text.includes('简答：检查会保留现有测试')), 'answer while the original approval is waiting')
+    assert.equal((await snapshot()).approvals.find((item) => item.conversationId === chatA.id)?.id, guideApproval.id)
+    const evidence = process.env.ASTRA_QA_GUIDANCE_EVIDENCE
+    if (evidence) {
+      await mkdir(evidence, { recursive: true })
+      for (const [width, height] of [[1440, 900], [390, 844]]) {
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+        await evaluate(`document.querySelector('[data-guidance-status="applied"]')?.closest('.user-message-content')?.scrollIntoView({ block: 'center' })`)
+        await delay(200)
+        assert((await evaluate('document.documentElement.scrollWidth - window.innerWidth')) <= 1)
+        const clip = await evaluate(`(() => {
+          const box = document.querySelector('[data-guidance-status="applied"]').closest('.user-message-content').getBoundingClientRect();
+          return { x: box.x, y: box.y, width: box.width, height: box.height, scale: 1 };
+        })()`)
+        const capture = await cdp('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false })
+        await writeFile(path.join(evidence, `guidance-applied-${width}.png`), Buffer.from(capture.result.data, 'base64'))
+      }
+      await cdp('Emulation.clearDeviceMetricsOverride')
+    }
+    await call('sendMessage', '拒绝投递的测试输入', [], scopeA)
+    await waitFor(async () => await statusOf('拒绝投递的测试输入') === 'returned', 'denied guidance is preserved')
+    await call('sendMessage', '未能采纳的测试输入', [], scopeA)
+    await waitFor(async () => await statusOf('未能采纳的测试输入') === 'returned', 'accepted guidance returned by the server')
+    await call('sendMessage', '回执异常的测试输入', [], scopeA)
+    await waitFor(async () => await statusOf('回执异常的测试输入') === 'unconfirmed', 'uncertain guidance is preserved')
+    const methods = (await frames()).slice(beforeGuidance)
+    assert.deepEqual(methods.map(({ method }) => method), ['turn/start', ...Array(5).fill('turn/guide')])
+    assert(methods.slice(1).every(({ params }) => params.threadId === guideApproval.threadId && params.turnId === guideApproval.turnId))
+    assert.equal(new Set(methods.slice(1).map(({ params }) => params.intentId)).size, 5)
+  } else {
+    assert.equal((await conversation(chatA.id)).messages.find((item) => item.text === '补充：请保留现有测试')?.status, 'queued')
+    assert.deepEqual((await frames()).slice(beforeGuidance).map(({ method }) => method), ['turn/start'])
+  }
+  await call('sendMessage', '新任务：输出一行发布清单', [], scopeA)
+  await waitFor(async () => !(await snapshot()).runningConversationIds.includes(chatA.id)
+    && (await conversation(chatA.id)).messages.some((item) => item.text === '新任务：输出一行发布清单' && item.status === 'completed'), 'replacement finished without replaying guidance')
+  const afterReplace = (await frames()).slice(beforeGuidance)
+  assert.deepEqual(afterReplace.slice(-2).map(({ method }) => method), ['turn/interrupt', 'turn/start'])
+  assert.equal(afterReplace.at(-2).params.turnId, guideApproval.turnId)
+  assert.match(afterReplace.at(-1).params.input[0].text, /只处理下面的请求/)
+  const beforeStop = (await frames()).length
+  await call('sendMessage', '保持审批，验证明确停止', [], scopeA)
+  const stopApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'stop turn approval')
+  await call('sendMessage', '请先停一下', [], scopeA)
+  await waitFor(async () => !(await snapshot()).runningConversationIds.includes(chatA.id), 'explicit stop was applied')
+  assert.deepEqual((await frames()).slice(beforeStop).map(({ method }) => method), ['turn/start', 'turn/interrupt'])
+  assert.equal((await frames()).at(-1).params.turnId, stopApproval.turnId)
+  console.log(JSON.stringify({ explicitStop: true, replacement: true, liveGuidance, oldCliQueue: !liveGuidance }))
+
   const stored = JSON.parse(await readFile(path.join(userData, 'workspace.json'), 'utf8'))
   assert.equal(stored.conversations.find((item) => item.id === chatA.id).titleOverride, '运行时改名成功')
   console.log(JSON.stringify({

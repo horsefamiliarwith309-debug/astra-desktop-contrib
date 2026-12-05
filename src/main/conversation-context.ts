@@ -1,4 +1,5 @@
 import type { ChatMessage, Conversation, DesktopSnapshot } from '@shared/types'
+import { isAdmittedConversationMessage } from './interjection'
 
 const MAX_HISTORY_CHARS = 48_000
 
@@ -12,6 +13,7 @@ function messageContent(message: ChatMessage): string {
 
 export function codexContinuationPrompt(conversation: Conversation, prompt: string): string {
   const entries = conversation.messages.flatMap((message) => {
+    if (!isAdmittedConversationMessage(message)) return []
     const content = messageContent(message)
     if (!content) return []
     const role = message.role === 'user' ? '用户' : message.role === 'assistant' ? '助手' : '系统'
