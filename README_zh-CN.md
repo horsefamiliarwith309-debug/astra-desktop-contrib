@@ -67,12 +67,14 @@ export ASTRA_DESKTOP_BIN=/absolute/path/to/astra
 
 ### Codex 兼容性
 
-以下内容于 2026 年 11 月 28 日对照本机 Codex CLI `0.171.0-alpha.13.2` 核查。
+本次对照基于 Astra Desktop `0.1.14`（提交 `f34183e`）、Astra CLI `0.2.16` 和 Codex CLI `0.171.0-alpha.13.2`。
 
-- Astra Desktop 支持多工作区会话、子智能体、会话协作、消息排队与中断、MCP 和 OAuth、Skill 和插件诊断、内置浏览器、macOS 自动化、Codex 只读导入、会话检查点及继续与分支、本地发布。
-- 桌面应用使用 Astra CLI 的本地 stdio App Server 协议。
-- 远程控制、Cloud Tasks、原生 fork 和 worktree 流程、顶层智能体管理、独立 `review` 命令及 `migrate-rollouts` 尚待支持。
-- Codex Hooks 和 Apps 当前仅支持兼容性诊断。
+| 层级 | 当前支持 | 能力差距 |
+| --- | --- | --- |
+| Astra Desktop | 多工作区会话、子智能体、会话协作、消息排队与中断、MCP 和 OAuth、Skill 和插件诊断、内置浏览器、macOS 自动化、Codex 只读导入、会话检查点及继续与分支、本地发布。可写协作子任务使用隔离的 Git worktree。 | 独立的桌面评审流程（[#100](https://github.com/matrixorigin/astra-desktop/issues/100)）、通用 worktree 管理、远程控制、Cloud Tasks。 |
+| Astra CLI | `astra review`、`astra review head`、`astra review working` 和 `astra review rev <TARGET>` 可调用 Agent 评审 Git 改动。三个子命令分别评审当前 HEAD、工作区改动和指定修订。 | 命令列表中未发现 Codex `migrate-rollouts` 的对应命令。 |
+| App Server 协议 | Astra Desktop 通过本地 stdio 连接 Astra CLI 的 App Server。 | Codex App Server 是独立的协议接入项，由 [#102](https://github.com/matrixorigin/astra-desktop/issues/102) 跟踪。 |
+| Codex Hooks 和 Apps | Astra Desktop 提供兼容性诊断。 | Codex Hook 执行与 Apps/Connector 宿主分别由 [#96](https://github.com/matrixorigin/astra-desktop/issues/96) 和 [#97](https://github.com/matrixorigin/astra-desktop/issues/97) 跟踪。 |
 
 ### 独立协作子任务
 

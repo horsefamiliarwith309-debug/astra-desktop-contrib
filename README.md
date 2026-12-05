@@ -67,12 +67,14 @@ export ASTRA_DESKTOP_BIN=/absolute/path/to/astra
 
 ### Codex compatibility
 
-The following comparison was checked against local Codex CLI `0.171.0-alpha.13.2` on November 28, 2026.
+This comparison covers Astra Desktop `0.1.14` (commit `f34183e`), Astra CLI `0.2.16`, and Codex CLI `0.171.0-alpha.13.2`.
 
-- Astra Desktop supports sessions across multiple workspaces, subagents, session collaboration, message queuing and interruption, MCP and OAuth, skill and plugin diagnostics, an embedded browser, macOS automation, read-only Codex import, conversation checkpoints with resume and branching, and local releases.
-- The desktop integration uses the Astra CLI's local stdio App Server protocol.
-- Codex features still pending include remote control, Cloud Tasks, general-purpose worktree management, the standalone `review` command, and `migrate-rollouts`.
-- Codex Hooks and Apps support compatibility diagnostics only.
+| Layer | Current support | Gaps |
+| --- | --- | --- |
+| Astra Desktop | Sessions across workspaces, subagents, session collaboration, message queuing and interruption, MCP and OAuth, skill and plugin diagnostics, an embedded browser, macOS automation, read-only Codex import, checkpoints with resume and branching, and local releases. Writable delegated tasks use isolated Git worktrees. | A dedicated Review workflow ([#100](https://github.com/matrixorigin/astra-desktop/issues/100)), general-purpose worktree management, remote control, and Cloud Tasks. |
+| Astra CLI | `astra review`, `astra review head`, `astra review working`, and `astra review rev <TARGET>` run agent reviews for Git changes. The named commands review the current HEAD, working tree, and selected revision respectively. | Codex's `migrate-rollouts` command has no listed Astra equivalent. |
+| App Server protocol | Astra Desktop connects to the Astra CLI over its local stdio App Server protocol. | The Codex App Server protocol is a separate integration tracked in [#102](https://github.com/matrixorigin/astra-desktop/issues/102). |
+| Codex Hooks and Apps | Astra Desktop reports compatibility diagnostics. | Codex Hook execution and Apps/Connector hosting are tracked in [#96](https://github.com/matrixorigin/astra-desktop/issues/96) and [#97](https://github.com/matrixorigin/astra-desktop/issues/97). |
 
 ### Independent collaboration tasks
 
