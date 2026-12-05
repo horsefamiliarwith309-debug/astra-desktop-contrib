@@ -100,115 +100,7 @@ let nextId = 1
 const pending = new Map()
 const rendererErrors = []
 let mainLog = ''
-
-async function launch() {
-  child = spawn(electron, ['.', '--inspect=127.0.0.1:0', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
-    cwd: worktree,
-    detached: true,
-    env: {
-      ...process.env,
-      ASTRA_DESKTOP_BIN: fakeAstra,
-      ASTRA_LOCAL_STATE_ROOT: stateRoot,
-      CODEX_HOME: path.join(evidence, 'codex'),
-      MOI_AUTH_DIR: path.join(evidence, 'moi'),
-      ASTRA_FAKE_MOI_STATE: moiState,
-      ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
-      ASTRA_FAKE_TURN_LOG: turnLog,
-      ASTRA_FAKE_ISOLATED_LOG: '1',
-      ASTRA_FAKE_TURN_DELAY_MS: '1200',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  child.stdout.on('data', (chunk) => { mainLog = `${mainLog}${chunk}`.slice(-12_000) })
-  child.stderr.on('data', (chunk) => { mainLog = `${mainLog}${chunk}`.slice(-12_000) })
-  let targets
-  const deadline = Date.now() + 45_000
-  while (Date.now() < deadline) {
-    try {
-      targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json())
-      if (targets.some((item) => item.type === 'page' && item.title === 'Astra Desktop')) break
-    } catch {
-      // Electron is still starting.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 150))
-  }
-  const target = targets?.find((item) => item.type === 'page' && item.title === 'Astra Desktop')
-  if (!target) throw new Error(`Astra Electron renderer not found.\n${mainLog}`)
-  socket = new WebSocket(target.webSocketDebuggerUrl)
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true })
-    socket.addEventListener('error', reject, { once: true })
-  })
-  socket.addEventListener('message', (event) => {
-    const frame = JSON.parse(String(event.data))
-    if (frame.id && pending.has(frame.id)) {
-      const handlers = pending.get(frame.id)
-      pending.delete(frame.id)
-      frame.error ? handlers.reject(new Error(JSON.stringify(frame.error))) : handlers.resolve(frame.result)
-    }
-    if (frame.method === 'Runtime.exceptionThrown') rendererErrors.push(frame.params)
-    if (frame.method === 'Runtime.consoleAPICalled' && frame.params.type === 'error') rendererErrors.push(frame.params)
-  })
-  await send('Runtime.enable')
-  await send('Page.enable')
-  await send('Page.bringToFront')
-  await waitFor('Boolean(document.querySelector(".desktop-shell") && window.astraDesktop)', 45_000, 'desktop shell')
-}
-
-function send(method, params = {}) {
-  const id = nextId++
-  return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject })
-    socket.send(JSON.stringify({ id, method, params }))
-  })
-}
-
-async function evaluate(expression) {
-  const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
-  if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails))
-  return result.result.value
-}
-
-async function waitFor(expression, timeout = 30_000, label = expression) {
-  const deadline = Date.now() + timeout
-  while (Date.now() < deadline) {
-    if (await evaluate(expression)) return
-    await new Promise((resolve) => setTimeout(resolve, 150))
-  }
-  throw new Error(`Timed out waiting for ${label}`)
-}
-
-async function screenshot(name, width = 1440, height = 900, selector) {
-  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-  await new Promise((resolve) => setTimeout(resolve, 250))
-  const clip = selector ? await evaluate(`(() => {
-    const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
-    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 };
-  })()`) : undefined
-  const result = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, clip })
-  await writeFile(path.join(evidence, `${name}.png`), Buffer.from(result.data, 'base64'))
-}
-
-async function stop(signal = 'SIGTERM') {
-  socket?.close()
-  socket = undefined
-  if (!child || child.exitCode !== null || child.signalCode) return
-  const exited = new Promise((resolve) => child.once('exit', resolve))
-  try { process.kill(-child.pid, signal) } catch { return }
-  if (signal === 'SIGKILL') {
-    await exited
-    return
-  }
-  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5_000))])
-  if (child.exitCode === null && !child.signalCode) {
-    try { process.kill(-child.pid, 'SIGKILL') } catch { /* Already exited. */ }
-    await exited
-  }
-}
-
-async function snapshot() {
-  return evaluate('window.astraDesktop.getSnapshot()')
-}
+let settingsChecked = false
 
 async function clickAt(x, y) {
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
@@ -303,6 +195,119 @@ async function checkSettingsDrawer() {
   console.log(JSON.stringify({ settingsPointerClose: true, settingsEscapeClose: true, settingsMaskClose: true }))
 }
 
+async function launch() {
+  child = spawn(electron, ['.', '--inspect=127.0.0.1:0', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
+    cwd: worktree,
+    detached: true,
+    env: {
+      ...process.env,
+      ASTRA_DESKTOP_BIN: fakeAstra,
+      ASTRA_LOCAL_STATE_ROOT: stateRoot,
+      CODEX_HOME: path.join(evidence, 'codex'),
+      MOI_AUTH_DIR: path.join(evidence, 'moi'),
+      ASTRA_FAKE_MOI_STATE: moiState,
+      ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
+      ASTRA_FAKE_TURN_LOG: turnLog,
+      ASTRA_FAKE_ISOLATED_LOG: '1',
+      ASTRA_FAKE_TURN_DELAY_MS: '1200',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  child.stdout.on('data', (chunk) => { mainLog = `${mainLog}${chunk}`.slice(-12_000) })
+  child.stderr.on('data', (chunk) => { mainLog = `${mainLog}${chunk}`.slice(-12_000) })
+  let targets
+  const deadline = Date.now() + 45_000
+  while (Date.now() < deadline) {
+    try {
+      targets = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json())
+      if (targets.some((item) => item.type === 'page' && item.title === 'Astra Desktop')) break
+    } catch {
+      // Electron is still starting.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+  const target = targets?.find((item) => item.type === 'page' && item.title === 'Astra Desktop')
+  if (!target) throw new Error(`Astra Electron renderer not found.\n${mainLog}`)
+  socket = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true })
+    socket.addEventListener('error', reject, { once: true })
+  })
+  socket.addEventListener('message', (event) => {
+    const frame = JSON.parse(String(event.data))
+    if (frame.id && pending.has(frame.id)) {
+      const handlers = pending.get(frame.id)
+      pending.delete(frame.id)
+      frame.error ? handlers.reject(new Error(JSON.stringify(frame.error))) : handlers.resolve(frame.result)
+    }
+    if (frame.method === 'Runtime.exceptionThrown') rendererErrors.push(frame.params)
+    if (frame.method === 'Runtime.consoleAPICalled' && frame.params.type === 'error') rendererErrors.push(frame.params)
+  })
+  await send('Runtime.enable')
+  await send('Page.enable')
+  await send('Page.bringToFront')
+  await waitFor('Boolean(document.querySelector(".desktop-shell") && window.astraDesktop)', 45_000, 'desktop shell')
+  if (!settingsChecked) {
+    await checkSettingsDrawer()
+    settingsChecked = true
+  }
+}
+
+function send(method, params = {}) {
+  const id = nextId++
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject })
+    socket.send(JSON.stringify({ id, method, params }))
+  })
+}
+
+async function evaluate(expression) {
+  const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+  if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails))
+  return result.result.value
+}
+
+async function waitFor(expression, timeout = 30_000, label = expression) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    if (await evaluate(expression)) return
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  }
+  throw new Error(`Timed out waiting for ${label}`)
+}
+
+async function screenshot(name, width = 1440, height = 900, selector) {
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  const clip = selector ? await evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 };
+  })()`) : undefined
+  const result = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, clip })
+  await writeFile(path.join(evidence, `${name}.png`), Buffer.from(result.data, 'base64'))
+}
+
+async function stop(signal = 'SIGTERM') {
+  socket?.close()
+  socket = undefined
+  if (!child || child.exitCode !== null || child.signalCode) return
+  const exited = new Promise((resolve) => child.once('exit', resolve))
+  try { process.kill(-child.pid, signal) } catch { return }
+  if (signal === 'SIGKILL') {
+    await exited
+    return
+  }
+  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5_000))])
+  if (child.exitCode === null && !child.signalCode) {
+    try { process.kill(-child.pid, 'SIGKILL') } catch { /* Already exited. */ }
+    await exited
+  }
+}
+
+async function snapshot() {
+  return evaluate('window.astraDesktop.getSnapshot()')
+}
+
 async function dispatch(origin, target, instruction, requestId, mode, agentId) {
   const args = JSON.stringify([origin, target, instruction, requestId, mode, agentId])
   return evaluate(`(() => {
@@ -342,7 +347,6 @@ async function rawCollaborationRequest(request) {
 
 try {
   await launch()
-  await checkSettingsDrawer()
   await openAppNavigation(evaluate, waitFor, '能力中心')
   await waitFor('Boolean(document.querySelector(".capability-view"))')
   await waitFor('window.astraDesktop.getCapabilityCenter().then((value) => value.collaborationService.state === "error")', 30_000, 'visible collaboration failure')
