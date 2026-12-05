@@ -3201,7 +3201,18 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         </div>
       </Drawer>
 
-      <Drawer title={ui("工作台设置")} open={settingsOpen} onClose={() => setSettingsOpen(false)} size="min(750px, 100vw)">
+      <Drawer
+        title={ui("工作台设置")}
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        size="min(750px, 100vw)"
+        classNames={{
+          section: "workbench-settings-drawer",
+          header: "workbench-settings-header",
+          close: "workbench-settings-close",
+          mask: "workbench-settings-mask",
+        }}
+      >
         <Tabs className="settings-tabs" tabPlacement={settingsWide ? "start" : "top"} items={[
           { key: "general", label: ui("通用"), children: <div className="settings-content">
             <section className="settings-section">

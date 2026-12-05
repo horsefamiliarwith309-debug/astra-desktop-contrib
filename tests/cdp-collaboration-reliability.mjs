@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
@@ -101,7 +102,7 @@ const rendererErrors = []
 let mainLog = ''
 
 async function launch() {
-  child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
+  child = spawn(electron, ['.', '--inspect=127.0.0.1:0', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
     cwd: worktree,
     detached: true,
     env: {
@@ -209,6 +210,99 @@ async function snapshot() {
   return evaluate('window.astraDesktop.getSnapshot()')
 }
 
+async function clickAt(x, y) {
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 })
+}
+
+async function pressKey(key, code, windowsVirtualKeyCode, modifiers = 0) {
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, modifiers })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, modifiers })
+}
+
+async function resizeNativeWindow(width, height) {
+  const inspector = mainLog.match(/Debugger listening on (ws:\/\/127\.0\.0\.1:[^\s]+)/)?.[1]
+  assert(inspector, 'Isolated Electron main process inspector is unavailable')
+  const mainSocket = new WebSocket(inspector)
+  await once(mainSocket, 'open')
+  try {
+    const reply = once(mainSocket, 'message')
+    mainSocket.send(JSON.stringify({
+      id: 1,
+      method: 'Runtime.evaluate',
+      params: {
+        expression: `(() => {
+          const require = process.getBuiltinModule('module').createRequire(${JSON.stringify(path.join(worktree, 'package.json'))});
+          const window = require('electron').BrowserWindow.getAllWindows().find((item) => item.isVisible());
+          window.setContentSize(${width}, ${height});
+        })()`,
+      },
+    }))
+    const [event] = await reply
+    const frame = JSON.parse(event.data)
+    assert(!frame.error && !frame.result?.exceptionDetails, JSON.stringify(frame))
+  } finally {
+    mainSocket.close()
+  }
+  await waitFor(`innerWidth === ${width} && innerHeight === ${height}`, 5_000, `native window ${width}×${height}`)
+}
+
+async function checkSettingsDrawer() {
+  await waitFor('window.astraDesktop.getSnapshot().then((value) => value.auth.signedIn)')
+  const closeButton = `document.querySelector('.workbench-settings-close')`
+  const visible = `Boolean(${closeButton}?.checkVisibility({ visibilityProperty: true }))`
+  const position = `(() => {
+    const button = ${closeButton};
+    const rect = button.getBoundingClientRect();
+    const x = rect.x + rect.width / 2;
+    const y = rect.y + rect.height / 2;
+    const hit = document.elementFromPoint(x, y);
+    return { x, y, hit: hit?.outerHTML.slice(0, 220), hitsButton: button.contains(hit),
+      settled: button.closest('.workbench-settings-drawer').getBoundingClientRect().right <= innerWidth + 0.1,
+      region: getComputedStyle(button).webkitAppRegion };
+  })()`
+  const open = async () => {
+    await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: ',', ctrlKey: true }))`)
+    await waitFor(visible, 5_000, 'settings drawer opened')
+    try {
+      await waitFor(`(() => {
+        const close = ${position};
+        return close.settled && close.hitsButton;
+      })()`, 5_000, 'settings drawer has finished opening and accepts pointer input')
+    } catch (error) {
+      throw new Error(`Settings close hit test: ${JSON.stringify(await evaluate(position))}`, { cause: error })
+    }
+  }
+  const closed = async () => {
+    await waitFor(`!${visible}`, 5_000, 'settings drawer closed')
+    const state = await snapshot()
+    assert.deepEqual(state.settings, initial.settings)
+    assert(await evaluate('document.querySelector(".composer-input")?.checkVisibility()'))
+  }
+  const initial = await snapshot()
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await resizeNativeWindow(width, height)
+    await open()
+    const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+    await writeFile(path.join(evidence, `settings-close-${width}.png`), Buffer.from(shot.data, 'base64'))
+    const close = await evaluate(position)
+    assert(close.hitsButton, `Settings Close button must receive pointer input at ${width}×${height}`)
+    assert.equal(close.region, 'no-drag')
+    assert(close.x >= 88, 'Settings Close button must clear the native window controls')
+    await clickAt(close.x, close.y)
+    await closed()
+    await open()
+    await pressKey('Escape', 'Escape', 27)
+    await closed()
+  }
+  await resizeNativeWindow(1440, 900)
+  await open()
+  await clickAt(200, 200)
+  await closed()
+  console.log(JSON.stringify({ settingsPointerClose: true, settingsEscapeClose: true, settingsMaskClose: true }))
+}
+
 async function dispatch(origin, target, instruction, requestId, mode, agentId) {
   const args = JSON.stringify([origin, target, instruction, requestId, mode, agentId])
   return evaluate(`(() => {
@@ -248,6 +342,7 @@ async function rawCollaborationRequest(request) {
 
 try {
   await launch()
+  await checkSettingsDrawer()
   await openAppNavigation(evaluate, waitFor, '能力中心')
   await waitFor('Boolean(document.querySelector(".capability-view"))')
   await waitFor('window.astraDesktop.getCapabilityCenter().then((value) => value.collaborationService.state === "error")', 30_000, 'visible collaboration failure')
