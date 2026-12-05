@@ -68,7 +68,7 @@ import { collaborationContinuationPrompt, collaborationInstructionPrompt, collab
 import { interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
-import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, readWorkspaceChangeSetPatch, type WorkspaceTreeSnapshot } from './change-set'
+import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from './change-set'
 import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, saveTaskCheckpointMessage } from './task-checkpoints'
 import { launchAstraWorkContinue, launchAstraWorkStart, showAstraWork } from './work'
 import { bindConversationThread, markQuietTurns, respondToApproval, resolveTurnExecutionContext, scheduledTaskExecution, TurnNotifications, type TurnExecutionContext } from './turn-execution'
@@ -1000,7 +1000,7 @@ async function finalizeTurnCheckpoint(
 }
 
 function conversationChangeSet(conversationId: string, messageId: string): { conversation: Conversation; changes: WorkspaceChangeSet } {
-  const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId)
+  const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId && visibleConversation(item))
   const changes = conversation?.messages.find((item) => item.id === messageId)?.changes
   if (!conversation || !changes) throw new Error('没有找到这次任务的改动记录。')
   return { conversation, changes }
@@ -4073,6 +4073,10 @@ function desktopCommands(): DesktopCommands {
       const { changes } = conversationChangeSet(conversationId, messageId)
       return { patch: await readWorkspaceChangeSetPatch(changes) }
     },
+    listConversationChangeFiles: (conversationId, messageId, page) =>
+      listWorkspaceReviewFiles(conversationChangeSet(conversationId, messageId).changes, page),
+    readConversationChangeChunk: (conversationId, messageId, file, chunk) =>
+      readWorkspaceReviewChunk(conversationChangeSet(conversationId, messageId).changes, file, chunk),
     browser: browserApi,
   }
 }

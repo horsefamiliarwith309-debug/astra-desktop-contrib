@@ -156,7 +156,9 @@ const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-d
     ASTRA_QA_REAL_GIT: realGit,
     ASTRA_DESKTOP_BIN: path.join(root, 'tests', 'fixtures', 'fake-notifications-astra.mjs'),
     ASTRA_LOCAL_STATE_ROOT: stateRoot,
+    ASTRA_CLI_CREDENTIALS_DIR: path.join(temporary, 'credentials'),
     CODEX_HOME: path.join(temporary, 'codex'),
+    MOI_AUTH_DIR: path.join(temporary, 'moi'),
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
@@ -417,8 +419,10 @@ try {
   await evaluate('window.astraDesktop.updateSettings({ notificationsEnabled: true })')
   const branch = await evaluate(`window.astraDesktop.branchFromTaskCheckpoint(${JSON.stringify(origin.id)}, ${JSON.stringify(checkpoint.id)})`)
   assert.notEqual(branch.id, origin.id)
-  assert.equal(branch.messages.at(-1)?.id, checkpoint.messageId)
-  assert.equal(branch.messages.at(-1)?.tools.length, 0)
+  const savedAtBranchPoint = branch.messages.find((item) => item.id === checkpoint.messageId)
+  assert.ok(savedAtBranchPoint)
+  assert.equal(savedAtBranchPoint.tools.length, 0)
+  await waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => !snapshot.runningConversationIds.includes(${JSON.stringify(branch.id)}))`)
   assert.equal(await readFile(userNote, 'utf8'), 'notes written during the task\n')
   await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(origin.id)})`)
   const gitBeforeManual = await readFile(gitLog, 'utf8')
@@ -472,24 +476,54 @@ try {
   const large = await evaluate('window.astraDesktop.newConversation()')
   await sendPrompt('需要审批的大文件验证')
   await waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.approvals.length === 1)')
-  await writeFile(path.join(workspace, 'large.txt'), `${'x'.repeat(512)}\n`.repeat(22_000))
+  const repeated = `${'x'.repeat(512)}\n`.repeat(11_000)
+  await Promise.all([
+    writeFile(path.join(workspace, 'a-large.txt'), `saved first line\n${repeated}saved last line\n`),
+    writeFile(path.join(workspace, 'b-large.txt'), repeated),
+    writeFile(path.join(workspace, 'c-binary.dat'), Buffer.from([0, 128, 255])),
+    ...Array.from({ length: 205 }, (_, index) => writeFile(
+      path.join(workspace, `row-${String(index).padStart(3, '0')}.txt`), `row ${index}\n`,
+    )),
+  ])
   await evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => window.astraDesktop.respondApproval(snapshot.approvals[0].id, 'allow_once'))`)
   await waitForCompletedTurn(large.id)
   const largeChanges = await evaluate(`window.astraDesktop.getSnapshot().then((snapshot) =>
     snapshot.conversations.find((item) => item.id === ${JSON.stringify(large.id)}).messages.at(-1).changes)`)
-  assert.equal(largeChanges.fileCount, 1)
-  assert.equal(largeChanges.additions, 22_000)
-  assert.equal(largeChanges.files[0].path, 'large.txt')
-  assert.equal(largeChanges.patchPath, '')
-  await waitFor('document.querySelector(".change-summary-warning")?.textContent.includes("请在工作区查看文件改动")')
-  assert.ok(await evaluate('document.querySelector(".change-summary-actions button")?.disabled'))
+  assert.equal(largeChanges.fileCount, 208)
+  assert.equal(largeChanges.additions, 22_207)
+  assert.equal(largeChanges.fileReview.unavailable, 1)
+  await writeFile(path.join(workspace, 'a-large.txt'), 'changed after the snapshot\n')
+  const reviewFiles = (page) => evaluate(`window.astraDesktop.listConversationChangeFiles(${JSON.stringify(large.id)}, ${JSON.stringify(largeChanges.messageId)}, ${page})`)
+  const firstPage = await reviewFiles(1)
+  const lastPage = await reviewFiles(Math.ceil(firstPage.total / firstPage.pageSize))
+  assert.equal(lastPage.files.at(-1).path, 'row-204.txt')
+  await evaluate(`document.querySelector('#message-${largeChanges.messageId} .change-summary-actions button').click()`)
+  await waitFor('document.querySelector(".change-file-review-count")?.textContent.includes("208")')
+  await waitFor('document.querySelector(".change-file-review-list")?.textContent.includes("二进制文件无法显示文本 Diff")')
+  await screenshot('large-diff-files-1440')
+  await screenshot('large-diff-files-390', 390, 844)
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true)
+  await evaluate('document.querySelector(".change-file-review .ant-pagination-next button").click()')
+  await waitFor('document.querySelector(".change-file-review-list")?.textContent.includes("row-012.txt")')
+  await evaluate('document.querySelector(".change-file-review .ant-pagination-prev button").click()')
+  await waitFor('Boolean(document.querySelector(\'.change-file-review-file[title="a-large.txt"]\'))')
+  await evaluate('document.querySelector(\'.change-file-review-file[title="a-large.txt"]\').click()')
+  await waitFor('document.querySelector(".change-review-diff")?.textContent.includes("saved first line")')
+  await screenshot('large-diff-chunk-390', 390, 844)
+  await evaluate('document.querySelector(".change-file-review .ant-pagination-next button").click()')
+  await waitFor('document.querySelector(".change-review-diff")?.textContent.includes("xxxxxxxx") && !document.querySelector(".change-review-diff").textContent.includes("saved first line")')
+  const lastChunk = await evaluate(`window.astraDesktop.readConversationChangeChunk(${JSON.stringify(large.id)}, ${JSON.stringify(largeChanges.messageId)}, 0, ${firstPage.files[0].chunks})`)
+  assert.match(lastChunk, /saved last line/)
+  assert.doesNotMatch(lastChunk, /changed after the snapshot/)
+  await key('Escape', 'Escape', 27)
+  await waitFor('!document.querySelector(".change-file-review")')
   assert.deepEqual(notificationKinds, ['completed', 'failed', 'approval', 'collaboration'])
   assert.equal(errors.length, 0, JSON.stringify(errors))
   const result = {
     notificationKinds,
     corruptSnapshotRecovery: true,
     readOnlyWorkspaceDiff: true,
-    oversizedDiffSummary: true,
+    oversizedDiffReview: { files: largeChanges.fileCount, additions: largeChanges.additions, chunks: firstPage.files[0].chunks },
     defaultTurnOnlyUsesCurrentInput: true,
     explicitReferenceReachesStdio: true,
     searchProjectionUpdatedAfterSaveAndDelete: true,

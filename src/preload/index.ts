@@ -110,6 +110,8 @@ const api: DesktopApi = {
   writeClipboard: (text) => ipcRenderer.invoke('astra:writeClipboard', text),
   exportConversation: (id, format) => ipcRenderer.invoke('astra:exportConversation', id, format),
   reviewConversationChanges: (conversationId, messageId) => ipcRenderer.invoke('astra:reviewConversationChanges', conversationId, messageId),
+  listConversationChangeFiles: (conversationId, messageId, page) => ipcRenderer.invoke('astra:listConversationChangeFiles', conversationId, messageId, page),
+  readConversationChangeChunk: (conversationId, messageId, file, chunk) => ipcRenderer.invoke('astra:readConversationChangeChunk', conversationId, messageId, file, chunk),
   browser: {
     open: (target, url) => ipcRenderer.invoke('astra:browser.open', target, url),
     close: (target) => ipcRenderer.invoke('astra:browser.close', target),

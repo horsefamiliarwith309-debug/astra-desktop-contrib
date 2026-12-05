@@ -106,7 +106,10 @@ input.on('line', (line) => {
     }
     const completeTurn = () => {
       if (activeTurn?.turnId !== turnId) return
-      if (prompt.includes('审批')) {
+      if (prompt.includes('请从任务检查点继续：')) {
+        // Checkpoint context can quote the fixture's earlier approval prompts.
+        complete(turnId, '已从检查点继续任务。')
+      } else if (prompt.includes('审批')) {
         for (const [id, command] of [['prepare', 'pwd'], ['inspect', 'git status --short']]) {
           const item = { id, type: 'dynamicToolCall', name: 'shell', arguments: { description: command } }
           send({ jsonrpc: '2.0', method: 'item/started', params: { item } })

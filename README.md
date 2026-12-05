@@ -41,7 +41,7 @@ export ASTRA_DESKTOP_BIN=/absolute/path/to/astra
 
 ### Workspace changes and conversation checkpoints
 
-- After a task ends, review workspace changes and a read-only diff. The changes can include edits made by you, your editor, or another session during the same period. For diffs over 10 MB, the app still shows the file list and line counts. Open the workspace to inspect the full changes.
+- After a task ends, review the saved workspace diff. It can include edits made by you, your editor, or another session during the same period. Large snapshots open a paginated file list and load text diffs in chunks. The review identifies entries it could not display, including binary files, non-UTF-8 content, changes over 16 MiB per file, and entries beyond the 128 MiB snapshot storage limit.
 - Conversation checkpoints capture message snapshots at task start and end and when you save manually. In a Git workspace or a regular folder, you can use a checkpoint to continue chatting with the files in their current state or branch into a new session.
 - If a conversation snapshot is corrupt or unreadable, the app preserves the original file. Check file permissions or restore from a backup, then retry from the affected session.
 
