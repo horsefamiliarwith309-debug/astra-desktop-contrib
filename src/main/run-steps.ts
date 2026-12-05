@@ -90,14 +90,17 @@ export function completeToolCall(
   return completedSteps
 }
 
-export function updateThinkingStep(steps: RunStep[], delta: string, now: string, id: string): RunStep {
-  let step = [...steps].reverse().find((item) => item.kind === 'thinking' && item.status === 'running')
-  if (!step) {
-    step = { id, kind: 'thinking', title: '思考', status: 'running', startedAt: now, detail: '' }
-    steps.push(step)
-  }
-  step.detail = `${step.detail || ''}${delta}`.trim().slice(0, MAX_DETAIL_CHARS)
-  return step
+export function startThinkingStep(steps: RunStep[], now: string, id: string): boolean {
+  if (steps.some((step) => step.kind === 'thinking' && step.status === 'running')) return false
+  steps.push({ id, kind: 'thinking', title: '思考', status: 'running', startedAt: now })
+  return true
+}
+
+export function completeThinkingStep(steps: RunStep[], now: string): boolean {
+  const step = [...steps].reverse().find((item) => item.kind === 'thinking' && item.status === 'running')
+  if (!step) return false
+  finishStep(step, 'completed', now)
+  return true
 }
 
 export function startMessageStep(steps: RunStep[], now: string, id: string): void {

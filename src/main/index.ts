@@ -12,7 +12,7 @@ import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
 import { createTaskWorkspace, taskSandbox } from './task-workspace'
-import { interjectionIntent } from './interjection'
+import { interjectionIntent, isAdmittedConversationMessage, settleGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
@@ -30,7 +30,7 @@ import { canUseImportedWorkspace, isCodexWorkspace } from './codex-workspace'
 import { isAstraConversationPath, saveAstraConversationSnapshot } from './astra-conversations'
 import { codexContinuationPrompt, findEmptyConversation, normalizeEmptyConversations, sideTaskContinuationPrompt } from './conversation-context'
 import { ConversationBrowsers } from './browser'
-import { snapshotConversations } from './conversation-snapshot'
+import { snapshotConversations, visibleRunSteps } from './conversation-snapshot'
 import { AutomationBridge } from './automation-bridge'
 import { automationInstructions } from './automation-instructions'
 import { automationRoot, automationWrapperPath } from './automation-paths'
@@ -55,7 +55,7 @@ import { configureMcpCredential as configureMcpCredentialConfig, configureWechat
 import { authorizeAndSaveMcpOAuth } from './mcp-oauth'
 import { CapabilityEventStore } from './capability-events'
 import { readCapabilityCenter } from './capability-center'
-import { completeMessageStep, completeRunningSteps, completeToolCall, startMessageStep, startToolStep, updateThinkingStep } from './run-steps'
+import { completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
 import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection } from './subagents'
 import { attachmentRoot, isAttachmentPath, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { withFilePrompt } from './file-policy'
@@ -178,6 +178,7 @@ interface ActiveTurn {
   lastActivityAt: number
   quiet: boolean
   runId?: string
+  guidanceDelivery?: Promise<void>
   budgetTimer?: ReturnType<typeof setTimeout>
   collaborationTaskId?: string
   changeBaseline?: WorkspaceTreeSnapshot
@@ -365,6 +366,11 @@ async function snapshot(publish = false): Promise<DesktopSnapshot> {
     update: updateService?.snapshot(),
     voice: voiceInputService?.snapshot() || { status: 'idle', locale: 'zh-CN', elapsedMs: 0 },
     runningConversationIds: runningConversationIds().filter((id) => visibleIds.has(id)),
+    stoppingConversationIds: [...interruptedTurns].filter((id) => visibleIds.has(id) && activeTurns.has(id)),
+    liveGuidanceConversationIds: [...activeTurns.values()]
+      .filter((turn) => visibleIds.has(turn.conversationId) && !turn.scheduledRunId && turn.process.supportsActiveRunGuidance
+        && !interruptedTurns.has(turn.conversationId) && !recoveryOperations.has(turn))
+      .map((turn) => turn.conversationId),
     reconnectingConversations: [...reconnectingTurns].filter(([id]) => visibleIds.has(id))
       .map(([conversationId, attempt]) => ({ conversationId, attempt, maxAttempts: MAX_RECONNECT_ATTEMPTS })),
     quietConversationIds: [...activeTurns.values()].filter((turn) => turn.quiet && visibleIds.has(turn.conversationId))
@@ -1271,21 +1277,16 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     if (!offset) startMessageStep(messageSteps(message), now, crypto.randomUUID())
     message.text += delta
     message.status = 'streaming'
-    messageDelta = { messageId: message.id, updatedAt: now, offset, text: delta, ...(!offset && { steps: message.steps }) }
-  } else if (method === 'item/reasoning/textDelta') {
+    messageDelta = { messageId: message.id, updatedAt: now, offset, text: delta, ...(!offset && { steps: visibleRunSteps(message.steps) }) }
+  } else if (method === 'item/reasoning/textDelta'
+    || ((method === 'item/started' || method === 'item/completed') && (params.item as { type?: unknown })?.type === 'reasoning')) {
     const message = streamingMessage(conversation)
     if (message.role !== 'assistant') return
-    const delta = params.delta || params.text
-    if (typeof delta !== 'string' || !delta) return
-    const steps = messageSteps(message)
-    const previous = [...steps].reverse().find((step) => step.kind === 'thinking' && step.status === 'running')
-    const offset = previous?.detail?.length || 0
-    const step = updateThinkingStep(steps, delta, now, previous?.id || crypto.randomUUID())
-    message.status = 'streaming'
-    messageDelta = {
-      messageId: message.id, updatedAt: now, offset, text: (step.detail || '').slice(offset), stepId: step.id,
-      ...(!previous && { steps }),
-    }
+    const changed = method === 'item/completed'
+      ? completeThinkingStep(messageSteps(message), now)
+      : startThinkingStep(messageSteps(message), now, crypto.randomUUID())
+    if (changed || resumedOutput) void broadcast()
+    return
   } else if (method === 'item/started') {
     const item = params.item as { type?: string; name?: string; tool?: string; arguments?: { description?: string }; input?: { description?: string } }
     if (item?.type === 'dynamicToolCall') {
@@ -1328,6 +1329,14 @@ async function handleNotification(conversationId: string, current: AstraProcess,
         if (step) await queueStepCheckpoint(conversation, message, step)
       }
     }
+  } else if (method === 'turn/userIntentApplied' || method === 'turn/userIntentReturned') {
+    const guidance = conversation.messages.find((message) => (
+      message.role === 'user' && message.id === params.intentId && message.guidance?.turnId === active.turnId
+    ))
+    if (!guidance || (active.runId && params.runId && active.runId !== params.runId)) return
+    if (updateGuidance(guidance, method === 'turn/userIntentApplied' ? 'applied' : 'returned')) {
+      await conversationPersistence.save(conversation)
+    }
   } else if (method === 'turn/runtimeFeedback') {
     const feedback = params.runtimeFeedback as { identity?: { run_id?: string } } | undefined
     if (active && typeof feedback?.identity?.run_id === 'string') active.runId = feedback.identity.run_id
@@ -1365,6 +1374,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     }
   } else if (method === 'turn/completed') {
     clearTimeout(active.budgetTimer)
+    settleGuidance(conversation, active.turnId)
     const status = String(params.status || 'failed')
     const interrupted = isIntentionalInterruption(status, interruptedTurns.has(conversationId))
     const message = [...conversation.messages].reverse().find((item) => item.role === 'assistant')
@@ -1404,6 +1414,13 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     try {
       const followUp = outcome === 'interrupted' && interjectionInterrupts.has(active)
         ? conversation.messages.find(isQueuedInterjection) : undefined
+      if (followUp?.replaceActiveTask) {
+        for (const pending of conversation.messages) {
+          if (pending.status !== 'queued' || pending.queuedFollowUpToTurnId !== active.turnId) continue
+          pending.status = 'interrupted'
+          pending.guidance = { turnId: active.turnId, status: 'returned' }
+        }
+      }
       if (followUp && !followUp.replaceActiveTask && active.collaborationTaskId) {
         followUp.collaborationTaskId = active.collaborationTaskId
         followUp.collaborationFollowUp = true
@@ -1499,6 +1516,7 @@ async function failTurn(
       completeRunningSteps(messageSteps(message), 'failed', new Date().toISOString())
     }
     if (conversation) {
+      if (active) settleGuidance(conversation, active.turnId)
       outcomeMessage = {
         id: crypto.randomUUID(),
         role: 'system',
@@ -2090,10 +2108,12 @@ async function interruptConversation(conversationId: string): Promise<void> {
     return
   }
   interruptedTurns.add(conversationId)
+  void broadcast()
   try {
     await active.process.request('turn/interrupt', { threadId: active.threadId, turnId: active.turnId })
   } catch (error) {
     if (activeTurns.get(conversationId) === active) interruptedTurns.delete(conversationId)
+    void broadcast()
     throw error
   }
 }
@@ -2471,6 +2491,9 @@ async function startTurn(
         : continuationTask
           ? collaborationContinuationPrompt(continuationTask, continuationTarget?.title || '目标对话', prompt)
           : prompt || (queuedMessage?.conversationReferences?.length ? '请根据引用的对话摘要接续工作。' : '请阅读这些文件，总结关键内容。')
+      if (queuedMessage?.replaceActiveTask) {
+        requestText = `用户已切换到一项独立的新任务。请只处理下面的请求，等用户明确要求再恢复上一项任务。\n\n${requestText}`
+      }
       conversation.model = effectiveExecution.model
       seedConversationContext(
         conversation,
@@ -2546,7 +2569,7 @@ async function startTurn(
       }
 
       const priorMessages = conversation.messages.filter((message) => (
-        message.id !== pendingUserMessageId && message.id !== assistantMessage?.id && message.status !== 'queued'
+        message.id !== pendingUserMessageId && message.id !== assistantMessage?.id && isAdmittedConversationMessage(message)
       ))
       const priorConversation = { ...conversation, messages: priorMessages }
       const useRestartHistory = bound.restartedRuntime && priorMessages.length > 0 && !codexSeed && !branchSeed && !sideTaskParent
@@ -2751,6 +2774,7 @@ async function interruptForInterjection(conversation: Conversation): Promise<voi
   } catch (error) {
     if (activeTurns.get(conversation.id) !== active) return
     interjectionInterrupts.delete(active)
+    for (const message of conversation.messages.filter(isQueuedInterjection)) message.interruptionDeferred = true
     conversation.messages.push({
       id: crypto.randomUUID(),
       role: 'system',
@@ -2763,6 +2787,28 @@ ${errorText(error)}`,
     await conversationPersistence.save(conversation).catch(console.error)
     await broadcast().catch(console.error)
   }
+}
+
+async function deliverLiveGuidance(conversation: Conversation, message: ChatMessage, active: ActiveTurn): Promise<void> {
+  if (message.guidance?.status !== 'submitting') return
+  if (pausingForQuit || activeTurns.get(conversation.id) !== active || interruptedTurns.has(conversation.id)) {
+    updateGuidance(message, 'returned')
+  } else {
+    try {
+      const receipt = await active.process.request('turn/guide', {
+        threadId: active.threadId, turnId: active.turnId, intentId: message.id, text: message.text,
+      }, 17_000)
+      const confirmed = receipt.intentId === message.id && receipt.status === 'accepted_remote'
+        && typeof receipt.runId === 'string' && Number.isSafeInteger(receipt.eventIndex)
+        && Number(receipt.eventIndex) >= 0 && (!active.runId || active.runId === receipt.runId)
+      updateGuidance(message, confirmed ? 'accepted' : 'unconfirmed')
+    } catch (error) {
+      const failure = error instanceof Error ? error.cause as { data?: { code?: string } } | undefined : undefined
+      updateGuidance(message, failure?.data?.code === 'guidance_not_sent' ? 'returned' : 'unconfirmed')
+    }
+  }
+  await conversationPersistence.save(conversation).catch(console.error)
+  await broadcast().catch(console.error)
 }
 
 async function sendMessage(
@@ -2808,22 +2854,29 @@ async function sendMessage(
     const busy = isConversationBusy(conversation.id)
     if (busy && intent === 'stop' && !attachments.length && !references.length) {
       await interruptConversation(conversation.id)
-      return { ok: true }
+      return { ok: true, receipt: { action: 'stop' } }
     }
     const interjection = busy && (intent === 'redirect' || intent === 'replace')
+    const active = activeTurns.get(conversation.id)
+    const textOnlyFollowUp = intent === 'guide' && !attachments.length && !references.length
+    const live = active && !active.scheduledRunId && textOnlyFollowUp && active.process.supportsActiveRunGuidance
+      && !interruptedTurns.has(conversation.id) && !recoveryOperations.has(active) ? active : undefined
     const message: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
       text: prompt,
       createdAt: now,
-      status: 'queued',
+      ...(live ? { guidance: { turnId: live.turnId, status: 'submitting' } } : { status: 'queued' }),
       tools: [],
       moiGeneration: observed.session?.generation,
+      ...(!live && active && textOnlyFollowUp ? { queuedFollowUpToTurnId: active.turnId } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(references.length ? { conversationReferences: references } : {}),
       ...(interjection ? { interjection, replaceActiveTask: intent === 'replace' } : {}),
     }
-    conversation.messages.push(message)
+    const assistantIndex = live ? conversation.messages.lastIndexOf(streamingMessage(conversation)) : -1
+    if (assistantIndex >= 0) conversation.messages.splice(assistantIndex, 0, message)
+    else conversation.messages.push(message)
     const titleSource = prompt || (references.length ? `接续 ${references[0].title}` : `文件附件 × ${attachments.length}`)
     if (!conversation.titleOverride && conversation.title === 'New conversation') {
       const fallbackTitle = fallbackConversationTitle(titleSource)
@@ -2846,11 +2899,19 @@ async function sendMessage(
       throw error
     }
     recorded = true
+    if (live) {
+      live.guidanceDelivery = (live.guidanceDelivery ?? Promise.resolve())
+        .then(() => deliverLiveGuidance(conversation, message, live))
+      await broadcast()
+      return { ok: true, receipt: { action: 'guidance', messageId: message.id } }
+    }
     if (interjection) void interruptForInterjection(conversation)
     await store.save()
     await broadcast()
     await drainQueuedMessages(conversation.id)
-    return { ok: true }
+    return busy
+      ? { ok: true, receipt: { action: interjection ? 'switch' : 'queued', messageId: message.id } }
+      : { ok: true }
   } catch (error) {
     return { ok: false, error: errorText(error), recorded, ...(!recorded && draftTarget ? { draftTarget } : {}) }
   }

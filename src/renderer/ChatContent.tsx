@@ -1,6 +1,6 @@
 import { productText, ui } from '@shared/ui-language'
 import { useEffect, useRef, useState } from 'react'
-import { App as AntApp, Button, Image, Tooltip } from 'antd'
+import { App as AntApp, Button, Image, Tag, Tooltip } from 'antd'
 import {
   BranchesOutlined,
   BulbOutlined,
@@ -164,7 +164,7 @@ function SubagentActivityMessages({
                   <StepIcon step={step} />
                   <div className="subagent-work-copy">
                     <strong>{productText(step.title)}</strong>
-                    {step.detail && <span title={step.detail}>{step.detail}</span>}
+                    {step.kind !== 'thinking' && step.detail && <span title={step.detail}>{step.detail}</span>}
                   </div>
                 </div>
               ))}
@@ -321,7 +321,7 @@ function RunSteps({
                 <StepIcon step={step} />
                 <div className="run-step-copy">
                   <div className="run-step-title">{productText(step.title)}{step.durationMs !== undefined && step.status !== 'running' && <span>{formatDuration(step.durationMs)}</span>}</div>
-                  {step.detail && <div className="run-step-detail" title={step.detail}>{step.detail}</div>}
+                  {step.kind !== 'thinking' && step.detail && <div className="run-step-detail" title={step.detail}>{step.detail}</div>}
                 </div>
               </div>
             )
@@ -477,8 +477,21 @@ export function MessageView({
             </div>
           )}
           {message.text && <div className="user-bubble">{message.text}</div>}
+          {message.guidance && (
+            <div role="status" className="message-guidance-status" data-guidance-status={message.guidance.status}>
+              <Tag className="message-guidance-tag" color={message.guidance.status === 'applied' ? 'success' : message.guidance.status === 'returned' || message.guidance.status === 'unconfirmed' ? 'warning' : 'processing'}>
+                {{
+                  submitting: ui("正在投递到当前任务"),
+                  accepted: ui("已接收，等待当前任务采纳"),
+                  applied: ui("当前任务已采纳"),
+                  returned: ui("未送达或未采纳，消息已保留"),
+                  unconfirmed: ui("投递状态未确认，消息已保留"),
+                }[message.guidance.status]}
+              </Tag>
+            </div>
+          )}
           {message.status !== 'streaming' && (message.text || Boolean(message.attachments?.length)) && (
-            <MessageActions text={message.text} message={message} handlers={{ onEditMessage, onBranchMessage, canRetry }} />
+            <MessageActions text={message.text} message={message} handlers={message.guidance ? {} : { onEditMessage, onBranchMessage, canRetry }} />
           )}
         </div>
       </article>

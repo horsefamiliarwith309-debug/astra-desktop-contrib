@@ -20,8 +20,12 @@ export type ConversationTarget = { workspaceId: string; conversationId: string |
 
 export type SendMessageMode = 'steer' | 'queue' | 'redirect' | 'replace'
 
+export type InterjectionReceipt =
+  | { action: 'stop' }
+  | { action: 'queued' | 'guidance' | 'switch'; messageId: string }
+
 export type SendMessageResult =
-  | { ok: true }
+  | { ok: true; receipt?: InterjectionReceipt }
   | { ok: false; error: string; recorded: boolean; draftTarget?: ConversationTarget }
 
 export type ConversationModelSelection = { model: string; reasoningEffort?: string }
@@ -120,6 +124,8 @@ export interface ToolCall {
   durationMs?: number
 }
 
+export type LiveGuidanceStatus = 'submitting' | 'accepted' | 'applied' | 'returned' | 'unconfirmed'
+
 export type ChatMessage = {
   id: string
   role: MessageRole
@@ -136,6 +142,9 @@ export type ChatMessage = {
   moiGeneration?: string
   continuationOfTaskId?: string
   interjection?: boolean
+  interruptionDeferred?: boolean
+  guidance?: { turnId: string; status: LiveGuidanceStatus }
+  queuedFollowUpToTurnId?: string
   changes?: WorkspaceChangeSet
   checkpointIds?: string[]
   conversationReferences?: ConversationReference[]
@@ -968,6 +977,8 @@ export interface DesktopSnapshot {
   voice?: VoiceInputState
   update?: UpdateSnapshot
   runningConversationIds: string[]
+  stoppingConversationIds?: string[]
+  liveGuidanceConversationIds?: string[]
   quietConversationIds?: string[]
   unclaimedConversationCount?: number
   reconnectingConversations?: Array<{ conversationId: string; attempt: number; maxAttempts: number }>

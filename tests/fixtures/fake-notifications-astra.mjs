@@ -17,6 +17,11 @@ if (args.includes('--version')) {
   process.exit(0)
 }
 if (args[0] === 'auth' && args[1] === 'status') {
+  const gate = process.env.ASTRA_QA_AUTH_GATE
+  const deadline = Date.now() + 8_000
+  while (gate && existsSync(gate) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
   console.log(process.env.ASTRA_FAKE_MOI_STATE ? readFileSync(process.env.ASTRA_FAKE_MOI_STATE, 'utf8') : JSON.stringify({ version: 1, state: 'not_configured' }))
   process.exit(0)
 }
@@ -31,6 +36,7 @@ if (args[0] === 'model' && args[1] === 'list') {
 }
 
 let turnSequence = 0
+const liveGuidance = process.env.ASTRA_QA_LIVE_GUIDANCE === '1'
 let activeTurn
 const pendingApprovals = new Map()
 const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
@@ -46,8 +52,12 @@ function complete(turnId, text) {
 input.on('line', (line) => {
   if (!line.trim()) return
   const frame = JSON.parse(line)
-  if (process.env.ASTRA_QA_RPC_LOG && ['turn/start', 'turn/interrupt'].includes(frame.method)) {
+  if (process.env.ASTRA_QA_RPC_LOG && ['turn/start', 'turn/interrupt', 'turn/guide'].includes(frame.method)) {
     appendFileSync(process.env.ASTRA_QA_RPC_LOG, `${JSON.stringify(frame)}\n`)
+  }
+  if (frame.method === 'initialize' && liveGuidance) {
+    send({ id: frame.id, result: { capabilities: { activeRunGuidance: true } } })
+    return
   }
   const gate = process.env.ASTRA_QA_BIND_GATE
   if (frame.method === 'thread/resume' && gate && existsSync(gate)) {
@@ -69,8 +79,31 @@ input.on('line', (line) => {
     turnSequence += 1
     const turnId = `fake-turn-${turnSequence}`
     const prompt = promptText(frame.params || {})
-    activeTurn = { turnId, threadId: frame.params.threadId }
+    activeTurn = { turnId, threadId: frame.params.threadId, delayedStop: /验证实时补充|验证明确停止/.test(prompt) }
     send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
+    if (prompt.includes('验证实时补充')) {
+      send({ method: 'item/started', params: { turnId, item: { type: 'reasoning', text: 'synthetic-private-reasoning-start' } } })
+      send({ method: 'item/reasoning/textDelta', params: { turnId, delta: 'synthetic-private-reasoning-delta' } })
+      send({ method: 'item/completed', params: { turnId, item: { type: 'reasoning', text: 'synthetic-private-reasoning-completed' } } })
+    }
+    const longToolGate = process.env.ASTRA_QA_LONG_TOOL_GATE
+    if (longToolGate && prompt === '等待长工具完成') {
+      const item = { id: 'long-tool', type: 'dynamicToolCall', name: 'shell', arguments: { description: 'run the long test fixture' } }
+      activeTurn.awaitingTool = true
+      activeTurn.guidance = []
+      send({ method: 'item/started', params: { turnId, item } })
+      const timer = setInterval(() => {
+        if (activeTurn?.turnId !== turnId) { clearInterval(timer); return }
+        if (!existsSync(longToolGate)) return
+        clearInterval(timer)
+        send({ method: 'item/completed', params: { turnId, item } })
+        for (const intent of activeTurn.guidance) {
+          send({ method: 'turn/userIntentApplied', params: { ...intent, status: 'applied' } })
+        }
+        complete(turnId, activeTurn.guidance.length ? 'The running task applied the follow-up.' : 'The long task finished.')
+      }, 25)
+      return
+    }
     const completeTurn = () => {
       if (activeTurn?.turnId !== turnId) return
       if (prompt.includes('审批')) {
@@ -109,16 +142,48 @@ input.on('line', (line) => {
     }
     return
   }
+  if (frame.method === 'turn/guide' && liveGuidance) {
+    const { threadId, turnId, intentId, text } = frame.params
+    if (activeTurn?.threadId !== threadId || activeTurn?.turnId !== turnId || text.includes('拒绝投递')) {
+      send({ id: frame.id, error: { message: 'Guidance was not admitted.', data: { code: 'guidance_not_sent' } } })
+      return
+    }
+    const result = { intentId, runId: 'fixture-run', status: 'accepted_remote', eventIndex: 3 }
+    if (text.includes('回执异常')) {
+      send({ id: frame.id, result: { ...result, intentId: 'wrong-intent' } })
+      return
+    }
+    send({ id: frame.id, result })
+    const rest = { intentId, turnId, content: text, delivery: 'guide_current_run' }
+    if (activeTurn.awaitingTool) {
+      activeTurn.guidance.push(rest)
+      return
+    }
+    setTimeout(() => {
+      if (activeTurn?.turnId !== turnId) return
+      if (text.includes('未能采纳')) {
+        send({ method: 'turn/userIntentReturned', params: { ...rest, status: 'returned' } })
+        return
+      }
+      send({ method: 'turn/userIntentApplied', params: { ...rest, status: 'applied' } })
+      if (text.includes('顺便问')) {
+        send({ method: 'item/agentMessage/delta', params: { turnId, delta: '简答：检查会保留现有测试。任务继续执行。' } })
+      }
+      send({ method: 'warning', params: { turnId, message: '运行时状态：停止 当前无须等待' } })
+    }, 180)
+    return
+  }
   if (frame.method === 'turn/interrupt') {
     const { threadId, turnId } = frame.params
     if (activeTurn?.threadId !== threadId || activeTurn?.turnId !== turnId) {
       send({ jsonrpc: '2.0', id: frame.id, error: { message: 'Wrong turn to interrupt.' } })
       return
     }
+    const delay = activeTurn.delayedStop ? 450 : 0
     activeTurn = undefined
     pendingApprovals.delete(`approval-${turnId}`)
     send({ jsonrpc: '2.0', id: frame.id, result: {} })
-    send({ jsonrpc: '2.0', method: 'turn/completed', params: { status: 'interrupted', turn: { id: turnId } } })
+    setTimeout(() => send({ jsonrpc: '2.0', method: 'turn/completed', params: { status: 'interrupted', turn: { id: turnId } } }), delay)
     return
   }
   if (frame.method === 'approval/respond') {
