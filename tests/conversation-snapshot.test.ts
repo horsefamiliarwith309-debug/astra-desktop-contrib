@@ -54,12 +54,16 @@ describe('conversation snapshot summaries', () => {
   })
 
   it('retains collaboration notice identifiers without retaining every message', () => {
+    const receipt = { role: 'system' as const, text: '协作回传：完成', status: 'completed' as const, createdAt: '2026-01-01T00:00:00.000Z', tools: [] }
     const source = conversation('notice', [
-      { id: 'notice-1', role: 'system', text: '协作回传：完成', status: 'completed', createdAt: '2026-01-01T00:00:00.000Z', tools: [] },
+      { ...receipt, id: 'notice-1' },
+      { ...receipt, id: 'failed-receipt', status: 'failed' },
+      { ...receipt, id: 'normal-message', role: 'assistant' },
+      { ...receipt, id: 'notice-2' },
     ])
     const [summary] = snapshotConversations([source], null)
     expect(summary.messages).toEqual([])
-    expect(summary.collaborationNoticeIds).toEqual(['notice-1'])
+    expect(summary.collaborationNoticeIds).toEqual(['notice-1', 'notice-2'])
   })
 
   it('retains the latest user timestamp in an inactive conversation summary', () => {

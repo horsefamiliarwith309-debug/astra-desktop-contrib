@@ -37,7 +37,10 @@ const conversations = ['origin-a', 'origin-b', 'target-c', 'target-d'].map((id) 
     createdAt: now,
     status: 'completed',
     tools: [],
-  }],
+  }, ...(id === 'origin-a' ? [{
+    id: 'historic-receipt', role: 'system', text: '协作回传 · 历史任务',
+    createdAt: now, status: 'completed', tools: [],
+  }] : [])],
   createdAt: now,
   updatedAt: now,
   source: 'astra',
@@ -209,6 +212,21 @@ async function snapshot() {
   return evaluate('window.astraDesktop.getSnapshot()')
 }
 
+async function watchHandshakeMoments() {
+  await evaluate(`(() => {
+    window.handshakeMoments = 0;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof Element && (node.matches('.wyccc-handshake-icons') || node.querySelector('.wyccc-handshake-icons'))) {
+            window.handshakeMoments++;
+          }
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  })()`)
+}
+
 async function dispatch(origin, target, instruction, requestId, mode, agentId) {
   const args = JSON.stringify([origin, target, instruction, requestId, mode, agentId])
   return evaluate(`(() => {
@@ -248,6 +266,9 @@ async function rawCollaborationRequest(request) {
 
 try {
   await launch()
+  await waitFor('window.astraDesktop.getSnapshot().then((value) => value.auth.signedIn)')
+  await watchHandshakeMoments()
+  assert.equal(await evaluate("localStorage.getItem('astra.wyccc.discoveries.v1')?.includes('handshake') ?? false"), false)
   await openAppNavigation(evaluate, waitFor, '能力中心')
   await waitFor('Boolean(document.querySelector(".capability-view"))')
   await waitFor('window.astraDesktop.getCapabilityCenter().then((value) => value.collaborationService.state === "error")', 30_000, 'visible collaboration failure')
@@ -309,6 +330,10 @@ try {
   ])
   await waitFor(`window.astraDesktop.getSnapshot().then((value) => ['target-c', 'target-d'].every((id) => value.runningConversationIds.includes(id)))`, 10_000, 'simultaneous target execution')
   await Promise.all([waitTask(parallelA.id, 'completed'), waitTask(parallelB.id, 'completed')])
+  await waitFor('window.handshakeMoments === 1')
+  await screenshot('collaboration-handshake-first-1440')
+  await waitFor('!document.querySelector(".wyccc-handshake-icons")', 5_000)
+  assert.equal(await evaluate("JSON.parse(localStorage.getItem('astra.wyccc.discoveries.v1')).includes('handshake')"), true)
 
   const [queuedA, queuedB] = await Promise.all([
     dispatch('origin-a', 'target-c', '同目标排队 A'),
@@ -320,6 +345,7 @@ try {
     return statuses.join(',') === 'queued,running';
   })`, 10_000, 'same-target tasks enter the CLI one at a time')
   await Promise.all([waitTask(queuedA.id, 'completed'), waitTask(queuedB.id, 'completed')])
+  assert.equal(await evaluate('window.handshakeMoments'), 1, 'Additional receipts must not replay the handshake')
 
   await evaluate('window.astraDesktop.updateConversationModel({ workspaceId: "workspace", conversationId: "target-d" }, { model: "scheduled-model", reasoningEffort: "high" })')
   const alternate = await dispatch('origin-a', 'target-d', '备用模型协作')
@@ -380,6 +406,7 @@ try {
   await stop('SIGKILL')
 
   await launch()
+  await watchHandshakeMoments()
   await waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.auth.signedIn)', 30_000, 'fixture authentication after restart')
   const persistedDuplicate = await dispatch('origin-a', null, '子任务输入 A', requestId, 'worktree')
   assert.equal(persistedDuplicate.targetConversationId, isolatedA.targetConversationId)
@@ -387,6 +414,7 @@ try {
   const resumed = await waitTask(queuedBeforeRestart.id, 'completed')
   assert.match(interrupted.error, /避免重复执行/)
   assert.equal(resumed.status, 'completed')
+  assert.equal(await evaluate('window.handshakeMoments'), 0, 'Restart must retain discovery and suppress later celebrations')
   const holdTurnsAfter = (await turns()).filter((turn) => turn.text.includes('[hold] 重启前运行')).length
   assert.equal(holdTurnsAfter, 1, 'Running collaboration was replayed after restart.')
   const recoveredTarget = (await snapshot()).conversations.find((conversation) => conversation.id === 'target-c')

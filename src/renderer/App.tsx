@@ -1033,7 +1033,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const logoClickTimes = useRef<number[]>([])
   const versionClickTimes = useRef<number[]>([])
-  const collaborationNoticesRef = useRef<Set<string> | null>(null)
+  const collaborationNoticesRef = useRef<{ authRevision: number; ids: Set<string> } | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -1076,17 +1076,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }, [onAppearanceChange, snapshot?.settings.themePreset, snapshot?.settings.themeMode])
 
   useEffect(() => {
-    if (!snapshot) return
+    if (!snapshot || secrets.discovered.has('handshake')) return
     const completed = snapshot.conversations.flatMap((conversation) => conversation.collaborationNoticeIds || [])
-    if (collaborationNoticesRef.current === null) {
-      collaborationNoticesRef.current = new Set(completed)
+    const previous = collaborationNoticesRef.current
+    if (previous?.authRevision !== snapshot.authRevision) {
+      collaborationNoticesRef.current = { authRevision: snapshot.authRevision, ids: new Set(completed) }
       return
     }
-    const unseen = completed.find((id) => !collaborationNoticesRef.current!.has(id))
-    if (!unseen) return
-    collaborationNoticesRef.current.add(unseen)
-    secrets.celebrateHandshake()
-  }, [snapshot, secrets.celebrateHandshake])
+    const hasNewNotice = completed.some((id) => !previous.ids.has(id))
+    for (const id of completed) previous.ids.add(id)
+    if (hasNewNotice) secrets.celebrateHandshake()
+  }, [snapshot, secrets.celebrateHandshake, secrets.discovered])
 
   useEffect(() => {
     if (snapshot?.auth.state !== 'refresh_in_progress') return
