@@ -1,17 +1,18 @@
 import { app } from 'electron'
 import { createReadStream } from 'node:fs'
-import { access, copyFile, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { access, chmod, copyFile, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 import TOML from '@iarna/toml'
-import type { ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, CodexImportProgressPhase, CodexImportResult, CodexImportSummary, Conversation, DesktopSnapshot, Workspace } from '@shared/types'
+import type { ChatMessage, CodexDetection, CodexImportItem, CodexImportOptions, CodexImportProgress, CodexImportProgressPhase, CodexImportResult, CodexImportSummary, CodexResourceKey, Conversation, DesktopSnapshot, Workspace } from '@shared/types'
 import { parseCodexJournal } from './codex-journal'
 import { readCodexHistoryFingerprint, readCodexHistoryThread } from './codex-history'
 import { isCodexWorkspace, prepareCodexWorkspace, removeAllCodexWorkspaces } from './codex-workspace'
 import { applyWorkspacePolicy, isAllowedWorkspacePath, workspaceName } from './workspace-policy'
 import { activateImportedResources, importCodexWorkspaceSkills } from './imported-resources'
+import { readPluginManifests } from './plugin-diagnostics'
 
 interface CodexThread {
   id: string
@@ -134,109 +135,82 @@ export function isArchivedCodexRollout(codexHome: string, rolloutPath: string): 
   return isInside(path.join(codexHome, 'archived_sessions'), path.resolve(codexHome, rolloutPath))
 }
 
+async function listCodexDefinitions(root: string, manifest: string): Promise<string[]> {
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
+  const names = await Promise.all(entries.filter((entry) => entry.isDirectory()).map(async (entry) => (
+    await fileExists(path.join(root, entry.name, manifest)) ? entry.name : undefined
+  )))
+  return names.filter((name): name is string => name !== undefined).sort()
+}
+
+async function readCodexConfig(codexHome: string): Promise<Record<string, unknown>> {
+  const contents = await readFile(path.join(codexHome, 'config.toml'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return ''
+    throw error
+  })
+  return contents.trim() ? TOML.parse(contents) as Record<string, unknown> : {}
+}
+
 export async function detectCodexResources(restrictWorkspaces = false, includeArchived = false): Promise<CodexDetection> {
   const codexHome = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'))
-  const empty: CodexDetection = {
-    available: false,
-    conversations: 0,
-    allowedConversations: 0,
-    fullConversations: 0,
-    metadataOnlyConversations: 0,
-    workspaces: 0,
-    allowedWorkspaces: 0,
-    automations: 0,
-    memories: 0,
-    skills: 0,
-    mcpServers: 0,
-    plugins: 0,
-    unavailableWorkspaces: 0,
-    workspaceItems: [],
+  const hasHistory = await fileExists(path.join(codexHome, 'state_5.sqlite'))
+  const memoriesPath = path.join(codexHome, 'memories_1.sqlite')
+  const [threads, history, automations, skills, config, plugins, memories] = await Promise.all([
+    hasHistory ? readCodexThreads(codexHome, includeArchived) : [],
+    readCodexHistoryFingerprint(path.join(codexHome, 'thread_history_1.sqlite')),
+    listCodexDefinitions(path.join(codexHome, 'automations'), 'automation.toml'),
+    listCodexDefinitions(path.join(codexHome, 'skills'), 'SKILL.md'),
+    readCodexConfig(codexHome),
+    readPluginManifests(codexHome),
+    (await fileExists(memoriesPath)) ? withCodexDatabase(memoriesPath, (database) => (
+      database.prepare('select distinct thread_id from stage1_outputs').all()
+        .map((row) => stringValue(row.thread_id)).filter((id): id is string => Boolean(id))
+    )) : [],
+  ])
+  const allowed = restrictWorkspaces ? threads.filter((thread) => isAllowedWorkspacePath(thread.cwd)) : threads
+  const allWorkspaces = new Set(threads.map((thread) => thread.cwd))
+  const countsByWorkspace = new Map<string, number>()
+  for (const thread of allowed) countsByWorkspace.set(thread.cwd, (countsByWorkspace.get(thread.cwd) || 0) + 1)
+  const workspaceItems = await Promise.all([...countsByWorkspace].map(async ([cwd, conversations]) => ({
+    path: cwd, name: workspaceName(cwd), conversations, available: await isDirectory(cwd),
+  })))
+  const conversationItems = allowed.map((thread) => ({
+    id: thread.id, label: thread.title || thread.firstUserMessage.slice(0, 80) || thread.preview.slice(0, 80) || thread.id,
+    workspacePath: thread.cwd,
+  }))
+  const named = (ids: string[]): CodexImportItem[] => ids.map((id) => ({ id, label: id }))
+  const configuredPlugins = Object.keys(asRecord(config.plugins) || {})
+  const pluginIds = new Set(configuredPlugins)
+  const configuredPluginNames = new Set(configuredPlugins.map((id) => id.split('@')[0]))
+  for (const plugin of plugins) if (!configuredPluginNames.has(plugin.name)) pluginIds.add(plugin.name)
+  const conversationNames = new Map(conversationItems.map(({ id, label }) => [id, label]))
+  const resourceItems: Record<CodexResourceKey, CodexImportItem[]> = {
+    automations: named(automations),
+    memories: memories.map((id) => ({ id, label: conversationNames.get(id) || id })),
+    skills: named(skills),
+    mcpServers: named(Object.keys(asRecord(config.mcp_servers) || {}).sort()),
+    plugins: named([...pluginIds].sort()),
   }
-  if (!await fileExists(path.join(codexHome, 'state_5.sqlite'))) return empty
-  const historyPath = path.join(codexHome, 'thread_history_1.sqlite')
-  const history = await readCodexHistoryFingerprint(historyPath)
-  const historyIds = new Set(history.keys())
-  let conversations = 0
-  let allowedConversations = 0
-  let workspacePaths: string[] = []
-  let rolloutPaths: string[] = []
-  let rolloutThreadIds: string[] = []
-  let historyConversations = 0
-  const workspaceConversationCounts = new Map<string, number>()
-  await withCodexDatabase(path.join(codexHome, 'state_5.sqlite'), (database) => {
-    const rows = database.prepare('select cwd, rollout_path, archived, id from threads').all() as unknown as Array<{ cwd: unknown; rollout_path: unknown; archived?: unknown; id: unknown }>
-    const activeRows = rows.filter((row) => {
-      if (includeArchived) return true
-      const rolloutPath = stringValue(row.rollout_path)
-      return row.archived !== 1 && row.archived !== true && (!rolloutPath || !isArchivedCodexRollout(codexHome, rolloutPath))
-    })
-    const cwds = activeRows.map((row) => stringValue(row.cwd)).filter((value): value is string => Boolean(value))
-    for (const cwd of cwds) {
-      const resolved = path.resolve(cwd)
-      workspaceConversationCounts.set(resolved, (workspaceConversationCounts.get(resolved) || 0) + 1)
-    }
-    conversations = activeRows.length
-    historyConversations = activeRows.filter((row) => historyIds.has(String(row.id))).length
-    allowedConversations = restrictWorkspaces ? cwds.filter(isAllowedWorkspacePath).length : cwds.length
-    workspacePaths = [...new Set(cwds.map((value) => path.resolve(value)))]
-    const rowsWithRollout = activeRows.filter((row) => stringValue(row.rollout_path))
-    rolloutThreadIds = rowsWithRollout.map((row) => String(row.id))
-    rolloutPaths = rowsWithRollout
-      .flatMap((row) => {
-        const value = stringValue(row.rollout_path)
-        return value ? [path.resolve(codexHome, value)] : []
-      })
-  })
-
-  const automations = (await readdir(path.join(codexHome, 'automations'), { withFileTypes: true }).catch(() => []))
-    .filter((entry) => entry.isDirectory())
-  const automationCount = await Promise.all(automations.map(async (entry) => (
-    await fileExists(path.join(codexHome, 'automations', entry.name, 'automation.toml')) ? 1 : 0
-  )))
-  const skills = (await readdir(path.join(codexHome, 'skills'), { withFileTypes: true }).catch(() => []))
-    .filter((entry) => entry.isDirectory())
-  const skillCount = await Promise.all(skills.map(async (entry) => (
-    await fileExists(path.join(codexHome, 'skills', entry.name, 'SKILL.md')) ? 1 : 0
-  )))
-  let memories = 0
-  if (await fileExists(path.join(codexHome, 'memories_1.sqlite'))) {
-    memories = await withCodexDatabase(path.join(codexHome, 'memories_1.sqlite'), (database) => (
-      numberValue(database.prepare('select count(*) as count from stage1_outputs').get()?.count) || 0
-    ))
-  }
-  let mcpServers = 0
-  let plugins = 0
-  const config = await readFile(path.join(codexHome, 'config.toml'), 'utf8').catch(() => '')
-  if (config) {
-    const parsed = TOML.parse(config) as Record<string, unknown>
-    mcpServers = Object.keys(asRecord(parsed.mcp_servers) || {}).length
-    plugins = Object.keys(asRecord(parsed.plugins) || {}).length
-  }
-  const availability = await Promise.all(workspacePaths.map(isDirectory))
-  const rolloutAvailability = await Promise.all(rolloutPaths.map(fileExists))
-  const fullRolloutCount = rolloutAvailability.filter(Boolean).length
-  const overlap = rolloutThreadIds.filter((id, index) => rolloutAvailability[index] && historyIds.has(id)).length
-  const fullConversations = Math.min(conversations, fullRolloutCount + historyConversations - overlap)
+  const fullConversations = (await Promise.all(threads.map(async (thread) => (
+    history.has(thread.id) || (thread.rolloutPath !== '' && await fileExists(thread.rolloutPath))
+  )))).filter(Boolean).length
   return {
-    available: true,
-    conversations,
-    allowedConversations,
+    available: hasHistory || Object.values(resourceItems).some((items) => items.length > 0),
+    conversations: threads.length,
+    allowedConversations: allowed.length,
     fullConversations,
-    metadataOnlyConversations: Math.max(0, conversations - fullConversations),
-    workspaces: workspacePaths.length,
-    allowedWorkspaces: restrictWorkspaces ? workspacePaths.filter(isAllowedWorkspacePath).length : workspacePaths.length,
-    automations: automationCount.reduce<number>((total, value) => total + value, 0),
-    memories,
-    skills: skillCount.reduce<number>((total, value) => total + value, 0),
-    mcpServers,
-    plugins,
-    unavailableWorkspaces: workspacePaths.filter((workspacePath, index) => (!restrictWorkspaces || isAllowedWorkspacePath(workspacePath)) && !availability[index]).length,
-    workspaceItems: workspacePaths.map((workspacePath, index) => ({
-      path: workspacePath,
-      name: workspaceName(workspacePath),
-      conversations: workspaceConversationCounts.get(workspacePath) || 0,
-      available: availability[index],
-    })),
+    metadataOnlyConversations: threads.length - fullConversations,
+    workspaces: allWorkspaces.size,
+    allowedWorkspaces: workspaceItems.length,
+    automations: resourceItems.automations.length,
+    memories: resourceItems.memories.length,
+    skills: resourceItems.skills.length,
+    mcpServers: resourceItems.mcpServers.length,
+    plugins: resourceItems.plugins.length,
+    unavailableWorkspaces: workspaceItems.filter((workspace) => !workspace.available).length,
+    workspaceItems,
+    conversationItems,
+    resourceItems,
   }
 }
 
@@ -253,22 +227,31 @@ export async function importCodexSnapshot(
   await mkdir(snapshotRoot, { recursive: true })
   const includeConversations = options.includeConversations !== false
   const includeWorkspaces = options.includeWorkspaces !== false
-  if (includeConversations && !includeWorkspaces) throw new Error('导入 Codex 对话时需要同时导入对应工作区。')
+  const selectedConversationIds = options.selectedConversationIds ? new Set(options.selectedConversationIds) : null
   const selectedPaths = options.selectedWorkspaces ? new Set(options.selectedWorkspaces.map((workspacePath) => path.resolve(workspacePath))) : null
+  const importWorkspaceSkills = (sourcePath: string) => {
+    if (options.includeWorkspaceSkills !== undefined) {
+      return options.includeWorkspaceSkills && includeWorkspaces && (!selectedPaths || selectedPaths.has(sourcePath))
+    }
+    return options.resources?.skills !== false && options.selectedResources?.skills === undefined
+  }
   const restrictWorkspaces = data.restrictWorkspaces === true
   const deletedIds = new Set(data.deletedConversationIds || [])
-  const baseThreads = (await readCodexThreads(codexHome, options.includeArchived === true)).filter((thread) => (
+  const sourceThreads = await fileExists(path.join(codexHome, 'state_5.sqlite'))
+    ? await readCodexThreads(codexHome, options.includeArchived === true) : []
+  const baseThreads = sourceThreads.filter((thread) => (
     !deletedIds.has(`codex:${thread.id}`)
     && (!restrictWorkspaces || isAllowedWorkspacePath(thread.cwd))
   ))
   const candidateThreads = selectedPaths ? baseThreads.filter((thread) => selectedPaths.has(path.resolve(thread.cwd))) : baseThreads
-  const threads = includeConversations ? candidateThreads : []
+  const threads = !includeConversations ? [] : selectedConversationIds
+    ? baseThreads.filter((thread) => selectedConversationIds.has(thread.id)) : candidateThreads
   const activeIds = new Set(baseThreads.map((thread) => thread.id))
   const manifest = await readManifest(snapshotRoot)
   const nextManifest: ImportManifest = {
     version: 1,
     importedAt: new Date().toISOString(),
-    threads: selectedPaths || !includeConversations ? { ...manifest.threads } : {},
+    threads: selectedPaths || selectedConversationIds || !includeConversations ? { ...manifest.threads } : {},
   }
   const importedWorkspaces = new Map<string, Awaited<ReturnType<typeof ensureCodexWorkspace>>>()
   let imported = 0
@@ -282,7 +265,7 @@ export async function importCodexSnapshot(
   const metadataOnlyIds = new Set<string>(previousIndex.filter((entry) => entry.metadataOnly === true && typeof entry.id === 'string').map((entry) => entry.id as string))
   const historyPath = path.join(codexHome, 'thread_history_1.sqlite')
   const history = await readCodexHistoryFingerprint(historyPath)
-  const workspaceOnlyPaths = !includeConversations && includeWorkspaces
+  const workspaceOnlyPaths = includeWorkspaces && (!includeConversations || selectedConversationIds)
     ? [...new Set(candidateThreads.map((thread) => thread.cwd))]
     : []
   const totalSteps = threads.length + workspaceOnlyPaths.length + 2
@@ -365,7 +348,7 @@ export async function importCodexSnapshot(
       const continued = Boolean(existing?.runtimeId || existing?.astraSnapshotPath)
       const previousPath = existing && data.workspaces.find((item) => item.id === existing.workspaceId)?.path
       const workspaceResult = importedWorkspaces.get(thread.cwd)
-        ?? await ensureCodexWorkspace(data, thread.cwd, { importSkills: options.resources?.skills !== false })
+        ?? await ensureCodexWorkspace(data, thread.cwd, { importSkills: importWorkspaceSkills(thread.cwd) })
       importedWorkspaces.set(thread.cwd, workspaceResult)
       const { workspace, available } = workspaceResult
       if (existing) {
@@ -416,7 +399,7 @@ export async function importCodexSnapshot(
 
   for (const sourcePath of workspaceOnlyPaths) {
     try {
-      const result = await ensureCodexWorkspace(data, sourcePath, { importSkills: options.resources?.skills !== false, retainEmpty: true })
+      const result = await ensureCodexWorkspace(data, sourcePath, { importSkills: importWorkspaceSkills(sourcePath), retainEmpty: true })
       importedWorkspaces.set(sourcePath, result)
     } finally {
       completedSteps += 1
@@ -426,8 +409,8 @@ export async function importCodexSnapshot(
 
   const workspacePaths = new Map([...importedWorkspaces].filter(([, entry]) => entry.available).map(([sourcePath, entry]) => [path.resolve(sourcePath), entry.workspace.path]))
   report('resources', 0, 1)
-  const resources = await importResources(codexHome, snapshotRoot, workspacePaths, options.resources)
-  const resourceActivation = await activateImportedResources(snapshotRoot, codexHome, options.resources).catch(() => undefined)
+  const resources = await importResources(codexHome, snapshotRoot, workspacePaths, options.resources, options.selectedResources)
+  const resourceActivation = await activateImportedResources(snapshotRoot, codexHome, options.resources, options.selectedResources)
   completedSteps += 1
   report('resources', 1, 1)
   report('saving', 0, 1)
@@ -646,7 +629,7 @@ export async function readCodexConversationSnapshot(sourcePath: string): Promise
 
 async function readCodexThreads(codexHome: string, includeArchived: boolean): Promise<CodexThread[]> {
   const databasePath = path.join(codexHome, 'state_5.sqlite')
-  await access(databasePath)
+  if (!await fileExists(databasePath)) return []
   return withCodexDatabase(databasePath, (database) => {
     const rows = database.prepare(`
       select id, title, cwd, model, created_at, updated_at, rollout_path, first_user_message, preview, archived
@@ -680,20 +663,38 @@ async function readCodexThreads(codexHome: string, includeArchived: boolean): Pr
   })
 }
 
-async function importResources(codexHome: string, snapshotRoot: string, workspacePaths: Map<string, string>, selection: CodexImportOptions['resources'] = {}): Promise<ImportCounts> {
+async function readSnapshotRecord(file: string, key: string): Promise<Record<string, unknown>> {
+  if (!await fileExists(file)) return {}
+  return asRecord(asRecord(JSON.parse(await readFile(file, 'utf8')))?.[key]) || {}
+}
+
+async function importResources(
+  codexHome: string,
+  snapshotRoot: string,
+  workspacePaths: Map<string, string>,
+  selection: CodexImportOptions['resources'] = {},
+  selectedItems: CodexImportOptions['selectedResources'] = {},
+): Promise<ImportCounts> {
   const counts: ImportCounts = { automations: 0, memories: 0, skills: 0, mcpServers: 0, plugins: 0 }
+  const picked = (key: CodexResourceKey, names: string[]) => {
+    if (selection[key] === false) return []
+    const selected = selectedItems[key]
+    return selected ? names.filter((name) => selected.includes(name)) : names
+  }
+  const snapshotDirectory = async (key: 'automations' | 'skills' | 'plugins') => {
+    const target = path.join(snapshotRoot, key)
+    if (!selectedItems[key]) await rm(target, { recursive: true, force: true })
+    await mkdir(target, { recursive: true })
+    return target
+  }
+
   if (selection.automations !== false) {
-    const automationsRoot = path.join(codexHome, 'automations')
-    const automationTarget = path.join(snapshotRoot, 'automations')
-    await rm(automationTarget, { recursive: true, force: true })
-    await mkdir(automationTarget, { recursive: true })
-    for (const entry of await readdir(automationsRoot, { withFileTypes: true }).catch(() => [])) {
-      if (!entry.isDirectory()) continue
-      const source = path.join(automationsRoot, entry.name, 'automation.toml')
-      if (!await fileExists(source)) continue
+    const source = path.join(codexHome, 'automations')
+    const target = await snapshotDirectory('automations')
+    for (const name of picked('automations', await listCodexDefinitions(source, 'automation.toml'))) {
       try {
-        const parsed = TOML.parse(await readFile(source, 'utf8')) as Record<string, unknown>
-        await writeJson(path.join(automationTarget, `${safeId(entry.name)}.json`), sanitizeValue(parsed))
+        const parsed = TOML.parse(await readFile(path.join(source, name, 'automation.toml'), 'utf8'))
+        await writeJson(path.join(target, `${safeId(name)}.json`), sanitizeValue(parsed))
         counts.automations += 1
       } catch {
         continue
@@ -702,53 +703,63 @@ async function importResources(codexHome: string, snapshotRoot: string, workspac
   }
 
   if (selection.skills !== false) {
-    const skillsSource = path.join(codexHome, 'skills')
-    const skillsTarget = path.join(snapshotRoot, 'skills')
-    await rm(skillsTarget, { recursive: true, force: true })
-    await mkdir(skillsTarget, { recursive: true })
-    await copyTextSnapshot(skillsSource, skillsTarget)
-    counts.skills = await countTopLevelManifests(skillsSource, 'SKILL.md')
+    const source = path.join(codexHome, 'skills')
+    const target = await snapshotDirectory('skills')
+    for (const name of picked('skills', await listCodexDefinitions(source, 'SKILL.md'))) {
+      await copyTextSnapshot(path.join(source, name), path.join(target, name))
+      counts.skills += 1
+    }
   }
 
-  let cachedPluginCount = 0
+  const config = await readCodexConfig(codexHome)
+  const projects = Object.keys(asRecord(config.projects) || {})
+    .map((projectPath) => ({ path: workspacePaths.get(path.resolve(projectPath)) }))
+    .filter((project): project is { path: string } => Boolean(project.path))
+  if (projects.length) await writeJson(path.join(snapshotRoot, 'projects.json'), { importedAt: new Date().toISOString(), projects })
+
+  if (selection.mcpServers !== false) {
+    const source = asRecord(config.mcp_servers) || {}
+    const names = picked('mcpServers', Object.keys(source))
+    const file = path.join(snapshotRoot, 'mcp-servers.json')
+    const previous = selectedItems.mcpServers ? await readSnapshotRecord(file, 'servers') : {}
+    const servers = { ...previous, ...Object.fromEntries(names.map((name) => [name, sanitizeValue(source[name])])) }
+    await writeJson(file, { importedAt: new Date().toISOString(), servers })
+    counts.mcpServers = names.length
+  }
+
   if (selection.plugins !== false) {
-    const pluginsSource = path.join(codexHome, 'plugins')
-    const pluginsTarget = path.join(snapshotRoot, 'plugins')
-    await rm(pluginsTarget, { recursive: true, force: true })
-    await mkdir(pluginsTarget, { recursive: true })
-    cachedPluginCount = await copyTextSnapshot(pluginsSource, pluginsTarget)
-    counts.plugins = cachedPluginCount
-  }
-
-  const configPath = path.join(codexHome, 'config.toml')
-  const config = await readFile(configPath, 'utf8').catch(() => '')
-  if (config) {
-    const parsed = TOML.parse(config) as Record<string, unknown>
-    const mcpServers = sanitizeValue(asRecord(parsed.mcp_servers) || {})
-    const plugins = sanitizeValue(asRecord(parsed.plugins) || {})
-    const projects = Object.keys(asRecord(parsed.projects) || {})
-      .map((projectPath) => ({ path: workspacePaths.get(path.resolve(projectPath)) }))
-      .filter((project): project is { path: string } => Boolean(project.path))
-    await writeJson(path.join(snapshotRoot, 'projects.json'), { importedAt: new Date().toISOString(), projects })
-    if (selection.mcpServers !== false) {
-      await writeJson(path.join(snapshotRoot, 'mcp-servers.json'), { importedAt: new Date().toISOString(), servers: mcpServers })
-      counts.mcpServers = Object.keys(asRecord(mcpServers) || {}).length
+    const pluginRoot = path.join(codexHome, 'plugins')
+    const target = await snapshotDirectory('plugins')
+    const configured = asRecord(config.plugins) || {}
+    const manifests = await readPluginManifests(codexHome)
+    const configuredNames = new Set(Object.keys(configured).map((id) => id.split('@')[0]))
+    const ids = new Set(Object.keys(configured))
+    for (const manifest of manifests) if (!configuredNames.has(manifest.name)) ids.add(manifest.name)
+    const chosen = new Set(picked('plugins', [...ids]))
+    for (const manifest of manifests) {
+      const relative = path.relative(pluginRoot, manifest.directory)
+      const [cache, marketplace] = relative.split(path.sep)
+      const included = chosen.has(manifest.name) || (cache === 'cache' && chosen.has(`${manifest.name}@${marketplace}`))
+        || (cache !== 'cache' && [...chosen].some((id) => id.split('@')[0] === manifest.name))
+      if (included) await copyTextSnapshot(manifest.directory, path.join(target, relative))
     }
-    if (selection.plugins !== false) {
-      await writeJson(path.join(snapshotRoot, 'plugin-config.json'), { importedAt: new Date().toISOString(), plugins })
-      counts.plugins = Object.keys(asRecord(plugins) || {}).length || cachedPluginCount
-    }
+    const file = path.join(snapshotRoot, 'plugin-config.json')
+    const previous = selectedItems.plugins ? await readSnapshotRecord(file, 'plugins') : {}
+    const plugins = { ...previous, ...Object.fromEntries([...chosen].map((id) => [id, sanitizeValue(configured[id] ?? { enabled: true })])) }
+    await writeJson(file, { importedAt: new Date().toISOString(), plugins })
+    counts.plugins = chosen.size
   }
 
   const memoriesPath = path.join(codexHome, 'memories_1.sqlite')
   if (selection.memories !== false && await fileExists(memoriesPath)) {
+    const selected = selectedItems.memories ? new Set(selectedItems.memories) : null
     const memories = await withCodexDatabase(memoriesPath, (database) => {
       const rows = database.prepare(`
         select thread_id, raw_memory, rollout_summary, rollout_slug, generated_at, usage_count, last_usage
         from stage1_outputs
         order by generated_at desc
       `).all() as unknown as Array<Record<string, unknown>>
-      return rows.map((row) => ({
+      return rows.filter((row) => !selected || selected.has(String(row.thread_id))).map((row) => ({
         threadId: stringValue(row.thread_id),
         memory: sanitizeText(stringValue(row.raw_memory) || ''),
         summary: sanitizeText(stringValue(row.rollout_summary) || ''),
@@ -758,7 +769,12 @@ async function importResources(codexHome: string, snapshotRoot: string, workspac
         lastUsage: numberValue(row.last_usage),
       }))
     })
-    await writeJson(path.join(snapshotRoot, 'memories.json'), { importedAt: new Date().toISOString(), memories })
+    const memoryFile = path.join(snapshotRoot, 'memories.json')
+    const previous = selected && await fileExists(memoryFile)
+      ? asRecord(JSON.parse(await readFile(memoryFile, 'utf8')))?.memories : []
+    const retained = Array.isArray(previous)
+      ? previous.filter((item) => !selected?.has(String(asRecord(item)?.threadId))) : []
+    await writeJson(memoryFile, { importedAt: new Date().toISOString(), memories: [...retained, ...memories] })
     counts.memories = memories.length
   }
   return counts
@@ -855,17 +871,7 @@ export async function migrateCodexWorkspacePaths(data: CodexImportData): Promise
   return changed
 }
 
-async function countTopLevelManifests(root: string, manifestName: string): Promise<number> {
-  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
-  let count = 0
-  for (const entry of entries) {
-    if (entry.isDirectory() && await fileExists(path.join(root, entry.name, manifestName))) count += 1
-  }
-  return count
-}
-
-async function copyTextSnapshot(sourceRoot: string, targetRoot: string): Promise<number> {
-  let count = 0
+async function copyTextSnapshot(sourceRoot: string, targetRoot: string): Promise<void> {
   async function visit(source: string, target: string): Promise<void> {
     const entries = await readdir(source, { withFileTypes: true }).catch(() => [])
     for (const entry of entries) {
@@ -882,16 +888,15 @@ async function copyTextSnapshot(sourceRoot: string, targetRoot: string): Promise
         if (isTextFile(entry.name)) {
           const text = sanitizeText(await readFile(sourcePath, 'utf8'))
           await writeFile(targetPath, text, 'utf8')
+          await chmod(targetPath, 0o600 | (info.mode & 0o111))
         } else {
           const { copyFile } = await import('node:fs/promises')
           await copyFile(sourcePath, targetPath)
         }
-        if (entry.name === 'SKILL.md' || entry.name === '.codex-plugin') count += 1
       }
     }
   }
   await visit(sourceRoot, targetRoot)
-  return count
 }
 
 function sanitizeValue(value: unknown): unknown {

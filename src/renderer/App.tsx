@@ -1,6 +1,6 @@
 import { ui } from '@shared/ui-language'
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type TouchEvent, type WheelEvent } from 'react'
-import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Input, Listy, Modal, Progress, Select, Skeleton, Tag, Tooltip, type MenuProps } from 'antd'
+import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Grid, Input, Listy, Modal, Progress, Select, Skeleton, Tabs, Tag, Tooltip, type MenuProps } from 'antd'
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -856,8 +856,8 @@ function DataImportView({
                   <span>{detection?.available === false ? ui("未检测到本地 Codex 数据") : ui("轻量导入 · 普通项目沿用原目录，续聊时的文件修改写入该目录。")}</span>
                 </div>
                 <span className="source-selection">{detection ? codexSelectionLabel(detection, customSelection) : ui("全部内容")}</span>
-                <Button disabled={!detection?.available || importing} onClick={() => setSelectionOpen(true)}>{customSelection ? ui("修改选择") : ui("选择内容")}</Button>
-                <Button type="primary" loading={importing} disabled={!detection?.available} onClick={() => onImportCodex({ includeArchived, ...customSelection })}>{ui("导入数据")}</Button>
+                <Button type={customSelection ? "default" : "primary"} disabled={!detection?.available || importing} onClick={() => setSelectionOpen(true)}>{customSelection ? ui("修改选择") : ui("选择内容")}</Button>
+                {customSelection && <Button type="primary" loading={importing} disabled={!detection?.available} onClick={() => onImportCodex({ includeArchived, ...customSelection })}>{ui("导入数据")}</Button>}
               </div>
               {importing && importProgress && (
                 <div className="codex-import-progress" aria-live="polite" aria-busy={importProgress.phase !== 'completed'}>
@@ -876,7 +876,6 @@ function DataImportView({
               <div className="source-detail"><Checkbox checked={includeArchived} onChange={(event) => { setIncludeArchived(event.target.checked); onDetect(event.target.checked) }}>{ui("同时导入 Codex 已归档会话")}</Checkbox><span>{ui("默认仅导入活跃会话；勾选后本次导入包含归档副本，不会改变 Codex 的归档状态。")}</span></div>
               <div className="source-detail codex-workspace-mode">
                 <span>{ui("Git worktree 会另建独立工作区，保留跟踪文件和未忽略的成果。")}</span>
-                {customSelection && <Button type="text" onClick={() => setCustomSelection(null)}>{ui("恢复全部")}</Button>}
               </div>
               <div className="source-detail"><Button type="text" danger disabled={importing} icon={<DeleteOutlined />} onClick={onResetCodex}>{ui("清除已导入的 Codex 数据")}</Button></div>
               <div className="source-detail"><CheckCircleFilled /><span>{ui("对话历史保存在 Astra。工作目录不可用时，仍可查看已导入的历史。")}</span></div>
@@ -895,10 +894,16 @@ function DataImportView({
         </section>
         <div className="import-safety"><CheckCircleFilled /><span>{ui("全局 Skill 可导入 Astra，专用 worktree 可同时导入工作区 Skill。MCP 凭据需手动补充，Codex 插件和定时任务作为记录保留。")}</span></div>
         {snapshot.codexImport && (
-          <div className="import-last-summary">
-            <span>{ui("上次导入：")}{new Date(snapshot.codexImport.importedAt).toLocaleString(getUiLanguage())}{snapshot.codexImport.resources ? ui` · 已激活 ${snapshot.codexImport.resources.skills.activated} 个 Skill、${snapshot.codexImport.resources.mcpServers.activated} 个 MCP` : ''}</span>
-            <Button type="link" onClick={onOpenFolder}>{ui("打开快照目录")}</Button>
-          </div>
+          <>
+            <div className="import-last-summary">
+              <span>{ui("上次导入：")}{new Date(snapshot.codexImport.importedAt).toLocaleString(getUiLanguage())}{snapshot.codexImport.resources ? ui` · 已激活 ${snapshot.codexImport.resources.skills.activated} 个 Skill、${snapshot.codexImport.resources.mcpServers.activated} 个 MCP` : ''}</span>
+              <Button type="link" onClick={onOpenFolder}>{ui("打开快照目录")}</Button>
+            </div>
+            {Boolean(snapshot.codexImport.resources?.warnings.length) && <Alert type="warning" showIcon
+              title={ui("导入结果")}
+              description={<ul>{snapshot.codexImport.resources?.warnings.map((warning, index) => <li key={index}>{productText(warning)}</li>)}</ul>}
+            />}
+          </>
         )}
       </div>
       {detection && (
@@ -961,6 +966,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const attachmentReads = useRef(0)
   const [error, setError] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const settingsWide = Grid.useBreakpoint().md
   const [workspaceCreatorOpen, setWorkspaceCreatorOpen] = useState(false)
   const [workspaceName, setWorkspaceName] = useState('')
   const [creatingWorkspace, setCreatingWorkspace] = useState(false)
@@ -3107,197 +3113,205 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         </div>
       </Drawer>
 
-      <Drawer title={ui("工作台设置")} open={settingsOpen} onClose={() => setSettingsOpen(false)} size="min(420px, 100vw)">
-        <div className="settings-content">
-          <section className="settings-section">
-            <h3>{ui("界面语言")}</h3>
-            <Select aria-label={ui("界面语言")}
-              value={snapshot.settings.uiLanguage || 'zh-CN'}
-              options={uiLanguageOptions}
-              onChange={(uiLanguage: UiLanguage) => {
-                message.destroy()
-                void execute(() => window.astraDesktop.updateSettings({ uiLanguage }))
-              }}
-            />
-          </section>
-          <section className="settings-section">
-            <h3>{ui("外观")}</h3>
-            <AppearanceSettings
-              value={normalizeAppearance(snapshot.settings)}
-              resolvedMode={resolvedMode}
-              onChange={(patch) => void execute(() => window.astraDesktop.updateSettings(patch))}
-            />
-          </section>
-          <section className="settings-section">
-            <h3>{ui("通知")}</h3>
-            <NotificationSettings
-              value={snapshot.settings}
-              onChange={(patch) => void execute(() => window.astraDesktop.updateSettings(patch))}
-            />
-          </section>
-          <section className="settings-section">
-            <h3>{ui("记忆与工作区接续")}</h3>
-            <Button icon={<BookOutlined />} onClick={() => { setSettingsOpen(false); openMemoryView() }}>{ui("打开记忆中心")}</Button>
-          </section>
-          <section className="settings-section">
-            <h3>{ui("定时任务")}</h3>
-            <Button icon={<ClockCircleOutlined />} onClick={() => { setSettingsOpen(false); openScheduledView() }}>{ui("打开定时任务")}</Button>
-            <p className="settings-help">{ui("按每天、每周或固定间隔运行检查与报告；应用需保持开启，任务权限与普通对话隔离。")}</p>
-          </section>
-          <section className="settings-section">
-            <h3>{ui("数据导入")}</h3>
-            <Button icon={<ImportOutlined />} onClick={() => { setSettingsOpen(false); openImportView() }}>{ui("打开数据导入")}</Button>
-            <p className="settings-help">{ui("从 Astra CLI 或 Codex 手动导入快照，不自动同步、不回写来源应用。")}</p>
-          </section>
-          <section className="settings-section">
-            <h3>{ui("用量统计")}</h3>
-            <Button icon={<BarChartOutlined />} onClick={() => { setSettingsOpen(false); openUsageView() }}>{ui("打开 Token 用量")}</Button>
-            <p className="settings-help">{ui("查看本地会话的输入、输出 Token、趋势和模型分布，不代表账户 Credits 额度。")}</p>
-          </section>
-          <section className="settings-section">
-            <h3>{ui("应用更新")}</h3>
-            {update && (
-              <UpdateSettings
-                value={update}
-                updating={updateBusy}
-                actionError={updateActionError}
-                onCheck={() => window.astraDesktop.checkForUpdates()}
-                onUpdate={requestUpdate}
-              />
-            )}
-          </section>
-          <section className="settings-section settings-connection">
-            <h3>{ui("连接")}</h3>
-            <div className="connection-status">
-              <span className={`account-dot ${auth.state === 'signed_in' ? 'online' : ''}`} />
-              <div>
-                <strong>{authLabels[auth.state]}</strong>
-                {auth.session && <p>{auth.session.subject}<br />{auth.session.astraUrl}</p>}
-                {auth.summary && <p>{productText(auth.summary)}</p>}
-              </div>
-            </div>
-            {auth.operationError && <Alert className="work-alert" type="error" showIcon title={auth.operationError} />}
-            <div className="settings-button-row">
-              {astraLoginButton}
-              <Button icon={<ReloadOutlined />} disabled={authBusy || auth.state === 'checking'} onClick={refreshMoiStatus}>{ui("刷新登录状态")}</Button>
-              {auth.state === 'signed_in' && <Button disabled={authBusy} onClick={startAstraLogin}>{ui("切换 MOI 账号")}</Button>}
-              {auth.session && !authBusy && auth.state !== 'refresh_in_progress' && (
-                <Button danger onClick={confirmMoiLogout}>{ui("退出本机 MOI 登录")}</Button>
-              )}
-            </div>
-            <button
-              type="button"
-              className="settings-meta settings-version-button"
-              aria-label={ui("Astra 构建信息")}
-              onClick={() => {
-                versionClickTimes.current = nextClickTimes(versionClickTimes.current, Date.now(), 3)
-                if (versionClickTimes.current.length === 0) {
-                  setSettingsOpen(false)
-                  secrets.showFossil()
-                }
-              }}
-            >{ui("桌面版")}{snapshot.build?.appVersion || ui("开发版")} · {snapshot.build?.commit || 'local'}<br />
-              Astra CLI {snapshot.astraVersion || ui("未检测到")}<br /><span>{snapshot.astraPath}</span>
-            </button>
-          </section>
-          <section className="settings-section">
-            <h3>{ui("默认模型")}</h3>
-            {snapshot.modelError && <Alert className="work-alert" type="error" showIcon title={ui("读取模型失败")} description={snapshot.modelError} />}
-            <Select
-              value={snapshot.settings.model}
-              disabled={running}
-              options={snapshot.models.map((model) => ({ value: model.name, label: model.name }))}
-              onChange={(model: string) => void execute(() => window.astraDesktop.updateSettings({ model, reasoningEffort: '' }))}
-            />
-            <p className="settings-help">{snapshot.models.find((model) => model.name === snapshot.settings.model)?.description || ui("模型由本机 Astra CLI 提供。")}</p>
-          </section>
-          <section className="settings-section">
-            <h3>{ui("工具权限")}</h3>
-            <Select
-              value={snapshot.settings.permissionMode}
-              disabled={running}
-              options={VISIBLE_PERMISSION_MODES.map((mode) => ({ value: mode, label: `${permissionLabels[mode]} · ${mode}` }))}
-              onChange={(permissionMode: PermissionMode) => void execute(() => window.astraDesktop.updateSettings({ permissionMode }))}
-            />
-            <p className="settings-help">{permissionDescriptions[snapshot.settings.permissionMode]}</p>
-            {snapshot.settings.permissionMode === 'bypass' && <Alert type="warning" showIcon title={ui("此模式会跳过工具审批")} description={ui("Astra 仍会执行安全硬限制，但请只对可信任务使用。")} />}
-          </section>
-          {snapshot.fileAccess.supported && (
+      <Drawer title={ui("工作台设置")} open={settingsOpen} onClose={() => setSettingsOpen(false)} size="min(750px, 100vw)">
+        <Tabs className="settings-tabs" tabPlacement={settingsWide ? "start" : "top"} items={[
+          { key: "general", label: ui("通用"), children: <div className="settings-content">
             <section className="settings-section">
-              <h3>{ui("macOS 文件访问")}</h3>
-              <FileAccessControl
-                value={snapshot.fileAccess}
-                busy={fileAccessBusy}
-                onRequest={requestDocumentsAccess}
-                onOpenSettings={openFileAccessSettings}
+              <h3>{ui("界面语言")}</h3>
+              <Select aria-label={ui("界面语言")}
+                value={snapshot.settings.uiLanguage || 'zh-CN'}
+                options={uiLanguageOptions}
+                onChange={(uiLanguage: UiLanguage) => {
+                  message.destroy()
+                  void execute(() => window.astraDesktop.updateSettings({ uiLanguage }))
+                }}
               />
             </section>
-          )}
-          <section className="settings-section">
-            <h3>{ui("语音输入")}</h3>
-            <Button icon={<SettingOutlined />} onClick={() => setVoicePermissionOpen(true)}>{ui("语音权限配置")}</Button>
-            <p className="settings-help">{ui("一键检查麦克风、语音识别和听写状态；权限只用于你主动发起的语音输入。")}</p>
-          </section>
-          <section className="settings-section">
-            <h3>{ui("项目目录")}</h3>
-            <div className="settings-workspaces">
-              {snapshot.workspaces.map((workspace) => (
-                <div key={workspace.id} className={`settings-workspace ${workspace.id === activeWorkspace?.id ? 'active' : ''}`}>
-                  <WorkspaceIcon workspace={workspace} size="list" />
-                  <button type="button" onClick={() => { void execute(() => window.astraDesktop.activateWorkspace(workspace.id)); setSettingsOpen(false) }}>
-                    <strong>{workspace.name}</strong><span>{workspace.path}</span>
-                  </button>
-                  {workspace.id === activeWorkspace?.id ? <CheckCircleFilled /> : <Tooltip title={ui("移除项目")}><Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={ui`移除项目 ${workspace.name}`} onClick={() => workspaceAction(workspace, 'remove')} /></Tooltip>}
+            <section className="settings-section">
+              <h3>{ui("外观")}</h3>
+              <AppearanceSettings
+                value={normalizeAppearance(snapshot.settings)}
+                resolvedMode={resolvedMode}
+                onChange={(patch) => void execute(() => window.astraDesktop.updateSettings(patch))}
+              />
+            </section>
+            <section className="settings-section">
+              <h3>{ui("通知")}</h3>
+              <NotificationSettings
+                value={snapshot.settings}
+                onChange={(patch) => void execute(() => window.astraDesktop.updateSettings(patch))}
+              />
+            </section>
+          </div> },
+          { key: "account", label: ui("账户与模型"), children: <div className="settings-content">
+            <section className="settings-section settings-connection">
+              <h3>{ui("连接")}</h3>
+              <div className="connection-status">
+                <span className={`account-dot ${auth.state === 'signed_in' ? 'online' : ''}`} />
+                <div>
+                  <strong>{authLabels[auth.state]}</strong>
+                  {auth.session && <p>{auth.session.subject}<br />{auth.session.astraUrl}</p>}
+                  {auth.summary && <p>{productText(auth.summary)}</p>}
                 </div>
-              ))}
-            </div>
-            <div className="settings-button-row">
-              <Button icon={<FolderOpenOutlined />} onClick={() => void execute(() => window.astraDesktop.openWorkspace())}>{ui("在 Finder 中打开")}</Button>
-              <Button icon={<PlusOutlined />} onClick={addWorkspace}>{ui("添加项目")}</Button>
-              <Button icon={<PlusOutlined />} onClick={() => { setSettingsOpen(false); setWorkspaceCreatorOpen(true) }}>{ui("新建工作区")}</Button>
-            </div>
-          </section>
-          <section className="settings-section">
-            <h3>{ui("能力中心")}</h3>
-            <Button icon={<AppstoreOutlined />} onClick={() => { setSettingsOpen(false); openCapabilityView() }}>{ui("打开能力中心")}</Button>
-            <p className="settings-help">{ui("统一管理 Skill、MCP、工具权限和调用日志。")}</p>
-          </section>
-          <section className="settings-section">
-            <h3>{ui("外部应用与自动化")}</h3>
-            <div className="capability-list">
-              <div><span>{ui("Shell 与文件编辑")}</span><strong className="capability-yes">{ui("已支持")}</strong></div>
-              <div><span>{ui("内置浏览器")}</span><strong className="capability-yes">{ui("人工导航 · 模型后台读取/点击/输入/截图/下载")}</strong></div>
-              <div><span>{ui("通用 macOS GUI 自动化")}</span><strong className={externalCapabilities?.guiAutomation ? 'capability-yes' : ''}>{externalCapabilities?.guiAutomation ? ui("独立驱动 · 支持人工接管") : ui("仅 macOS 可用")}</strong></div>
-              <div><span>{ui("微信开发者工具 CLI")}</span><strong className={externalCapabilities?.wechatCli ? 'capability-yes' : ''}>{externalLoading ? ui("检测中…") : externalCapabilities?.wechatCli ? ui("已检测到") : ui("未检测到")}</strong></div>
-              <div><span>{ui("微信开发者工具 MCP")}</span><strong className={externalCapabilities?.wechatMcp ? 'capability-yes' : ''}>{externalLoading ? ui("检测中…") : externalCapabilities?.wechatMcp ? ui("已配置") : ui("未配置")}</strong></div>
-            </div>
-            <p className="settings-help">{ui("模型通过 Astra Desktop 私有驱动操作内置浏览器和 macOS 应用。工具调用沿用当前权限模式；桌面自动化可随时人工接管，接管后模型不能继续发送鼠标或键盘动作。密码、令牌等敏感信息必须由你手动输入，不能交给桌面输入。微信开发者工具通过官方 MCP 接入后，可继续使用编译、刷新、预览和上传能力。")}</p>
-            <div className="mcp-server-list">
-              {(externalCapabilities?.mcpServers || []).map((server) => (
-                <div className="mcp-server-row" key={`${server.scope}:${server.name}`}>
-                  <div><strong>{server.name}</strong><span>{server.scope === 'user' ? ui("用户级") : ui("项目级")} · {server.transport}</span></div>
-                  <Button size="small" loading={mcpBusy === `${server.scope}:${server.name}`} onClick={() => void execute(async () => {
-                    setMcpBusy(`${server.scope}:${server.name}`)
-                    setMcpTestResult(null)
-                    try { setMcpTestResult(await window.astraDesktop.testMcpServer(server.name, server.scope)) }
-                    finally { setMcpBusy('') }
-                  })}>{ui("测试")}</Button>
-                  <Tooltip title={ui("移除 MCP")}><Button size="small" danger type="text" aria-label={ui`移除 MCP ${server.name}`} onClick={() => void execute(async () => {
-                    setExternalCapabilities(await window.astraDesktop.removeMcpServer(server.name, server.scope))
-                    setMcpTestResult(null)
-                  })}>{ui("移除")}</Button></Tooltip>
-                </div>
-              ))}
-              {externalCapabilities && externalCapabilities.mcpServers.length === 0 && <p className="settings-help">{ui("暂无 MCP 连接器。")}</p>}
-            </div>
-            {mcpTestResult && <Alert className="mcp-test-result" type={mcpTestResult.ok ? 'success' : 'error'} showIcon title={mcpTestResult.ok ? ui("MCP 连接成功") : ui("MCP 连接失败")} description={productText(mcpTestResult.detail)} />}
-            <div className="wechat-mcp-form">
-              <Input.Password
-                aria-label={ui("微信开发者工具 MCP Token")}
-                placeholder={ui("从微信开发者工具 设置 → 安全 复制 MCP Token")}
-                value={wechatToken}
-                onChange={(event) => setWechatToken(event.target.value)}
-                onPressEnter={() => void execute(async () => {
+              </div>
+              {auth.operationError && <Alert className="work-alert" type="error" showIcon title={auth.operationError} />}
+              <div className="settings-button-row">
+                {astraLoginButton}
+                <Button icon={<ReloadOutlined />} disabled={authBusy || auth.state === 'checking'} onClick={refreshMoiStatus}>{ui("刷新登录状态")}</Button>
+                {auth.state === 'signed_in' && <Button disabled={authBusy} onClick={startAstraLogin}>{ui("切换 MOI 账号")}</Button>}
+                {auth.session && !authBusy && auth.state !== 'refresh_in_progress' && (
+                  <Button danger onClick={confirmMoiLogout}>{ui("退出本机 MOI 登录")}</Button>
+                )}
+              </div>
+              <button
+                type="button"
+                className="settings-meta settings-version-button"
+                aria-label={ui("Astra 构建信息")}
+                onClick={() => {
+                  versionClickTimes.current = nextClickTimes(versionClickTimes.current, Date.now(), 3)
+                  if (versionClickTimes.current.length === 0) {
+                    setSettingsOpen(false)
+                    secrets.showFossil()
+                  }
+                }}
+              >{ui("桌面版")}{snapshot.build?.appVersion || ui("开发版")} · {snapshot.build?.commit || 'local'}<br />
+                Astra CLI {snapshot.astraVersion || ui("未检测到")}<br /><span>{snapshot.astraPath}</span>
+              </button>
+            </section>
+            <section className="settings-section">
+              <h3>{ui("默认模型")}</h3>
+              {snapshot.modelError && <Alert className="work-alert" type="error" showIcon title={ui("读取模型失败")} description={snapshot.modelError} />}
+              <Select
+                value={snapshot.settings.model}
+                disabled={running}
+                options={snapshot.models.map((model) => ({ value: model.name, label: model.name }))}
+                onChange={(model: string) => void execute(() => window.astraDesktop.updateSettings({ model, reasoningEffort: '' }))}
+              />
+              <p className="settings-help">{snapshot.models.find((model) => model.name === snapshot.settings.model)?.description || ui("模型由本机 Astra CLI 提供。")}</p>
+            </section>
+            <section className="settings-section">
+              <h3>{ui("用量统计")}</h3>
+              <Button icon={<BarChartOutlined />} onClick={() => { setSettingsOpen(false); openUsageView() }}>{ui("打开 Token 用量")}</Button>
+              <p className="settings-help">{ui("查看本地会话的输入、输出 Token、趋势和模型分布，不代表账户 Credits 额度。")}</p>
+            </section>
+          </div> },
+          { key: "permissions", label: ui("权限"), children: <div className="settings-content">
+            <section className="settings-section">
+              <h3>{ui("工具权限")}</h3>
+              <Select
+                value={snapshot.settings.permissionMode}
+                disabled={running}
+                options={VISIBLE_PERMISSION_MODES.map((mode) => ({ value: mode, label: `${permissionLabels[mode]} · ${mode}` }))}
+                onChange={(permissionMode: PermissionMode) => void execute(() => window.astraDesktop.updateSettings({ permissionMode }))}
+              />
+              <p className="settings-help">{permissionDescriptions[snapshot.settings.permissionMode]}</p>
+              {snapshot.settings.permissionMode === 'bypass' && <Alert type="warning" showIcon title={ui("此模式会跳过工具审批")} description={ui("Astra 仍会执行安全硬限制，但请只对可信任务使用。")} />}
+            </section>
+            {snapshot.fileAccess.supported && (
+              <section className="settings-section">
+                <h3>{ui("macOS 文件访问")}</h3>
+                <FileAccessControl
+                  value={snapshot.fileAccess}
+                  busy={fileAccessBusy}
+                  onRequest={requestDocumentsAccess}
+                  onOpenSettings={openFileAccessSettings}
+                />
+              </section>
+            )}
+            <section className="settings-section">
+              <h3>{ui("语音输入")}</h3>
+              <Button icon={<SettingOutlined />} onClick={() => setVoicePermissionOpen(true)}>{ui("语音权限配置")}</Button>
+              <p className="settings-help">{ui("一键检查麦克风、语音识别和听写状态；权限只用于你主动发起的语音输入。")}</p>
+            </section>
+          </div> },
+          { key: "projects", label: ui("项目与数据"), children: <div className="settings-content">
+            <section className="settings-section">
+              <h3>{ui("项目目录")}</h3>
+              <div className="settings-workspaces">
+                {snapshot.workspaces.map((workspace) => (
+                  <div key={workspace.id} className={`settings-workspace ${workspace.id === activeWorkspace?.id ? 'active' : ''}`}>
+                    <WorkspaceIcon workspace={workspace} size="list" />
+                    <button type="button" onClick={() => { void execute(() => window.astraDesktop.activateWorkspace(workspace.id)); setSettingsOpen(false) }}>
+                      <strong>{workspace.name}</strong><span>{workspace.path}</span>
+                    </button>
+                    {workspace.id === activeWorkspace?.id ? <CheckCircleFilled /> : <Tooltip title={ui("移除项目")}><Button type="text" size="small" danger icon={<DeleteOutlined />} aria-label={ui`移除项目 ${workspace.name}`} onClick={() => workspaceAction(workspace, 'remove')} /></Tooltip>}
+                  </div>
+                ))}
+              </div>
+              <div className="settings-button-row">
+                <Button icon={<FolderOpenOutlined />} onClick={() => void execute(() => window.astraDesktop.openWorkspace())}>{ui("在 Finder 中打开")}</Button>
+                <Button icon={<PlusOutlined />} onClick={addWorkspace}>{ui("添加项目")}</Button>
+                <Button icon={<PlusOutlined />} onClick={() => { setSettingsOpen(false); setWorkspaceCreatorOpen(true) }}>{ui("新建工作区")}</Button>
+              </div>
+            </section>
+            <section className="settings-section">
+              <h3>{ui("数据导入")}</h3>
+              <Button icon={<ImportOutlined />} onClick={() => { setSettingsOpen(false); openImportView() }}>{ui("打开数据导入")}</Button>
+              <p className="settings-help">{ui("从 Astra CLI 或 Codex 手动导入快照，不自动同步、不回写来源应用。")}</p>
+            </section>
+            <section className="settings-section">
+              <h3>{ui("记忆与工作区接续")}</h3>
+              <Button icon={<BookOutlined />} onClick={() => { setSettingsOpen(false); openMemoryView() }}>{ui("打开记忆中心")}</Button>
+            </section>
+            <section className="settings-section">
+              <h3>{ui("定时任务")}</h3>
+              <Button icon={<ClockCircleOutlined />} onClick={() => { setSettingsOpen(false); openScheduledView() }}>{ui("打开定时任务")}</Button>
+              <p className="settings-help">{ui("按每天、每周或固定间隔运行检查与报告；应用需保持开启，任务权限与普通对话隔离。")}</p>
+            </section>
+          </div> },
+          { key: "capabilities", label: ui("能力中心"), children: <div className="settings-content">
+            <section className="settings-section">
+              <h3>{ui("能力中心")}</h3>
+              <Button icon={<AppstoreOutlined />} onClick={() => { setSettingsOpen(false); openCapabilityView() }}>{ui("打开能力中心")}</Button>
+              <p className="settings-help">{ui("统一管理 Skill、MCP、工具权限和调用日志。")}</p>
+            </section>
+            <section className="settings-section">
+              <h3>{ui("外部应用与自动化")}</h3>
+              <div className="capability-list">
+                <div><span>{ui("Shell 与文件编辑")}</span><strong className="capability-yes">{ui("已支持")}</strong></div>
+                <div><span>{ui("内置浏览器")}</span><strong className="capability-yes">{ui("人工导航 · 模型后台读取/点击/输入/截图/下载")}</strong></div>
+                <div><span>{ui("通用 macOS GUI 自动化")}</span><strong className={externalCapabilities?.guiAutomation ? 'capability-yes' : ''}>{externalCapabilities?.guiAutomation ? ui("独立驱动 · 支持人工接管") : ui("仅 macOS 可用")}</strong></div>
+                <div><span>{ui("微信开发者工具 CLI")}</span><strong className={externalCapabilities?.wechatCli ? 'capability-yes' : ''}>{externalLoading ? ui("检测中…") : externalCapabilities?.wechatCli ? ui("已检测到") : ui("未检测到")}</strong></div>
+                <div><span>{ui("微信开发者工具 MCP")}</span><strong className={externalCapabilities?.wechatMcp ? 'capability-yes' : ''}>{externalLoading ? ui("检测中…") : externalCapabilities?.wechatMcp ? ui("已配置") : ui("未配置")}</strong></div>
+              </div>
+              <p className="settings-help">{ui("模型通过 Astra Desktop 私有驱动操作内置浏览器和 macOS 应用。工具调用沿用当前权限模式；桌面自动化可随时人工接管，接管后模型不能继续发送鼠标或键盘动作。密码、令牌等敏感信息必须由你手动输入，不能交给桌面输入。微信开发者工具通过官方 MCP 接入后，可继续使用编译、刷新、预览和上传能力。")}</p>
+              <div className="mcp-server-list">
+                {(externalCapabilities?.mcpServers || []).map((server) => (
+                  <div className="mcp-server-row" key={`${server.scope}:${server.name}`}>
+                    <div><strong>{server.name}</strong><span>{server.scope === 'user' ? ui("用户级") : ui("项目级")} · {server.transport}</span></div>
+                    <Button size="small" loading={mcpBusy === `${server.scope}:${server.name}`} onClick={() => void execute(async () => {
+                      setMcpBusy(`${server.scope}:${server.name}`)
+                      setMcpTestResult(null)
+                      try { setMcpTestResult(await window.astraDesktop.testMcpServer(server.name, server.scope)) }
+                      finally { setMcpBusy('') }
+                    })}>{ui("测试")}</Button>
+                    <Tooltip title={ui("移除 MCP")}><Button size="small" danger type="text" aria-label={ui`移除 MCP ${server.name}`} onClick={() => void execute(async () => {
+                      setExternalCapabilities(await window.astraDesktop.removeMcpServer(server.name, server.scope))
+                      setMcpTestResult(null)
+                    })}>{ui("移除")}</Button></Tooltip>
+                  </div>
+                ))}
+                {externalCapabilities && externalCapabilities.mcpServers.length === 0 && <p className="settings-help">{ui("暂无 MCP 连接器。")}</p>}
+              </div>
+              {mcpTestResult && <Alert className="mcp-test-result" type={mcpTestResult.ok ? 'success' : 'error'} showIcon title={mcpTestResult.ok ? ui("MCP 连接成功") : ui("MCP 连接失败")} description={productText(mcpTestResult.detail)} />}
+              <div className="wechat-mcp-form">
+                <Input.Password
+                  aria-label={ui("微信开发者工具 MCP Token")}
+                  placeholder={ui("从微信开发者工具 设置 → 安全 复制 MCP Token")}
+                  value={wechatToken}
+                  onChange={(event) => setWechatToken(event.target.value)}
+                  onPressEnter={() => void execute(async () => {
+                    setConfiguringWechat(true)
+                    try {
+                      setExternalCapabilities(await window.astraDesktop.configureWechatMcp(wechatToken))
+                      setWechatToken('')
+                      message.success(ui("微信开发者工具 MCP 已配置，新建对话后生效"))
+                    } finally {
+                      setConfiguringWechat(false)
+                    }
+                  })}
+                />
+                <Button type="primary" loading={configuringWechat} disabled={!wechatToken.trim()} onClick={() => void execute(async () => {
                   setConfiguringWechat(true)
                   try {
                     setExternalCapabilities(await window.astraDesktop.configureWechatMcp(wechatToken))
@@ -3306,22 +3320,25 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                   } finally {
                     setConfiguringWechat(false)
                   }
-                })}
-              />
-              <Button type="primary" loading={configuringWechat} disabled={!wechatToken.trim()} onClick={() => void execute(async () => {
-                setConfiguringWechat(true)
-                try {
-                  setExternalCapabilities(await window.astraDesktop.configureWechatMcp(wechatToken))
-                  setWechatToken('')
-                  message.success(ui("微信开发者工具 MCP 已配置，新建对话后生效"))
-                } finally {
-                  setConfiguringWechat(false)
-                }
-              })}>{ui("配置微信 MCP")}</Button>
-            </div>
-            <p className="settings-help">{ui("Token 只保存在本机 macOS 钥匙串中，不会写入项目、日志或 Codex 配置。配置修改在下一次新建对话时加载。")}</p>
-          </section>
-        </div>
+                })}>{ui("配置微信 MCP")}</Button>
+              </div>
+              <p className="settings-help">{ui("Token 只保存在本机 macOS 钥匙串中，不会写入项目、日志或 Codex 配置。配置修改在下一次新建对话时加载。")}</p>
+            </section>
+          </div> },
+          { key: "updates", label: ui("应用更新"), children: <div className="settings-content">
+            <section className="settings-section">
+              {update && (
+                <UpdateSettings
+                  value={update}
+                  updating={updateBusy}
+                  actionError={updateActionError}
+                  onCheck={() => window.astraDesktop.checkForUpdates()}
+                  onUpdate={requestUpdate}
+                />
+              )}
+            </section>
+          </div> },
+        ]} />
       </Drawer>
 
       {scheduledApproval && (

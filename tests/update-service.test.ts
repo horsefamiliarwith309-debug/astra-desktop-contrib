@@ -89,6 +89,45 @@ describe('update feed validation', () => {
 })
 
 describe('UpdateService', () => {
+  it('checks automatically at startup, retries transient failures and keeps an available update', async () => {
+    let now = 0
+    const { instance, updater } = service({ defaultFeedUrl: previewFeed, preview: true, now: () => new Date(now) })
+    updater.checkError = new Error('temporary network failure')
+    await Promise.all([instance.checkAutomatically(), instance.checkAutomatically('foreground')])
+    expect(updater.checkCalls).toBe(1)
+    expect(instance.snapshot().phase).toBe('error')
+    now += 60_000
+    await instance.checkAutomatically('foreground')
+    expect(updater.checkCalls).toBe(1)
+    now += 60_000
+    updater.checkError = null
+    updater.checkResult = previewResult()
+    await instance.checkAutomatically()
+    expect(updater.checkCalls).toBe(2)
+    expect(instance.snapshot()).toMatchObject({ phase: 'available', canDownload: true })
+    now += 60 * 60_000
+    await instance.checkAutomatically()
+    expect(updater.checkCalls).toBe(2)
+    expect(updater.downloadCalls).toBe(0)
+    await instance.check()
+    expect(updater.checkCalls).toBe(3)
+  })
+
+  it('checks on the hourly schedule and sooner when returning to the app', async () => {
+    let now = 0
+    const { instance, updater } = service({ defaultFeedUrl: previewFeed, now: () => new Date(now) })
+    updater.checkResult = result(false)
+    await instance.checkAutomatically()
+    now += 15 * 60_000
+    await instance.checkAutomatically()
+    expect(updater.checkCalls).toBe(1)
+    await instance.checkAutomatically('foreground')
+    expect(updater.checkCalls).toBe(2)
+    now += 60 * 60_000
+    await instance.checkAutomatically()
+    expect(updater.checkCalls).toBe(3)
+  })
+
   it('requires a configured feed before checking', async () => {
     const { instance, updater } = service()
     expect(instance.snapshot().phase).toBe('unconfigured')

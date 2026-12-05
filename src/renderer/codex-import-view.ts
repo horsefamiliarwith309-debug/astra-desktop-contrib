@@ -33,26 +33,35 @@ export function codexImportItems(detection: CodexDetection, selection: CodexImpo
 
   const hasWorkspaces = selection.includeConversations !== false || selection.includeWorkspaces !== false
   const workspaces = hasWorkspaces ? selectedCodexWorkspaces(detection, selection) : []
+  const conversationIds = selection.selectedConversationIds ? new Set(selection.selectedConversationIds) : null
+  const explicitConversations = conversationIds ? detection.conversationItems?.filter(({ id }) => conversationIds.has(id)) : undefined
   const conversations = selection.includeConversations !== false
-    ? workspaces.reduce((total, workspace) => total + workspace.conversations, 0)
+    ? explicitConversations?.length ?? workspaces.reduce((total, workspace) => total + workspace.conversations, 0)
     : 0
+  const conversationWorkspaceCount = explicitConversations ? new Set(explicitConversations.map((item) => item.workspacePath)).size : workspaces.length
   const resourceDetails = resources.map(({ key, label, count }) => {
     const selected = selection.resources?.[key] !== false
+    const selectedCount = selection.selectedResources?.[key]?.length ?? count
     const suffix = key === 'automations' ? ui("个任务定义")
       : key === 'memories' ? ui("条记忆")
         : key === 'skills' ? ui("个 Skill")
           : key === 'mcpServers' ? ui("个连接器") : ui("个插件")
-    return [label, selected ? ui`本次导入 ${count} ${suffix}` : ui("本次不导入")] as const
+    return [label, selected ? ui`本次导入 ${selectedCount} ${suffix}` : ui("本次不导入")] as const
   })
   return [
-    [ui("对话"), selection.includeConversations !== false ? ui`本次导入 ${conversations} 条 · 来自 ${workspaces.length} 个工作区` : ui("本次不导入")],
-    [ui("工作区"), hasWorkspaces ? ui`本次已选 ${workspaces.length} 个 · 可导入共 ${detection.allowedWorkspaces} 个` : ui("本次不导入")],
+    [ui("对话"), selection.includeConversations !== false ? ui`本次导入 ${conversations} 条 · 来自 ${conversationWorkspaceCount} 个工作区` : ui("本次不导入")],
+    [ui("工作区"), (selection.selectedConversationIds ? selection.includeWorkspaces !== false : hasWorkspaces) ? ui`本次已选 ${workspaces.length} 个 · 可导入共 ${detection.allowedWorkspaces} 个` : ui("本次不导入")],
     ...resourceDetails,
   ] as const
 }
 
 export function codexSelectionLabel(detection: CodexDetection, selection: CodexImportSelection | null): string {
-  if (!selection) return ui("全部内容")
+  if (!selection) return ui("未选择导入条目")
+  if (selection.selectedConversationIds) {
+    const total = (selection.selectedWorkspaces?.length || 0) + selection.selectedConversationIds.length
+      + Object.values(selection.selectedResources || {}).reduce((count, ids) => count + ids.length, 0)
+    return ui`本次已选 ${total} 项`
+  }
   const hasWorkspaces = selection.includeConversations !== false || selection.includeWorkspaces !== false
   if (!hasWorkspaces) return ui("仅导入所选资源")
   return ui`本次已选 ${selectedCodexWorkspaces(detection, selection).length} 个工作区`

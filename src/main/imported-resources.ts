@@ -1,6 +1,7 @@
 import { cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { dump, JSON_SCHEMA, load } from 'js-yaml'
 import type { CodexImportOptions, CodexResourceActivation, ImportedAutomationInfo, ImportedPluginInfo } from '@shared/types'
 import { diagnoseImportedPlugin, pluginMcpConfigurations, pluginSkillSources, readPluginManifests } from './plugin-diagnostics'
 
@@ -76,7 +77,7 @@ function convertMcpServer(value: unknown): JsonRecord | null {
       command: value.command,
       ...(Array.isArray(value.args) ? { args: value.args.filter((item): item is string => typeof item === 'string') } : {}),
       ...(isRecord(value.env) ? { env: stringRecord(value.env) } : {}),
-      ...(value.disabled === true ? { disabled: true } : {}),
+      ...(value.disabled === true || value.enabled === false ? { disabled: true } : {}),
     }
   }
   if (typeof value.url === 'string' && value.url.trim()) {
@@ -85,7 +86,7 @@ function convertMcpServer(value: unknown): JsonRecord | null {
       ...(typeof value.type === 'string' ? { type: value.type } : {}),
       ...(isRecord(value.headers) ? { headers: stringRecord(value.headers) } : {}),
       ...(typeof value.auth_token === 'string' ? { auth_token: value.auth_token } : {}),
-      ...(value.disabled === true ? { disabled: true } : {}),
+      ...(value.disabled === true || value.enabled === false ? { disabled: true } : {}),
     }
   }
   return null
@@ -108,6 +109,7 @@ async function rewriteSkillPaths(root: string, replacements: Array<[string, stri
     }
     if (text.includes('\u0000')) continue
     let next = text
+    if (entry.name === 'SKILL.md') next = normalizeSkillCompatibility(next)
     for (const [from, to] of replacements) {
       if (from && from !== to) next = next.split(from).join(to)
     }
@@ -115,13 +117,31 @@ async function rewriteSkillPaths(root: string, replacements: Array<[string, stri
   }
 }
 
-async function activateSkills(snapshotRoot: string, codexHome: string, stateRoot: string): Promise<CodexResourceActivation['skills']> {
+function normalizeSkillCompatibility(text: string): string {
+  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text)
+  if (!header) return text
+  let fields: unknown
+  try {
+    fields = load(header[1], { schema: JSON_SCHEMA })
+  } catch {
+    return text
+  }
+  if (!isRecord(fields) || typeof fields.compatibility !== 'string') return text
+  // Codex permits compatibility prose. Astra reserves the field for structured requirements.
+  const { compatibility, ...manifest } = fields
+  const notes = compatibility.trim() ? `\n## Compatibility\n\n${compatibility.trim()}\n` : ''
+  return `---\n${dump(manifest, { schema: JSON_SCHEMA, lineWidth: -1 })}---\n${text.slice(header[0].length)}${notes}`
+}
+
+async function activateSkills(
+  snapshotRoot: string, codexHome: string, stateRoot: string, include?: (name: string, plugin: string) => boolean,
+): Promise<CodexResourceActivation['skills']> {
   const sourceRoot = path.join(snapshotRoot, 'skills')
   const targetRoot = path.join(stateRoot, 'skills')
   const sources = [
     ...(await readdir(sourceRoot, { withFileTypes: true }).catch(() => []))
       .filter((entry) => entry.isDirectory())
-      .map((entry) => ({ plugin: 'Codex', name: entry.name, path: path.join(sourceRoot, entry.name) })),
+      .map((entry) => ({ plugin: '', name: entry.name, path: path.join(sourceRoot, entry.name) })),
     ...(await Promise.all((await readPluginManifests(snapshotRoot)).map(async (manifest) => pluginSkillSources(manifest)))).flat(),
   ]
   const manifestPath = path.join(stateRoot, 'codex-imported-skills.json')
@@ -129,11 +149,12 @@ async function activateSkills(snapshotRoot: string, codexHome: string, stateRoot
   const managed: ManagedSkills = isRecord(stored) && stored.version === 1 && isRecord(stored.targets)
     ? { version: 1, targets: Object.fromEntries(Object.entries(stored.targets).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) }
     : { version: 1, targets: {} }
+  const selectedSources = include ? sources.filter((source) => include(source.name, source.plugin)) : sources
   const sourceNames = new Set(sources.map((source) => source.name))
   const conflicts: string[] = []
   let activated = 0
   const seen = new Set<string>()
-  for (const source of sources) {
+  for (const source of selectedSources) {
     if (!await exists(path.join(source.path, 'SKILL.md'))) continue
     if (seen.has(source.name)) {
       conflicts.push(`${source.plugin}:${source.name}`)
@@ -142,7 +163,7 @@ async function activateSkills(snapshotRoot: string, codexHome: string, stateRoot
     seen.add(source.name)
     const target = path.join(targetRoot, source.name)
     if (await exists(target) && !managed.targets[source.name]) {
-      conflicts.push(source.plugin === 'Codex' ? source.name : `${source.plugin}:${source.name}`)
+      conflicts.push(source.plugin ? `${source.plugin}:${source.name}` : source.name)
       continue
     }
     await rm(target, { recursive: true, force: true })
@@ -157,15 +178,17 @@ async function activateSkills(snapshotRoot: string, codexHome: string, stateRoot
     activated += 1
   }
   for (const targetName of Object.keys(managed.targets)) {
-    if (sourceNames.has(targetName)) continue
+    if (include || sourceNames.has(targetName)) continue
     await rm(path.join(targetRoot, targetName), { recursive: true, force: true })
     delete managed.targets[targetName]
   }
   await writeJson(manifestPath, managed)
-  return { total: sources.length, activated, conflicts }
+  return { total: selectedSources.length, activated, conflicts }
 }
 
-async function activateMcpServers(snapshotRoot: string, stateRoot: string): Promise<CodexResourceActivation['mcpServers']> {
+async function activateMcpServers(
+  snapshotRoot: string, stateRoot: string, include?: (name: string, plugin: string) => boolean,
+): Promise<CodexResourceActivation['mcpServers']> {
   const snapshot = await readJson(path.join(snapshotRoot, 'mcp-servers.json'))
   const servers = isRecord(snapshot) && isRecord(snapshot.servers) ? snapshot.servers : {}
   const configPath = path.join(stateRoot, 'mcp.json')
@@ -186,7 +209,8 @@ async function activateMcpServers(snapshotRoot: string, stateRoot: string): Prom
       .map((server) => ({ plugin: server.plugin, name: server.name, raw: server.config })),
   ]
   const seen = new Set<string>()
-  for (const { plugin, name, raw } of entries) {
+  const selectedEntries = include ? entries.filter(({ name, plugin }) => include(name, plugin)) : entries
+  for (const { plugin, name, raw } of selectedEntries) {
     const displayName = plugin ? `${plugin}:${name}` : name
     if (seen.has(name)) {
       conflicts.push(displayName)
@@ -208,25 +232,44 @@ async function activateMcpServers(snapshotRoot: string, stateRoot: string): Prom
     currentServers[name] = converted
     managedNames.add(name)
     if (needsConfiguration) pending.push(displayName)
-    else activated += 1
+    else if (converted.disabled !== true) activated += 1
   }
   config.mcpServers = currentServers
   await writeJson(configPath, config)
   await writeJson(manifestPath, { version: 1, names: [...managedNames].sort() } satisfies ManagedMcpServers)
-  return { total: entries.length, activated, pending, conflicts }
+  return { total: selectedEntries.length, activated, pending, conflicts }
 }
 
-export async function activateImportedResources(snapshotRoot: string, codexHome: string, selection: CodexImportOptions['resources'] = {}): Promise<CodexResourceActivation> {
+export async function activateImportedResources(
+  snapshotRoot: string,
+  codexHome: string,
+  selection: CodexImportOptions['resources'] = {},
+  selectedItems?: CodexImportOptions['selectedResources'],
+): Promise<CodexResourceActivation> {
   const stateRoot = astraUserStateRoot()
   const emptySkills: CodexResourceActivation['skills'] = { total: 0, activated: 0, conflicts: [] }
   const emptyMcp: CodexResourceActivation['mcpServers'] = { total: 0, activated: 0, pending: [], conflicts: [] }
-  const [skills, mcpServers, inventory] = await Promise.all([
-    selection.skills === false ? Promise.resolve(emptySkills) : activateSkills(snapshotRoot, codexHome, stateRoot),
-    selection.mcpServers === false ? Promise.resolve(emptyMcp) : activateMcpServers(snapshotRoot, stateRoot),
-    readImportedResourceInventory(snapshotRoot),
+  const inventory = await readImportedResourceInventory(snapshotRoot)
+  const disabledPlugins = new Set(inventory.plugins.filter(({ enabled }) => !enabled).map(({ id }) => id.split('@')[0]))
+  const selectedPlugins = selectedItems?.plugins?.map((id) => id.split('@')[0])
+  const includePlugin = (name: string) => selection.plugins !== false && !disabledPlugins.has(name)
+    && (!selectedPlugins || selectedPlugins.includes(name))
+  const skillFilter = selectedItems || disabledPlugins.size > 0 || selection.plugins === false || selection.skills === false
+    ? (name: string, plugin: string) => plugin ? includePlugin(plugin)
+      : selection.skills !== false && (!selectedItems?.skills || selectedItems.skills.includes(name))
+    : undefined
+  const mcpFilter = selectedItems || disabledPlugins.size > 0 || selection.plugins === false || selection.mcpServers === false
+    ? (name: string, plugin: string) => plugin ? includePlugin(plugin)
+      : selection.mcpServers !== false && (!selectedItems?.mcpServers || selectedItems.mcpServers.includes(name))
+    : undefined
+  const [skills, mcpServers] = await Promise.all([
+    selection.skills === false && selection.plugins === false ? Promise.resolve(emptySkills) : activateSkills(snapshotRoot, codexHome, stateRoot, skillFilter),
+    selection.mcpServers === false && selection.plugins === false ? Promise.resolve(emptyMcp) : activateMcpServers(snapshotRoot, stateRoot, mcpFilter),
   ])
   if (selection.plugins === false) inventory.plugins = []
+  else if (selectedItems?.plugins) inventory.plugins = inventory.plugins.filter((plugin) => selectedItems.plugins?.includes(plugin.id))
   if (selection.automations === false) inventory.automations = []
+  else if (selectedItems?.automations) inventory.automations = inventory.automations.filter((item) => selectedItems.automations?.includes(item.id))
   const builtinEquivalent = inventory.plugins.filter((plugin) => plugin.status === 'builtin_equivalent').length
   const ready = inventory.plugins.filter((plugin) => plugin.status === 'ready').length
   const needsSetup = inventory.plugins.filter((plugin) => plugin.status === 'needs_setup').length

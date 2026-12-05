@@ -772,7 +772,6 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .source-detail.warning { color: var(--color-accent); }
 .codex-workspace-mode { flex-wrap: wrap; }
 .codex-workspace-mode > span:first-child { flex: 1 1 260px; line-height: 1.6; }
-.codex-selection-resources { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 20px; }
 .codex-selection-workspaces { margin-top: 24px; }
 .codex-selection-workspace-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .codex-selection-workspace-heading strong { font-size: 13px; font-weight: 600; }
@@ -1225,7 +1224,6 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
   .source-detail .ant-checkbox-wrapper { flex: 0 0 auto; }
   .source-detail > span { flex: 1 1 200px; min-width: 0; }
   .codex-import-grid { grid-template-columns: 1fr; }
-  .codex-selection-resources { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .codex-selection-workspace-tools { flex-wrap: wrap; }
   .codex-selection-workspace-tools .ant-input-group-wrapper { flex-basis: 100%; }
   .import-section-heading { align-items: flex-start; flex-direction: column; gap: 6px; }

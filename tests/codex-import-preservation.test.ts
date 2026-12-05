@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -10,7 +10,7 @@ vi.mock('electron', () => ({
   app: { getPath: (name: string) => name === 'userData' ? state.userData : '/tmp' },
 }))
 
-import { importCodexSnapshot, migrateCodexWorkspacePaths, recoverCodexImportMetadata } from '../src/main/codex-import'
+import { detectCodexResources, importCodexSnapshot, migrateCodexWorkspacePaths, recoverCodexImportMetadata } from '../src/main/codex-import'
 import { isCodexWorkspacePath } from '../src/main/codex-workspace'
 
 describe('Codex import preservation', () => {
@@ -24,6 +24,7 @@ describe('Codex import preservation', () => {
     await mkdir(state.userData, { recursive: true })
     await mkdir(codexHome, { recursive: true })
     vi.stubEnv('CODEX_HOME', codexHome)
+    vi.stubEnv('ASTRA_LOCAL_STATE_ROOT', path.join(root, 'astra-runtime'))
     const database = new DatabaseSync(path.join(codexHome, 'state_5.sqlite'))
     database.exec('create table threads (id text, title text, cwd text, model text, created_at integer, updated_at integer, rollout_path text, first_user_message text, preview text, archived integer)')
     database.close()
@@ -295,6 +296,80 @@ describe('Codex import preservation', () => {
     expect(workspaceResult.workspaces).toBe(1)
     expect(workspaceOnly.conversations).toEqual([])
     expect(workspaceOnly.workspaces).toHaveLength(1)
+  })
+
+  it('imports only chosen conversations and global skills, then appends another skill without replacing the first', async () => {
+    const source = path.join(root, 'shared-project')
+    const independent = path.join(root, 'workspace-only')
+    await Promise.all([mkdir(source), mkdir(independent)])
+    const dbPath = path.join(codexHome, 'state_5.sqlite')
+    const database = new DatabaseSync(dbPath)
+    const insert = database.prepare('insert into threads values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    for (const [id, cwd] of [['chosen-chat', source], ['skipped-chat', source], ['workspace-chat', independent]]) {
+      insert.run(id, id, cwd, 'test', 1_700_000_000, 1_700_000_000, '', id, '', 0)
+    }
+    database.close()
+    for (const name of ['chosen-skill', 'later-skill']) {
+      const directory = path.join(codexHome, 'skills', name)
+      await mkdir(path.join(directory, 'scripts'), { recursive: true })
+      await writeFile(path.join(directory, 'SKILL.md'), `---\nname: ${name}\ndescription: Test skill\ncompatibility: Requires a shell\n---\nRun scripts/run.sh.\n`)
+      await writeFile(path.join(directory, 'scripts', 'run.sh'), '#!/bin/sh\nprintf ok\n', { mode: 0o755 })
+    }
+    const before = await readFile(dbPath)
+    const runtime = path.join(root, 'astra-runtime', 'skills')
+    const data = { workspaces: [], conversations: [] as Conversation[], codexImport: null }
+    const choices = { memories: false, automations: false, mcpServers: false, plugins: false }
+    const result = await importCodexSnapshot(data, async () => {}, {
+      selectedWorkspaces: [independent], selectedConversationIds: ['chosen-chat'], resources: choices,
+      selectedResources: { skills: ['chosen-skill'] },
+    })
+    expect(data.conversations.map((item) => item.id)).toEqual(['codex:chosen-chat'])
+    expect(data.workspaces).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: await realpath(source), codexWorkspaceMode: 'local' }),
+      expect.objectContaining({ path: await realpath(independent), retainEmpty: true }),
+    ]))
+    expect(result.resources?.skills.activated).toBe(1)
+    const definition = await readFile(path.join(runtime, 'chosen-skill', 'SKILL.md'), 'utf8')
+    expect(definition).not.toContain('compatibility:')
+    expect(definition).toContain('## Compatibility\n\nRequires a shell')
+    expect(await readFile(path.join(codexHome, 'skills', 'chosen-skill', 'SKILL.md'), 'utf8')).toContain('compatibility: Requires a shell')
+    await expect(stat(path.join(runtime, 'later-skill'))).rejects.toThrow()
+    expect((await stat(path.join(runtime, 'chosen-skill', 'scripts', 'run.sh'))).mode & 0o100).toBe(0o100)
+    const edited = path.join(runtime, 'chosen-skill', 'local-note.md')
+    await writeFile(edited, 'Keep this note')
+    await importCodexSnapshot(data, async () => {}, {
+      includeConversations: false, includeWorkspaces: false, resources: choices,
+      selectedResources: { skills: ['later-skill'] },
+    })
+    expect(await readFile(edited, 'utf8')).toBe('Keep this note')
+    await expect(readFile(path.join(runtime, 'later-skill', 'SKILL.md'), 'utf8')).resolves.toContain('later-skill')
+    expect(await readFile(dbPath)).toEqual(before)
+    const detection = await detectCodexResources()
+    expect(detection.conversationItems?.map((item) => item.id)).toEqual(expect.arrayContaining(['chosen-chat', 'skipped-chat']))
+    expect(detection.resourceItems?.skills.map((item) => item.id)).toEqual(['chosen-skill', 'later-skill'])
+  })
+
+  it('imports only selected MCP entries and keeps a disabled connector disabled', async () => {
+    await writeFile(path.join(codexHome, 'config.toml'), [
+      '[mcp_servers.first]', 'command = "first-tool"', '',
+      '[mcp_servers.second]', 'command = "second-tool"', 'enabled = false', '',
+    ].join('\n'))
+    const data = { workspaces: [], conversations: [] as Conversation[], codexImport: null }
+    const options = {
+      includeConversations: false, includeWorkspaces: false,
+      resources: { automations: false, memories: false, skills: false, plugins: false },
+    }
+    const configFile = path.join(root, 'astra-runtime', 'mcp.json')
+    await importCodexSnapshot(data, async () => {}, { ...options, selectedResources: { mcpServers: ['first'] } })
+    expect(JSON.parse(await readFile(configFile, 'utf8')).mcpServers).toEqual({ first: { command: 'first-tool' } })
+    const result = await importCodexSnapshot(data, async () => {}, {
+      ...options, selectedResources: { mcpServers: ['second'] },
+    })
+    expect(JSON.parse(await readFile(configFile, 'utf8')).mcpServers).toEqual({
+      first: { command: 'first-tool' },
+      second: { command: 'second-tool', disabled: true },
+    })
+    expect(result.resources?.mcpServers).toMatchObject({ total: 1, activated: 0 })
   })
 
   it('reports real conversation, resource, and save progress', async () => {

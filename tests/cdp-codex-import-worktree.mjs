@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import electron from 'electron'
-import { openAppNavigation, sendSelectedMessage } from './cdp-navigation.mjs'
+import { sendSelectedMessage } from './cdp-navigation.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'astra-codex-import-worktree-ui-'))
@@ -18,11 +18,20 @@ const turnLog = path.join(temporary, 'turns.jsonl')
 const codexHome = path.join(temporary, 'codex-home')
 const selectedSource = path.join(temporary, 'source', 'sample-app')
 const otherSource = path.join(temporary, 'source', 'other-project')
-const evidence = path.join(root, 'test-evidence')
+const evidence = process.env.ASTRA_IMPORT_TEST_EVIDENCE_DIR || path.join(root, 'test-evidence')
 await mkdir(localState, { recursive: true })
 await mkdir(codexHome, { recursive: true })
 await mkdir(selectedSource, { recursive: true })
 await mkdir(otherSource, { recursive: true })
+const demoWorkspace = path.join(temporary, 'demo-workspace')
+await mkdir(demoWorkspace)
+await mkdir(userData, { recursive: true })
+await writeFile(path.join(userData, 'workspace.json'), JSON.stringify({
+  workspaces: [{ id: 'demo', path: demoWorkspace, name: 'Regression workspace' }],
+  conversations: [],
+  settings: { activeWorkspaceId: 'demo', activeConversationId: null, model: 'test', permissionMode: 'prompt' },
+  fileAccessGuideCompleted: true,
+}))
 await writeFile(path.join(selectedSource, 'README.md'), 'Selected workspace fixture\n')
 await writeFile(path.join(otherSource, 'README.md'), 'Other workspace fixture\n')
 const database = new DatabaseSync(path.join(codexHome, 'state_5.sqlite'))
@@ -33,6 +42,12 @@ for (let index = 0; index < 800; index += 1) {
 }
 insertThread.run('other-1', '其他会话', otherSource, 'test', Date.now(), Date.now(), '', '其他会话', '', 0)
 database.close()
+for (const name of ['chosen-skill', 'unselected-skill']) {
+  const skill = path.join(codexHome, 'skills', name)
+  await mkdir(path.join(skill, 'scripts'), { recursive: true })
+  await writeFile(path.join(skill, 'SKILL.md'), `---\nname: ${name}\ndescription: Synthetic test skill\ncompatibility: Requires a shell\n---\nRun scripts/check.sh.\n`)
+  await writeFile(path.join(skill, 'scripts', 'check.sh'), '#!/bin/sh\nprintf ready\n', { mode: 0o755 })
+}
 await mkdir(evidence, { recursive: true })
 
 const portServer = createServer()
@@ -108,7 +123,10 @@ try {
     throw new Error(`Timed out waiting for ${expression}`)
   }
   const screenshot = async (name, width, height) => {
-    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    if (!await evaluate(`innerWidth === ${width} && innerHeight === ${height}`)) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+      await waitFor(`innerWidth === ${width} && innerHeight === ${height}`)
+    }
     await new Promise((resolve) => setTimeout(resolve, 300))
     const result = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
     await writeFile(path.join(evidence, `${name}.png`), Buffer.from(result.data, 'base64'))
@@ -127,74 +145,102 @@ try {
   await send('Page.enable')
   await waitFor('Boolean(document.querySelector(".desktop-shell"))')
   await evaluate('window.astraDesktop.dismissFileAccessGuide()')
-  await openAppNavigation(evaluate, waitFor, '数据导入')
+  await waitFor(`Boolean(document.querySelector('button[aria-label="设置"]'))`)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await send('Page.bringToFront')
+  await evaluate(`document.querySelector('button[aria-label="设置"]').click()`)
+  await waitFor('[...document.querySelectorAll(".settings-tabs [role=tab]")].some((item) => item.textContent === "项目与数据")')
+  assert.equal(await evaluate('document.querySelector(".settings-tabs [role=tabpanel]:not([hidden])")?.textContent.includes("数据导入")'), false)
+  await clickText('.settings-tabs [role=tab]', '应用更新')
+  await waitFor('Boolean(document.querySelector(".settings-tabs [role=tabpanel]:not([hidden]) .update-settings"))')
+  await waitFor('document.querySelector(".ant-drawer-content-wrapper")?.getAnimations().every((animation) => animation.playState !== "running")')
+  await screenshot('settings-update-1440', 1440, 900)
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+  await new Promise((resolve) => setTimeout(resolve, 350))
+  await clickText('.settings-tabs [role=tab]', '通用')
+  await waitFor(`Boolean(document.querySelector('[aria-label="界面语言"]'))`)
+  await screenshot('settings-categories-390', 390, 844)
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= window.innerWidth'), true)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await clickText('.settings-tabs [role=tab]', '项目与数据')
+  await clickText('.settings-tabs button', '打开数据导入')
   await waitFor('Boolean(document.querySelector(".codex-workspace-mode"))')
   await waitFor('document.querySelector(".codex-source-card")?.textContent.includes("普通项目沿用原目录")')
-  await waitFor('![...document.querySelectorAll("[role=dialog]")].some((dialog) => dialog.getClientRects().length)')
+  await waitFor('!document.querySelector(".ant-drawer-open")')
   await screenshot('codex-import-worktree-1440', 1440, 900)
 
-  await clickText('.codex-source-card button', '选择内容')
-  if (process.env.DEBUG_ONLY) console.log(await evaluate('document.body.innerText'))
-  await waitFor('Boolean(document.querySelector(".codex-import-selection-modal .ant-modal"))')
-  await screenshot('codex-import-selection-1440', 1440, 900)
-  await clickText('.codex-selection-workspace-tools button', '清空')
-  await evaluate(`(() => {
-    const input = document.querySelector('input[aria-label="搜索 Codex 工作区"]');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'sample-app');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  })()`)
+  const openSelection = async (label) => {
+    await clickText('.codex-source-card button', label)
+    await waitFor('Boolean(document.querySelector(".codex-import-selection-modal .ant-modal"))')
+  }
+  const searchItems = async (text) => {
+    await evaluate(`(() => {
+      const input = document.querySelector('[role=tabpanel]:not([hidden]) input[aria-label="搜索导入条目"]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(text)})
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+  }
+  const tab = (name) => clickText('.codex-import-selection-modal [role=tab]', name)
+  const choose = (name) => clickText('.codex-selection-workspace-item', name)
+  await openSelection('选择内容')
+  await searchItems('sample-app')
   await waitFor('document.querySelectorAll(".codex-selection-workspace-item").length === 1')
-  await evaluate('document.querySelector(".codex-selection-workspace-item input").click()')
-  await clickText('.codex-selection-resources .ant-checkbox-wrapper', 'Skill（')
-  await waitFor('document.querySelector(".codex-selection-workspace-heading")?.textContent.includes("已选 1 个")')
-  await clickText('.codex-import-selection-modal .ant-modal-footer button', '确认选择（1）')
-  if (process.env.DEBUG_ONLY) console.log(await evaluate('document.body.innerText'))
-  await waitFor('document.body.innerText.includes("本次已选 1 个工作区")')
-  await waitFor('document.querySelector(".codex-source-card")?.textContent.includes("可导入共")')
-  await new Promise((resolve) => setTimeout(resolve, 350))
-  await screenshot('codex-import-selected-1440', 1440, 900)
-  await clickText('.codex-source-card button', '修改选择')
-  await waitFor('document.querySelector(".codex-selection-workspace-heading")?.textContent.includes("已选 1 个")')
-  assert(await evaluate('[...document.querySelectorAll(".codex-selection-workspace-item input")].filter((input) => input.checked).length') === 1, 'Reopening the selector did not preserve the current selection.')
-  await clickText('.codex-import-selection-modal .ant-modal-footer button', '取消')
-  await new Promise((resolve) => setTimeout(resolve, 300))
-  await screenshot('codex-import-selected-390', 390, 844)
-  const mobileSelectedLayout = await evaluate(`({ viewport: window.innerWidth, documentWidth: document.documentElement.scrollWidth })`)
-  assert(mobileSelectedLayout.documentWidth <= mobileSelectedLayout.viewport, `Selected import summary caused horizontal overflow: ${JSON.stringify(mobileSelectedLayout)}`)
-  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
-  await clickText('.codex-workspace-mode button', '恢复全部')
-  await waitFor('document.body.innerText.includes("全部内容")')
-
-  await clickText('.codex-source-card button', '选择内容')
-  await clickText('.codex-selection-workspace-tools button', '清空')
   await evaluate('document.querySelector(".codex-selection-workspace-item input").focus()')
   await press(' ', 'Space', 32)
   await waitFor('document.querySelector(".codex-selection-workspace-item input").checked')
-  await clickText('.codex-import-selection-modal .ant-modal-footer button', '取消')
-
-  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
-  await clickText('.codex-source-card button', '选择内容')
-  await waitFor('Boolean(document.querySelector(".codex-import-selection-modal .ant-modal"))')
-  await new Promise((resolve) => setTimeout(resolve, 300))
-  const mobileScreenshot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
-  await writeFile(path.join(evidence, 'codex-import-worktree-390.png'), Buffer.from(mobileScreenshot.data, 'base64'))
+  await tab('对话')
+  await searchItems('选中会话 799')
+  await waitFor('document.querySelectorAll(".codex-selection-workspace-item").length === 1')
+  await choose('选中会话 799')
+  await tab('Skill')
+  await choose('chosen-skill')
+  await waitFor('document.querySelector(".codex-selection-workspace-heading")?.textContent.includes("已选 1 项")')
+  await screenshot('codex-import-selection-1440', 1440, 900)
+  await clickText('.codex-import-selection-modal .ant-modal-footer button', '确认选择（3）')
+  await waitFor('document.body.innerText.includes("本次已选 3 项")')
+  await clickText('.codex-source-card button', '导入数据')
+  await waitFor('document.querySelector(".import-last-summary")?.textContent.includes("已激活 1 个 Skill")')
+  const selective = await evaluate('window.astraDesktop.getSnapshot()')
+  assert.deepEqual(selective.conversations.map((conversation) => conversation.id), ['codex:selected-799'])
+  assert.match(await readFile(path.join(localState, 'skills', 'chosen-skill', 'SKILL.md'), 'utf8'), /chosen-skill/)
+  await assert.rejects(lstat(path.join(localState, 'skills', 'unselected-skill')), { code: 'ENOENT' })
+  assert.equal((await lstat(path.join(localState, 'skills', 'chosen-skill', 'scripts', 'check.sh'))).mode & 0o100, 0o100)
+  if (process.env.ASTRA_IMPORT_TEST_REAL_CLI) {
+    const { execFile } = await import('node:child_process')
+    const { promisify } = await import('node:util')
+    const skillProbe = path.join(temporary, 'cli-workspace')
+    await mkdir(path.join(skillProbe, '.astra'), { recursive: true })
+    await cp(path.join(localState, 'skills'), path.join(skillProbe, '.astra', 'skills'), { recursive: true })
+    const blockedPaths = ['.astra', '.agent/skills', '.claude/skills'].map((name) => `(subpath ${JSON.stringify(path.join(os.homedir(), name))})`)
+    const sandbox = `(version 1)(allow default)(deny network*)(deny file-read* file-write* ${blockedPaths.join(' ')})`
+    const { stdout } = await promisify(execFile)('/usr/bin/sandbox-exec', [
+      '-p', sandbox, process.env.ASTRA_IMPORT_TEST_REAL_CLI,
+      '--api-url', 'http://127.0.0.1:1', 'skill', 'list', '--limit', '5', 'chosen-skill',
+    ], {
+      cwd: skillProbe, timeout: 75_000,
+      env: { ...process.env, ASTRA_LOCAL_STATE_ROOT: localState, CODEX_HOME: codexHome, MOI_AUTH_DIR: path.join(temporary, 'cli-identity') },
+    })
+    const skills = JSON.parse(stdout).skills ?? []
+    assert(skills.some((skill) => skill.skill_name === 'chosen-skill' && skill.status === 'active'), 'Astra CLI did not discover the imported Skill as active')
+    assert(!skills.some((skill) => skill.skill_name === 'unselected-skill'))
+  }
+  await screenshot('codex-import-selected-390', 390, 844)
+  const mobileSelectedLayout = await evaluate(`({ viewport: window.innerWidth, documentWidth: document.documentElement.scrollWidth })`)
+  assert(mobileSelectedLayout.documentWidth <= mobileSelectedLayout.viewport, 'Selected import summary caused horizontal overflow')
+  await openSelection('修改选择')
+  const fullWidthModal = 'document.querySelector(".codex-import-selection-modal .ant-modal")?.getBoundingClientRect().width > 280'
+  await waitFor(fullWidthModal)
+  await screenshot('codex-import-worktree-390', 390, 844)
+  await waitFor(fullWidthModal)
   const layout = await evaluate(`(() => {
-    const mode = document.querySelector('.codex-import-selection-modal .ant-modal');
-    const rect = mode.getBoundingClientRect();
-    return {
-      viewport: window.innerWidth,
-      documentWidth: document.documentElement.scrollWidth,
-      modeLeft: rect.left,
-      modeRight: rect.right,
-      modeWidth: rect.width,
-      activeElement: document.activeElement?.tagName,
-    };
+    const { left, right } = document.querySelector('.codex-import-selection-modal .ant-modal').getBoundingClientRect()
+    return { viewport: window.innerWidth, documentWidth: document.documentElement.scrollWidth, left, right }
   })()`)
-  assert(layout.documentWidth <= layout.viewport, `Unexpected horizontal overflow: ${JSON.stringify(layout)}`)
-  assert(layout.modeLeft >= 0 && layout.modeRight <= layout.viewport, `Selection modal is clipped: ${JSON.stringify(layout)}`)
-  await clickText('.codex-import-selection-modal .ant-modal-footer button', '取消')
-  await new Promise((resolve) => setTimeout(resolve, 300))
+  assert(layout.documentWidth <= layout.viewport && layout.left >= 0 && layout.right <= layout.viewport && layout.right - layout.left > 280, JSON.stringify(layout))
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await tab('对话')
+  await clickText('.codex-selection-workspace-tools button', '全选')
+  await clickText('.codex-import-selection-modal .ant-modal-footer button', '确认选择（803）')
   await evaluate(`window.__codexImportProgress = []; window.__codexImportUnsubscribe = window.astraDesktop.onCodexImportProgress((event) => window.__codexImportProgress.push(event))`)
   await clickText('.codex-source-card button', '导入数据')
   await waitFor('document.querySelector(".codex-import-progress")?.textContent.includes("条对话")')
