@@ -1886,5 +1886,20 @@
   "当前任务已采纳": "Applied to the current task",
   "未送达或未采纳，消息已保留": "Not delivered or applied. Message kept.",
   "投递状态未确认，消息已保留": "Delivery not confirmed. Message kept.",
-  "文字补充和提问会进入当前任务": "Text follow-ups and questions reach the current task"
+  "文字补充和提问会进入当前任务": "Text follow-ups and questions reach the current task",
+  "插话处理遇到问题，请检查消息状态": "Could not confirm the follow-up. Check its message status.",
+  "已收到，正在处理插话": "Received. Processing your follow-up.",
+  "已收到停止请求": "Stop request received",
+  "切换请求未获确认，消息已排队": "Task switch unconfirmed. Message queued.",
+  "已提交新指令": "New instruction submitted",
+  "已收到切换请求": "Task switch request received",
+  "已收到，消息已排队": "Received. Message queued.",
+  "已提交排队消息": "Queued message submitted",
+  "已收到，正在投递到当前任务": "Received. Sending to the current task.",
+  "当前任务正在停止": "The current task is stopping",
+  "当前任务等待审批": "The current task is waiting for approval",
+  "当前任务正在重连": "The current task is reconnecting",
+  "当前任务继续运行": "The current task is still running",
+  "当前任务已停止": "The current task stopped",
+  "当前轮次已结束": "The current turn has ended"
 }

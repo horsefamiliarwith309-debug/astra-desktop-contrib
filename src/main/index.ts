@@ -30,7 +30,7 @@ import { canUseImportedWorkspace, isCodexWorkspace } from './codex-workspace'
 import { isAstraConversationPath, saveAstraConversationSnapshot } from './astra-conversations'
 import { codexContinuationPrompt, findEmptyConversation, normalizeEmptyConversations, sideTaskContinuationPrompt } from './conversation-context'
 import { ConversationBrowsers } from './browser'
-import { snapshotConversations } from './conversation-snapshot'
+import { snapshotConversations, visibleRunSteps } from './conversation-snapshot'
 import { AutomationBridge } from './automation-bridge'
 import { automationInstructions } from './automation-instructions'
 import { automationRoot, automationWrapperPath } from './automation-paths'
@@ -55,7 +55,7 @@ import { configureMcpCredential as configureMcpCredentialConfig, configureWechat
 import { authorizeAndSaveMcpOAuth } from './mcp-oauth'
 import { CapabilityEventStore } from './capability-events'
 import { readCapabilityCenter } from './capability-center'
-import { completeMessageStep, completeRunningSteps, completeToolCall, startMessageStep, startToolStep, updateThinkingStep } from './run-steps'
+import { completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
 import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection } from './subagents'
 import { attachmentRoot, isAttachmentPath, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { withFilePrompt } from './file-policy'
@@ -366,6 +366,7 @@ async function snapshot(publish = false): Promise<DesktopSnapshot> {
     update: updateService?.snapshot(),
     voice: voiceInputService?.snapshot() || { status: 'idle', locale: 'zh-CN', elapsedMs: 0 },
     runningConversationIds: runningConversationIds().filter((id) => visibleIds.has(id)),
+    stoppingConversationIds: [...interruptedTurns].filter((id) => visibleIds.has(id) && activeTurns.has(id)),
     liveGuidanceConversationIds: [...activeTurns.values()]
       .filter((turn) => visibleIds.has(turn.conversationId) && !turn.scheduledRunId && turn.process.supportsActiveRunGuidance
         && !interruptedTurns.has(turn.conversationId) && !recoveryOperations.has(turn))
@@ -1276,21 +1277,16 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     if (!offset) startMessageStep(messageSteps(message), now, crypto.randomUUID())
     message.text += delta
     message.status = 'streaming'
-    messageDelta = { messageId: message.id, updatedAt: now, offset, text: delta, ...(!offset && { steps: message.steps }) }
-  } else if (method === 'item/reasoning/textDelta') {
+    messageDelta = { messageId: message.id, updatedAt: now, offset, text: delta, ...(!offset && { steps: visibleRunSteps(message.steps) }) }
+  } else if (method === 'item/reasoning/textDelta'
+    || ((method === 'item/started' || method === 'item/completed') && (params.item as { type?: unknown })?.type === 'reasoning')) {
     const message = streamingMessage(conversation)
     if (message.role !== 'assistant') return
-    const delta = params.delta || params.text
-    if (typeof delta !== 'string' || !delta) return
-    const steps = messageSteps(message)
-    const previous = [...steps].reverse().find((step) => step.kind === 'thinking' && step.status === 'running')
-    const offset = previous?.detail?.length || 0
-    const step = updateThinkingStep(steps, delta, now, previous?.id || crypto.randomUUID())
-    message.status = 'streaming'
-    messageDelta = {
-      messageId: message.id, updatedAt: now, offset, text: (step.detail || '').slice(offset), stepId: step.id,
-      ...(!previous && { steps }),
-    }
+    const changed = method === 'item/completed'
+      ? completeThinkingStep(messageSteps(message), now)
+      : startThinkingStep(messageSteps(message), now, crypto.randomUUID())
+    if (changed || resumedOutput) void broadcast()
+    return
   } else if (method === 'item/started') {
     const item = params.item as { type?: string; name?: string; tool?: string; arguments?: { description?: string }; input?: { description?: string } }
     if (item?.type === 'dynamicToolCall') {
@@ -2112,10 +2108,12 @@ async function interruptConversation(conversationId: string): Promise<void> {
     return
   }
   interruptedTurns.add(conversationId)
+  void broadcast()
   try {
     await active.process.request('turn/interrupt', { threadId: active.threadId, turnId: active.turnId })
   } catch (error) {
     if (activeTurns.get(conversationId) === active) interruptedTurns.delete(conversationId)
+    void broadcast()
     throw error
   }
 }
@@ -2776,6 +2774,7 @@ async function interruptForInterjection(conversation: Conversation): Promise<voi
   } catch (error) {
     if (activeTurns.get(conversation.id) !== active) return
     interjectionInterrupts.delete(active)
+    for (const message of conversation.messages.filter(isQueuedInterjection)) message.interruptionDeferred = true
     conversation.messages.push({
       id: crypto.randomUUID(),
       role: 'system',
@@ -2855,7 +2854,7 @@ async function sendMessage(
     const busy = isConversationBusy(conversation.id)
     if (busy && intent === 'stop' && !attachments.length && !references.length) {
       await interruptConversation(conversation.id)
-      return { ok: true }
+      return { ok: true, receipt: { action: 'stop' } }
     }
     const interjection = busy && (intent === 'redirect' || intent === 'replace')
     const active = activeTurns.get(conversation.id)
@@ -2904,13 +2903,15 @@ async function sendMessage(
       live.guidanceDelivery = (live.guidanceDelivery ?? Promise.resolve())
         .then(() => deliverLiveGuidance(conversation, message, live))
       await broadcast()
-      return { ok: true }
+      return { ok: true, receipt: { action: 'guidance', messageId: message.id } }
     }
     if (interjection) void interruptForInterjection(conversation)
     await store.save()
     await broadcast()
     await drainQueuedMessages(conversation.id)
-    return { ok: true }
+    return busy
+      ? { ok: true, receipt: { action: interjection ? 'switch' : 'queued', messageId: message.id } }
+      : { ok: true }
   } catch (error) {
     return { ok: false, error: errorText(error), recorded, ...(!recorded && draftTarget ? { draftTarget } : {}) }
   }

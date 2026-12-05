@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, RunStep } from '@shared/types'
-import { completeMessageStep, completeRunningSteps, completeToolCall, startMessageStep, startToolStep, stepDefinitionForTool, updateThinkingStep } from '../src/main/run-steps'
+import { completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startToolStep, startThinkingStep, stepDefinitionForTool } from '../src/main/run-steps'
 
 const startedAt = '2026-11-27T00:00:00.000Z'
 const completedAt = '2026-11-27T00:00:01.500Z'
@@ -18,10 +18,11 @@ describe('run steps', () => {
 
   it('closes the previous running step when a tool starts', () => {
     const steps: RunStep[] = []
-    updateThinkingStep(steps, '分析任务', startedAt, 'thinking')
+    startThinkingStep(steps, startedAt, 'thinking')
     startToolStep(steps, 'read_file', 'Reading: App.tsx', completedAt, 'read')
     expect(steps.map((step) => step.status)).toEqual(['completed', 'running'])
     expect(steps[1].detail).toBe('Reading: App.tsx')
+    expect(steps[0].detail).toBeUndefined()
   })
 
   it('keeps a subagent step running while the parent waits or uses other tools', () => {
@@ -56,9 +57,21 @@ describe('run steps', () => {
     expect(steps[2].durationMs).toBeUndefined()
   })
 
+  it('records thinking lifecycle and duration without a text detail', () => {
+    const steps: RunStep[] = []
+    expect(startThinkingStep(steps, startedAt, 'thinking')).toBe(true)
+    expect(startThinkingStep(steps, startedAt, 'duplicate')).toBe(false)
+    expect(completeThinkingStep(steps, completedAt)).toBe(true)
+    expect(completeThinkingStep(steps, completedAt)).toBe(false)
+    expect(steps).toEqual([{
+      id: 'thinking', kind: 'thinking', title: '思考', startedAt,
+      completedAt, status: 'completed', durationMs: 1500,
+    }])
+  })
+
   it('marks message and remaining steps complete', () => {
     const steps: RunStep[] = []
-    updateThinkingStep(steps, '思考', startedAt, 'thinking')
+    startThinkingStep(steps, startedAt, 'thinking')
     startMessageStep(steps, completedAt, 'message')
     expect(steps.map((step) => step.status)).toEqual(['completed', 'running'])
     completeMessageStep(steps, completedAt)

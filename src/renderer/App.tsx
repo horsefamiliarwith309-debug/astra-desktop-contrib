@@ -66,7 +66,7 @@ import esES from 'antd/locale/es_ES'
 import { getUiLanguage, productText, setUiLanguage, uiLanguageOptions, type UiLanguage } from '@shared/ui-language'
 import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS } from '@shared/constants'
 import { classifyFile, FILE_ACCEPT, formatFileSize, maxBytesForFile } from '@shared/files'
-import type { AuthInfo, AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
+import type { AuthInfo, AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, InterjectionReceipt, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
 import { conversationTargetKey, VISIBLE_PERMISSION_MODES } from '@shared/types'
 import { conversationModel } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance, resolveThemeMode, type AppearancePreferences, type ResolvedThemeMode } from '@shared/appearance'
@@ -103,6 +103,7 @@ import { WorkCenter } from './WorkCenter'
 import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
 import { VoicePermissionModal } from './VoicePermissionModal'
+import { interjectionFeedbackLabel, type ComposerInterjectionFeedback } from './interjection-feedback'
 import { insertVoiceTranscript } from './voice-input'
 import { createAntTheme } from './theme'
 import './styles.css'
@@ -953,6 +954,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [mentionIndex, setMentionIndex] = useState(0)
   const [mentionMemories, setMentionMemories] = useState<{ key: string; items: WorkspaceMemory[] }>()
   const [mentionSearch, setMentionSearch] = useState<{ key: string; options: DraftReference[]; error?: true } | null>(null)
+  const [interjectionFeedbacks, setInterjectionFeedbacks] = useState<Record<string, ComposerInterjectionFeedback>>({})
   const [sendingScopes, setSendingScopes] = useState<Set<string>>(() => new Set())
   const submittingRef = useRef(new Set<string>())
   const [updateState, setUpdateState] = useState<UpdateSnapshot>()
@@ -1123,6 +1125,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const updateVoicePreview = useCallback((text: string) => setVoicePreview({ key: composerKey, text }), [composerKey])
   const { text: draft, files: pendingFiles, references: draftReferences } = drafts[composerKey] || EMPTY_COMPOSER
   const sending = sendingScopes.has(composerKey)
+  const interjectionFeedback = interjectionFeedbacks[composerKey]
+  const receiptMessageId = interjectionFeedback?.receipt && 'messageId' in interjectionFeedback.receipt
+    ? interjectionFeedback.receipt.messageId : undefined
+  const receiptMessage = conversation?.messages.find((item) => item.id === receiptMessageId)
+  const receiptStopped = interjectionFeedback && conversation?.messages.some((item) => item.role === 'system'
+    && item.status === 'interrupted' && item.text === 'Task stopped.' && item.createdAt >= interjectionFeedback.startedAt)
+  const taskStatusForReceipt = snapshot?.stoppingConversationIds?.includes(conversation?.id || '')
+    ? ui("当前任务正在停止")
+    : running
+      ? approval ? ui("当前任务等待审批") : reconnecting ? ui("当前任务正在重连") : ui("当前任务继续运行")
+      : receiptStopped ? ui("当前任务已停止") : ui("当前轮次已结束")
   const firstMessage = conversation?.messages.find((item) => item.role !== 'system')
   const submittingFirstId = (sending || running) && firstMessage?.role === 'user'
     && firstMessage.status === 'queued' && firstMessage.interjection !== true ? firstMessage.id : undefined
@@ -1288,6 +1301,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
 
   useEffect(() => {
     setDrafts({})
+    setInterjectionFeedbacks({})
     setAstraImportOpen(false)
     setQueuedEditTarget(null)
     setQueuedEditValue('')
@@ -1621,7 +1635,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }, [execute, metadataBusy, queuedEditConversationId, queuedEditTarget, queuedEditValue])
 
   const cancelQueuedMessage = useCallback((conversationId: string, messageId: string) => {
-    void execute(() => window.astraDesktop.cancelQueuedMessage(conversationId, messageId), ui("已取消排队消息"))
+    void execute(async () => {
+      await window.astraDesktop.cancelQueuedMessage(conversationId, messageId)
+      setInterjectionFeedbacks((current) => Object.fromEntries(Object.entries(current).filter(([, feedback]) => (
+        !feedback.receipt || !('messageId' in feedback.receipt) || feedback.receipt.messageId !== messageId
+      ))))
+    }, ui("已取消排队消息"))
   }, [execute])
 
   const flushQueuedMessages = useCallback((conversationId: string) => {
@@ -1952,6 +1971,40 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
   }
 
+  function beginInterjectionFeedback(visible: boolean, initialReceipt?: InterjectionReceipt) {
+    const requestId = crypto.randomUUID()
+    const revision = accountRevisionRef.current
+    const initial: ComposerInterjectionFeedback = {
+      requestId, startedAt: new Date().toISOString(), visible, pending: true, receipt: initialReceipt,
+    }
+    setInterjectionFeedbacks((current) => ({ ...current, [composerKey]: initial }))
+    return (receipt?: InterjectionReceipt, failed = false) => {
+      if (revision !== accountRevisionRef.current) return
+      setInterjectionFeedbacks((current) => {
+        if (current[composerKey]?.requestId !== requestId) return current
+        const result = receipt ?? initialReceipt
+        if (result || (visible && failed)) {
+          return { ...current, [composerKey]: { ...initial, receipt: result, visible: true, pending: false, failed } }
+        }
+        const next = { ...current }
+        delete next[composerKey]
+        return next
+      })
+    }
+  }
+
+  async function stopFromComposer() {
+    if (!conversation) return
+    const finish = beginInterjectionFeedback(true, { action: 'stop' })
+    try {
+      await window.astraDesktop.interrupt(conversation.id)
+      finish()
+    } catch (cause) {
+      finish(undefined, true)
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+
   async function submit(mode: SendMessageMode = 'steer') {
     if (updateHandoff.current) return
     const text = draft.trim()
@@ -1973,14 +2026,19 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setMentionCaret(null)
     followLatestRef.current = true
     inputRef.current?.focus()
+    const finishFeedback = beginInterjectionFeedback(running)
     let failure: string | undefined
     try {
       const result = await window.astraDesktop.sendMessage(text, files, conversationTarget, mode, snapshot?.authRevision, draftReferences.map((reference) => reference.conversationId))
-      if (!result.ok) {
+      if (result.ok) {
+        finishFeedback(result.receipt)
+      } else {
+        finishFeedback(undefined, true)
         if (!result.recorded) restoreDraft(result.draftTarget)
         failure = result.error
       }
     } catch (cause) {
+      finishFeedback(undefined, true)
       restoreDraft()
       failure = cause instanceof Error ? cause.message : String(cause)
     } finally {
@@ -2537,6 +2595,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             </div>
           )}
           <div className={`composer ${running ? 'is-running' : ''}`}>
+            {interjectionFeedback?.visible && (
+              <div className="composer-interjection-feedback" role="status" aria-live="polite">
+                <strong>{interjectionFeedbackLabel(interjectionFeedback, receiptMessage)}</strong>
+                <span>{taskStatusForReceipt}</span>
+              </div>
+            )}
             {pendingFiles.length > 0 && (
               <div className="attachment-preview" aria-label={ui("待发送文件")}>
                 {pendingFiles.map((file, index) => {
@@ -2769,7 +2833,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 />
                 {running && (
                   <Tooltip title={ui("停止当前任务，排队消息会保留")}>
-                    <Button danger icon={<StopOutlined />} aria-label={ui("停止当前任务")} className="composer-stop" onClick={() => void execute(() => window.astraDesktop.interrupt(conversation?.id))} />
+                    <Button danger icon={<StopOutlined />} aria-label={ui("停止当前任务")} className="composer-stop" disabled={snapshot.stoppingConversationIds?.includes(conversation?.id || '')} onClick={() => void stopFromComposer()} />
                   </Tooltip>
                 )}
                 {running && (

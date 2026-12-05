@@ -20,6 +20,8 @@ const gate = path.join(root, 'bind-gate')
 const turnLog = path.join(root, 'turns.jsonl')
 const rpcLog = path.join(root, 'rpc.jsonl')
 const terminalGate = path.join(root, 'terminal-gate')
+const authGate = path.join(root, 'auth-gate')
+const longToolGate = path.join(root, 'long-tool-release')
 const astraSnapshots = path.join(userData, 'conversations', 'astra')
 const moiState = path.join(root, 'auth.json')
 const deployment = 'https://synthetic.example.test'
@@ -45,7 +47,12 @@ const otherChat = {
 }
 await writeFile(otherChat.sourcePath, JSON.stringify({
   ...otherChat, version: 1,
-  messages: [{ id: 'other-seed', role: 'assistant', text: 'Independent history', status: 'completed', createdAt: now, tools: [] }],
+  messages: [{ id: 'other-seed', role: 'assistant', text: 'Independent history', status: 'completed', createdAt: now, tools: [],
+    steps: [
+      { id: 'legacy-thought', kind: 'thinking', title: '思考', detail: 'synthetic-private-reasoning-history', status: 'completed', durationMs: 6000, startedAt: now },
+      { id: 'legacy-tool', kind: 'command', title: '终端命令', detail: 'git status', status: 'completed', durationMs: 1200, startedAt: now },
+    ],
+  }],
 }))
 await writeFile(path.join(userData, 'workspace.json'), JSON.stringify({
   workspaces: [{ id: 'workspace', name: 'Test workspace', path: workspace }],
@@ -78,6 +85,7 @@ const child = spawn(electron, ['.', '--no-sandbox', '--disable-gpu', `--remote-d
     ASTRA_LOCAL_STATE_ROOT: stateRoot, ASTRA_CLI_CREDENTIALS_DIR: path.join(root, 'credentials'), CODEX_HOME: path.join(root, 'codex'),
     MOI_AUTH_DIR: path.join(root, 'moi'), ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
     ASTRA_QA_TURN_LOG: turnLog, ASTRA_QA_BIND_GATE: gate, ASTRA_QA_RPC_LOG: rpcLog, ASTRA_QA_TERMINAL_GATE: terminalGate,
+    ASTRA_QA_AUTH_GATE: authGate, ASTRA_QA_LONG_TOOL_GATE: longToolGate,
   },
   stdio: ['ignore', 'ignore', 'pipe'],
 })
@@ -325,6 +333,9 @@ try {
   assert.equal((await frames()).at(-1).params.threadId, held.threadId)
 
   await switchTo(otherChat)
+  assert((await conversation(otherChat.id)).messages[0].steps.find((item) => item.kind === 'thinking').detail === undefined)
+  assert(await evaluate('document.body.textContent.includes("Independent history")'))
+  assert(!await evaluate('document.body.innerHTML.includes("synthetic-private-reasoning-history")'))
   await click('.composer-send')
   await finished(otherChat.id, 2)
   const lastTurn = (await frames()).at(-1).params
@@ -332,12 +343,31 @@ try {
   await switchTo(await conversation(chatA.id))
   const liveGuidance = process.env.ASTRA_QA_LIVE_GUIDANCE === '1'
   const beforeGuidance = (await frames()).length
+  await evaluate(`window.astraDesktop.onEvent((event) => {
+    if (JSON.stringify(event).includes('synthetic-private-reasoning-')) window.testReasoningLeak = true
+  }); true`)
   await call('sendMessage', '保持审批等待，用来验证实时补充', [], scopeA)
   const guideApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'guidance turn approval')
-  await call('sendMessage', '补充：请保留现有测试', [], scopeA)
+  const receiptSelector = '.composer-interjection-feedback'
+  const seeReceipt = (copy) => waitForUi(`document.querySelector(${JSON.stringify(receiptSelector)})?.textContent.includes(${JSON.stringify(copy)})`, copy)
+  const thinking = (await conversation(chatA.id)).messages.flatMap((item) => item.steps || []).find((step) => step.kind === 'thinking')
+  assert.equal(thinking?.status, 'completed')
+  assert.equal(thinking?.detail, undefined)
+  assert.equal(await evaluate('Boolean(window.testReasoningLeak || document.body.innerHTML.includes("synthetic-private-reasoning-"))'), false)
+  await writeFile(authGate, 'hold first submission')
+  await setInput('.composer-input', '补充：请保留现有测试')
+  await click('.composer-send')
+  try {
+    await seeReceipt('已收到，正在处理插话')
+    await seeReceipt('当前任务等待审批')
+    assert.deepEqual((await frames()).slice(beforeGuidance).map(({ method }) => method), ['turn/start'])
+  } finally {
+    await rm(authGate)
+  }
   if (liveGuidance) {
     const statusOf = async (text) => (await conversation(chatA.id)).messages.find((item) => item.text === text)?.guidance?.status
     await waitFor(async () => await statusOf('补充：请保留现有测试') === 'applied', 'first follow-up applied to the active turn')
+    await seeReceipt('当前任务已采纳')
     await setInput('.composer-input', '顺便问一下，检查会删测试吗？')
     await click('.composer-send')
     await waitFor(async () => await statusOf('顺便问一下，检查会删测试吗？') === 'applied', 'side question applied')
@@ -371,10 +401,13 @@ try {
     assert(methods.slice(1).every(({ params }) => params.threadId === guideApproval.threadId && params.turnId === guideApproval.turnId))
     assert.equal(new Set(methods.slice(1).map(({ params }) => params.intentId)).size, 5)
   } else {
+    await seeReceipt('已收到，消息已排队')
     assert.equal((await conversation(chatA.id)).messages.find((item) => item.text === '补充：请保留现有测试')?.status, 'queued')
     assert.deepEqual((await frames()).slice(beforeGuidance).map(({ method }) => method), ['turn/start'])
   }
-  await call('sendMessage', '新任务：输出一行发布清单', [], scopeA)
+  await setInput('.composer-input', '新任务：输出一行发布清单')
+  await click('.composer-send')
+  await seeReceipt('当前任务正在停止')
   await waitFor(async () => !(await snapshot()).runningConversationIds.includes(chatA.id)
     && (await conversation(chatA.id)).messages.some((item) => item.text === '新任务：输出一行发布清单' && item.status === 'completed'), 'replacement finished without replaying guidance')
   const afterReplace = (await frames()).slice(beforeGuidance)
@@ -384,10 +417,47 @@ try {
   const beforeStop = (await frames()).length
   await call('sendMessage', '保持审批，验证明确停止', [], scopeA)
   const stopApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'stop turn approval')
-  await call('sendMessage', '请先停一下', [], scopeA)
+  await setInput('.composer-input', '请先停一下')
+  await click('.composer-send')
+  await seeReceipt('已收到停止请求')
+  await seeReceipt('当前任务正在停止')
   await waitFor(async () => !(await snapshot()).runningConversationIds.includes(chatA.id), 'explicit stop was applied')
   assert.deepEqual((await frames()).slice(beforeStop).map(({ method }) => method), ['turn/start', 'turn/interrupt'])
   assert.equal((await frames()).at(-1).params.turnId, stopApproval.turnId)
+  await seeReceipt('当前任务已停止')
+
+  const beforeTool = (await frames()).length
+  await call('sendMessage', '等待长工具完成', [], scopeA)
+  await waitFor(async () => (await conversation(chatA.id)).messages.some((item) => item.tools.some((tool) => tool.status === 'running' && tool.description === 'run the long test fixture')), 'long tool still running')
+  await setInput('.composer-input', '顺便问，保留日志吗？')
+  await click('.composer-send')
+  await seeReceipt(liveGuidance ? '已接收，等待当前任务采纳' : '已收到，消息已排队')
+  await seeReceipt('当前任务继续运行')
+  assert.deepEqual((await frames()).slice(beforeTool).map(({ method }) => method),
+    liveGuidance ? ['turn/start', 'turn/guide'] : ['turn/start'])
+  const evidence = process.env.ASTRA_QA_GUIDANCE_EVIDENCE
+  if (evidence) {
+    await mkdir(evidence, { recursive: true })
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+    await delay(200)
+    const clip = await evaluate(`(() => {
+      const rect = document.querySelector('.composer-interjection-feedback').getBoundingClientRect();
+      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 };
+    })()`)
+    const capture = await cdp('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false })
+    const file = liveGuidance ? 'follow-up-acknowledged-390.png' : 'follow-up-queued-390.png'
+    await writeFile(path.join(evidence, file), Buffer.from(capture.result.data, 'base64'))
+    await cdp('Emulation.clearDeviceMetricsOverride')
+  }
+  await writeFile(longToolGate, 'release')
+  await seeReceipt(liveGuidance ? '当前任务已采纳' : '已提交排队消息')
+  await waitFor(async () => !(await snapshot()).runningConversationIds.includes(chatA.id), 'finish the long tool and queued follow-up')
+  const toolFrames = (await frames()).slice(beforeTool)
+  assert.deepEqual(toolFrames.map(({ method }) => method), liveGuidance ? ['turn/start', 'turn/guide'] : ['turn/start', 'turn/start'])
+  assert((await conversation(chatA.id)).messages.some((item) => item.text === (liveGuidance
+    ? 'The running task applied the follow-up.' : 'The long task finished.')))
+  assert.equal(await evaluate('Boolean(window.testReasoningLeak || document.body.innerHTML.includes("synthetic-private-reasoning-"))'), false)
+  console.log(JSON.stringify({ immediateReceiptBeforeAuth: true, toolActiveDuringReceipt: true, reasoningHidden: true }))
   console.log(JSON.stringify({ explicitStop: true, replacement: true, liveGuidance, oldCliQueue: !liveGuidance }))
 
   const stored = JSON.parse(await readFile(path.join(userData, 'workspace.json'), 'utf8'))

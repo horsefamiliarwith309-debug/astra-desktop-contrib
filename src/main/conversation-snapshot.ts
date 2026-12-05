@@ -1,4 +1,14 @@
-import type { Conversation } from '@shared/types'
+import type { ChatMessage, Conversation, RunStep } from '@shared/types'
+
+export function visibleRunSteps(steps: RunStep[] | undefined): RunStep[] | undefined {
+  if (!steps?.some((step) => step.kind === 'thinking' && step.detail !== undefined)) return steps
+  return steps.map((step) => step.kind === 'thinking' ? { ...step, detail: undefined } : step)
+}
+
+function visibleMessage(message: ChatMessage): ChatMessage {
+  const steps = visibleRunSteps(message.steps)
+  return steps === message.steps ? message : { ...message, steps }
+}
 
 export function snapshotConversations(
   conversations: Conversation[],
@@ -18,7 +28,9 @@ export function snapshotConversations(
     }
     const summary: Conversation = {
       ...conversation,
-      messages: conversation.id === activeConversationId || include(conversation) ? conversation.messages : [],
+      messages: conversation.id === activeConversationId || include(conversation) ? conversation.messages.map(visibleMessage) : [],
+      checkpoints: conversation.checkpoints?.map((checkpoint) => checkpoint.messageSnapshot
+        ? { ...checkpoint, messageSnapshot: visibleMessage(checkpoint.messageSnapshot) } : checkpoint),
       messageCount: conversation.messages.length,
       lastUserMessageAt,
       preview: firstMessage?.text.replace(/\s+/g, ' ').slice(0, 180) || '',

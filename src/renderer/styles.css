@@ -532,6 +532,8 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .composer.is-running { border-color: color-mix(in srgb, var(--color-accent) 30%, var(--color-border)); }
 .delegated-agent-editor, .delegated-agent-scope { width: 100%; }
 .composer-voice-preview { padding: 2px 4px; color: var(--color-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.composer-interjection-feedback { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 2px 4px 8px; font-size: 12px; color: var(--color-muted); }
+.composer-interjection-feedback strong { color: var(--color-text); font-weight: 600; }
 .composer-input.ant-input { padding: 2px 4px; border: 0; box-shadow: none; background: transparent; font-size: 14px; line-height: 1.6; resize: none; }
 .composer-input.ant-input:focus { box-shadow: none; }
 .composer-input.ant-input::placeholder { color: var(--color-faint); }
