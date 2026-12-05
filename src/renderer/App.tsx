@@ -60,8 +60,10 @@ import {
   WarningFilled,
 } from '@ant-design/icons'
 import zhCN from 'antd/locale/zh_CN'
+import zhTW from 'antd/locale/zh_TW'
 import enUS from 'antd/locale/en_US'
-import { getUiLanguage, productText, setUiLanguage, type UiLanguage } from '@shared/ui-language'
+import esES from 'antd/locale/es_ES'
+import { getUiLanguage, productText, setUiLanguage, uiLanguageOptions, type UiLanguage } from '@shared/ui-language'
 import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS } from '@shared/constants'
 import { classifyFile, FILE_ACCEPT, formatFileSize, maxBytesForFile } from '@shared/files'
 import type { AuthInfo, AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
@@ -79,7 +81,7 @@ import { DocumentPanel } from './DocumentPanel'
 import { MessageReferences, MessageView } from './ChatContent'
 import { conversationMentionAt } from './conversation-mentions'
 import { isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
-import { buildConversationGroups, buildRecentConversationItems, buildWorkspaceConversationItems, conversationBranchDepth } from './conversation-groups'
+import { buildConversationGroups, buildRecentConversationItems, buildWorkspaceConversationItems, conversationBranchDepth, recentConversationDate } from './conversation-groups'
 import { UsageDashboard } from './UsageDashboard'
 import { WorkspaceAppearanceModal } from './WorkspaceAppearanceModal'
 import { WorkspaceIcon } from './WorkspaceIcon'
@@ -564,6 +566,7 @@ function Sidebar({
               const parent = conversation.parentId ? conversationById.get(conversation.parentId) : undefined
               const menuId = `${group.key}:${conversation.id}`
               const isRunning = snapshot.runningConversationIds.includes(conversation.id)
+              const activityDate = group.recent ? recentConversationDate(conversation) : conversation.updatedAt
               const rowClassName = `conversation-item branch-depth-${branchDepth} ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === menuId ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
               const menuItems: MenuProps['items'] = [
                 { key: 'rename', label: ui("重命名"), icon: <EditOutlined /> },
@@ -612,7 +615,7 @@ function Sidebar({
                   {conversation.unread && <span className="conversation-unread-dot" aria-label={ui("未读")} />}
                   {isRunning && <LoadingOutlined className="conversation-running" spin title={snapshot.reconnectingConversations?.some((item) => item.conversationId === conversation.id) ? ui("正在重连") : ui("运行中")} aria-label={snapshot.reconnectingConversations?.some((item) => item.conversationId === conversation.id) ? ui("正在重连") : ui("运行中")} />}
                   {!batchMode && <Button type="text" size="small" icon={<MoreOutlined />} aria-label={ui`会话菜单 ${conversation.title}`} aria-haspopup="menu" aria-expanded={openMenuId === menuId} className="conversation-menu-button" onClick={(event) => { event.stopPropagation(); setOpenWorkspaceMenuId(null); setOpenMenuId(menuId) }} />}
-                  <time>{timeLabel(conversation.updatedAt)}</time>
+                  <time dateTime={activityDate}>{timeLabel(activityDate)}</time>
                 </>
               )
               if (batchMode) return <div key={conversation.id} className={rowClassName}>{content}</div>
@@ -3110,7 +3113,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             <h3>{ui("界面语言")}</h3>
             <Select aria-label={ui("界面语言")}
               value={snapshot.settings.uiLanguage || 'zh-CN'}
-              options={[{ value: 'zh-CN', label: ui("简体中文") }, { value: 'en-US', label: 'English' }]}
+              options={uiLanguageOptions}
               onChange={(uiLanguage: UiLanguage) => {
                 message.destroy()
                 void execute(() => window.astraDesktop.updateSettings({ uiLanguage }))
@@ -3347,6 +3350,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   )
 }
 
+const antdLocales = { 'zh-CN': zhCN, 'zh-TW': zhTW, 'en-US': enUS, 'es-ES': esES }
+
 export default function App() {
   const [appearance, setAppearance] = useState<AppearancePreferences>(DEFAULT_APPEARANCE)
   const [language, setLanguage] = useState(getUiLanguage)
@@ -3371,7 +3376,7 @@ export default function App() {
   }, [appearance.themePreset, resolvedMode])
 
   return (
-    <ConfigProvider locale={language === 'en-US' ? enUS : zhCN} theme={createAntTheme(appearance.themePreset, resolvedMode)}>
+    <ConfigProvider locale={antdLocales[language]} theme={createAntTheme(appearance.themePreset, resolvedMode)}>
       <AntApp><WorkspaceApp resolvedMode={resolvedMode} onAppearanceChange={setAppearance} onUiLanguageChange={applyLanguage} /></AntApp>
     </ConfigProvider>
   )

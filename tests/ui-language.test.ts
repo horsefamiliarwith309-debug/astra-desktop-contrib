@@ -1,8 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import ts from 'typescript'
 import english from '../src/shared/locales/en-US.json'
+import spanish from '../src/shared/locales/es-ES.json'
+import traditionalChinese from '../src/shared/locales/zh-TW.json'
 import { afterEach, describe, expect, it } from 'vitest'
-import { productText, setUiLanguage, ui } from '../src/shared/ui-language'
+import { isUiLanguage, productText, setUiLanguage, ui } from '../src/shared/ui-language'
 
 afterEach(() => setUiLanguage('zh-CN'))
 
@@ -17,6 +19,27 @@ describe('interface language', () => {
     setUiLanguage('zh-CN')
     expect(ui('界面语言')).toBe('界面语言')
   })
+
+  it('localizes product messages in the additional languages and preserves their arguments', () => {
+    expect(isUiLanguage('constructor')).toBe(false)
+    expect(setUiLanguage('zh-TW')).toBe('zh-TW')
+    expect(ui('界面语言')).toBe('介面語言')
+    expect(productText('Astra task failed.')).toBe('Astra 任務失敗。')
+    expect(setUiLanguage('es-ES')).toBe('es-ES')
+    expect(ui('界面语言')).toBe('Idioma de la interfaz')
+    expect(productText('Astra task failed.')).toBe('La tarea de Astra ha fallado.')
+    expect(productText('分支来源：自订标题')).toBe('Conversación de origen: 自订标题')
+    expect(productText('我输入的原文')).toBe('我输入的原文')
+  })
+
+  it('keeps the same keys and interpolation slots in every translation catalog', () => {
+    const slots = (value: string) => (value.match(/\{\d+\}/g) || []).sort().join()
+    for (const catalog of [english, spanish, traditionalChinese]) {
+      expect(Object.keys(catalog).sort()).toEqual(Object.keys(english).sort())
+      expect(Object.entries(catalog).filter(([key, value]) => slots(key) !== slots(value))).toEqual([])
+    }
+  })
+
   it('provides English copy for every explicitly localized renderer and main-process string', () => {
     const missing: string[] = []
     for (const directory of ['src/renderer', 'src/main']) {

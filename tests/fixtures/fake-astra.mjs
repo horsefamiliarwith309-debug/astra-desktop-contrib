@@ -304,10 +304,11 @@ input.on('line', (line) => {
       emitStepScenario(turnId, prompt.includes('[checkpoint]'))
       return
     }
-    const releaseFirstTurn = process.env.ASTRA_FAKE_FIRST_TURN_RELEASE
-    if (releaseFirstTurn && prompt.includes('[hold-title]') && !prompt.includes('[conversation-title]')) {
+    const release = prompt.includes('[hold-recent]') ? process.env.ASTRA_FAKE_RECENT_REPLY_RELEASE
+      : prompt.includes('[hold-title]') ? process.env.ASTRA_FAKE_FIRST_TURN_RELEASE : undefined
+    if (release && !prompt.includes('[conversation-title]')) {
       const timer = setInterval(() => {
-        if (!existsSync(releaseFirstTurn)) return
+        if (!existsSync(release)) return
         clearInterval(timer)
         completeTurn(turnId, 'completed', responseText)
       }, 100)

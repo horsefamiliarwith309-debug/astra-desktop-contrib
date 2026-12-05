@@ -133,5 +133,13 @@ export function conversationBranchDepth(item: Conversation, byId: Map<string, Co
 }
 
 export function buildRecentConversationItems(conversations: Conversation[]): Conversation[] {
-  return sorted(conversations.filter((conversation) => !conversation.archivedAt && !isUnsentConversation(conversation)))
+  return conversations
+    .filter((conversation) => !conversation.archivedAt && !isUnsentConversation(conversation))
+    .map((conversation) => ({ conversation, time: Date.parse(recentConversationDate(conversation)) || 0 }))
+    .sort((a, b) => b.time - a.time || a.conversation.id.localeCompare(b.conversation.id))
+    .map(({ conversation }) => conversation)
+}
+
+export function recentConversationDate(conversation: Conversation): string {
+  return conversation.lastUserMessageAt ?? conversation.createdAt
 }
