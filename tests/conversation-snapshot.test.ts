@@ -40,4 +40,18 @@ describe('conversation snapshot summaries', () => {
     expect(summary.messages).toEqual([])
     expect(summary.collaborationNoticeIds).toEqual(['notice-1'])
   })
+
+  it('retains the latest user timestamp in an inactive conversation summary', () => {
+    const message = { id: 'question', role: 'user' as const, text: 'Question', createdAt: '2026-01-01T02:00:00.000Z', tools: [] }
+    const source = conversation('inactive', [
+      message,
+      { ...message, id: 'older', createdAt: '2026-01-01T01:00:00.000Z' },
+      { ...message, id: 'follow-up', createdAt: '2026-01-01T03:00:00.000Z', status: 'queued' },
+      { ...message, id: 'reply', role: 'assistant', createdAt: '2026-01-01T04:00:00.000Z' },
+      { ...message, id: 'legacy', createdAt: 'unknown' },
+    ])
+    const [summary] = snapshotConversations([source], null)
+    expect(summary.messages).toEqual([])
+    expect(summary.lastUserMessageAt).toBe('2026-01-01T03:00:00.000Z')
+  })
 })

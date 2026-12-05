@@ -86,20 +86,22 @@ describe('conversation grouping', () => {
       .toEqual(['other-global'])
   })
 
-  it('builds a cross-workspace recent list by update time without archived conversations', () => {
-    const older = conversation('older', { updatedAt: '2026-11-25T00:00:00.000Z' })
-    const newest = conversation('newest', { workspaceId: 'workspace-b', updatedAt: '2026-11-28T00:00:00.000Z' })
-    const archived = conversation('archived', { updatedAt: '2026-11-29T00:00:00.000Z', archivedAt: '2026-11-29T01:00:00.000Z' })
-    const middle = conversation('middle', { updatedAt: '2026-11-27T00:00:00.000Z' })
+  it('keeps the cross-workspace recent list in question order when replies finish out of order', () => {
+    const older = conversation('older', { lastUserMessageAt: '2026-11-25T00:00:00.000Z', updatedAt: '2026-11-30T00:00:00.000Z' })
+    const newest = conversation('newest', { workspaceId: 'workspace-b', lastUserMessageAt: '2026-11-28T00:00:00.000Z' })
+    const archived = conversation('archived', { lastUserMessageAt: '2026-11-29T00:00:00.000Z', archivedAt: '2026-11-29T01:00:00.000Z' })
+    const middle = conversation('middle', { source: 'codex', resumeUnavailable: true, createdAt: '2026-11-27T00:00:00.000Z' })
     const items = [older, newest, archived, middle]
 
     expect(buildRecentConversationItems(items).map((item) => item.id)).toEqual(['newest', 'middle', 'older'])
     expect(items.map((item) => item.id)).toEqual(['older', 'newest', 'archived', 'middle'])
+    older.lastUserMessageAt = '2026-12-01T00:00:00.000Z'
+    expect(buildRecentConversationItems(items).map((item) => item.id)).toEqual(['older', 'newest', 'middle'])
   })
 
   it('returns the complete ordered recent list for incremental scrolling', () => {
     const items = Array.from({ length: 25 }, (_, index) => conversation(`conversation-${index}`, {
-      updatedAt: new Date(Date.UTC(2026, 10, 27, 0, index)).toISOString(),
+      lastUserMessageAt: new Date(Date.UTC(2026, 10, 27, 0, index)).toISOString(),
     }))
 
     const all = buildRecentConversationItems(items)

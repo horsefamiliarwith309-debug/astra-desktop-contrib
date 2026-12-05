@@ -15,6 +15,7 @@ const stateRoot = path.join(root, 'astra')
 const moiState = path.join(root, 'auth.json')
 const turnLog = path.join(root, 'turns.jsonl')
 const releaseFirstTurn = path.join(root, 'finish-first-turn')
+const releaseOlderReply = path.join(root, 'finish-older-reply')
 const deployment = 'https://synthetic.example.test'
 const owner = JSON.stringify(['test-deployment', 'account-a'])
 const now = Date.now()
@@ -55,6 +56,7 @@ const launch = () => spawn(electron, ['.', '--no-sandbox', '--disable-gpu', `--r
     ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
     ASTRA_FAKE_TURN_LOG: turnLog, ASTRA_FAKE_TITLE: '自动生成的任务标题', ASTRA_FAKE_TITLE_DELAY_MS: '1200',
     ASTRA_FAKE_FIRST_TURN_RELEASE: releaseFirstTurn,
+    ASTRA_FAKE_RECENT_REPLY_RELEASE: releaseOlderReply,
     ASTRA_FAKE_SUBAGENT_STATE: path.join(root, 'subagent.json'),
   },
   stdio: ['ignore', 'ignore', 'pipe'],
@@ -151,6 +153,31 @@ try {
   assert.deepEqual(await recentTitles(), conversations.map(({ chat }) => chat.title).reverse())
   const recent = { initial: 10, afterFirstScroll: recentCounts[0], afterSecondScroll: recentCounts[1], orderedWithoutDuplicates: true }
   screenshots.recent = await screenshot('recent-conversations')
+
+  // #83: B is asked second and replies first. A must stay below it when its reply arrives.
+  const olderQuestion = await call('newConversation')
+  await call('updateConversationMetadata', [olderQuestion.id], { title: 'A：先提問，稍後收到回覆' })
+  const olderTarget = { workspaceId: 'workspace', conversationId: olderQuestion.id }
+  assert.equal((await call('sendMessage', '[hold-recent] 第一個問題', [], olderTarget, 'steer')).ok, true)
+  await waitFor(async () => (await snapshot()).runningConversationIds.includes(olderQuestion.id), 'A running')
+  const newerQuestion = await call('newConversation')
+  await call('updateConversationMetadata', [newerQuestion.id], { title: 'B：後提問，先收到回覆' })
+  assert.equal((await call('sendMessage', '第二個問題', [], { workspaceId: 'workspace', conversationId: newerQuestion.id }, 'steer')).ok, true)
+  await waitFor(async () => (await getConversation(newerQuestion.id)).messages.some((message) => message.role === 'assistant' && message.status === 'completed'), 'B replies first')
+  assert.ok((await snapshot()).runningConversationIds.includes(olderQuestion.id))
+  await waitUi(`document.querySelector('.recent-conversation-group [data-conversation-id]')?.dataset.conversationId === ${JSON.stringify(newerQuestion.id)}`, 'most recent is the second question')
+  await writeFile(releaseOlderReply, '')
+  await waitIdle(olderQuestion.id)
+  assert.equal((await recentTitles())[0], 'B：後提問，先收到回覆')
+  await evaluate("document.querySelector('.recent-conversation-group').scrollIntoView({ block: 'start' })")
+  await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+  const recentTop = await evaluate("document.querySelector('.recent-conversation-group').getBoundingClientRect().top")
+  screenshots.questionOrder = await screenshot('recent-question-order', { x: 0, y: Math.max(0, recentTop), width: 280, height: 172, scale: 1 })
+  assert.equal((await call('sendMessage', '在第一個對話繼續追問', [], olderTarget, 'steer')).ok, true)
+  await waitUi(`document.querySelector('.recent-conversation-group [data-conversation-id]')?.dataset.conversationId === ${JSON.stringify(olderQuestion.id)}`, 'new question moves its conversation to the top')
+  await waitIdle(olderQuestion.id)
+  const latestQuestionTime = (await getConversation(olderQuestion.id)).lastUserMessageAt
+  assert.ok(Date.parse(latestQuestionTime) > Date.parse((await getConversation(newerQuestion.id)).lastUserMessageAt))
 
   // #71/#73: the first admitted user message is ordinary queued work, with a visible thinking state until progress.
   const first = await call('newConversation')
@@ -415,19 +442,30 @@ try {
   assert.equal(unrecorded.draftTarget.workspaceId, emptyWorkspace.id)
   assert.equal((await snapshot()).settings.activeConversationId, unrecorded.draftTarget.conversationId)
 
+  const chooseInterfaceLanguage = async (label, name, language, nextLabel) => {
+    const control = JSON.stringify('[aria-label="' + label + '"]')
+    const newControl = JSON.stringify('[aria-label="' + nextLabel + '"]')
+    const option = JSON.stringify('.ant-select-item-option[title="' + name + '"]')
+    await waitUi(`Boolean(document.querySelector(${control}))`, `${label} visible`)
+    await evaluate(`document.querySelector(${control}).closest('.ant-select').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`)
+    await waitUi(`Boolean(document.querySelector(${option}))`, `${name} available`)
+    await evaluate(`document.querySelector(${option}).click()`)
+    await waitUi(`document.documentElement.lang === ${JSON.stringify(language)} && Boolean(document.querySelector(${newControl}))`, `${name} applied`)
+    assert.equal((await snapshot()).settings.uiLanguage, language)
+  }
+  const settingsInView = () => waitUi(`(() => {
+    const drawer = document.querySelector('.ant-drawer-content-wrapper')
+    return drawer && Math.abs(drawer.getBoundingClientRect().right - window.innerWidth) < 1
+  })()`, 'settings drawer in view')
+
   // #80: use the setting itself, keep the active draft, and persist the language across a restart.
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
   await setComposer('用户输入保持原文')
   await evaluate(`document.querySelector('button[aria-label="设置"]').click()`)
-  await waitUi(`Boolean(document.querySelector('[aria-label="界面语言"]'))`, 'interface language in settings')
-  await evaluate(`document.querySelector('[aria-label="界面语言"]').closest('.ant-select').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`)
-  await waitUi(`Boolean(document.querySelector('.ant-select-item-option[title=English]'))`, 'English language option')
-  await evaluate(`document.querySelector('.ant-select-item-option[title=English]').click()`)
-  await waitUi("document.documentElement.lang === 'en-US' && Boolean(document.querySelector('[aria-label=\"Interface language\"]'))", 'settings changed to English')
-  assert.equal((await snapshot()).settings.uiLanguage, 'en-US')
+  await chooseInterfaceLanguage('界面语言', 'English', 'en-US', 'Interface language')
   assert.equal(await evaluate("document.querySelector('.composer-input').value"), '用户输入保持原文')
   assert.equal(await evaluate(`/\\p{Script=Han}/u.test(document.querySelector('.ant-drawer-body').innerText)`), false, 'settings body is localized')
-  await waitUi(`Math.abs(document.querySelector('.ant-drawer-content-wrapper').getBoundingClientRect().right - window.innerWidth) < 1`, 'settings drawer in view')
+  await settingsInView()
   await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
   const settingsClip = await evaluate(`(() => {
     const { x, y, width, height } = document.querySelector('.ant-drawer-content-wrapper').getBoundingClientRect()
@@ -444,6 +482,23 @@ try {
   await resolveChoice('Current project folder')
   await key('Escape')
 
+  // #82: select both additional languages through the settings, on desktop and narrow widths.
+  await setComposer('用户输入保持原文')
+  await evaluate('document.querySelector(\'button[aria-label="Settings"]\').click()')
+  await chooseInterfaceLanguage('Interface language', '繁體中文（台灣）', 'zh-TW', '介面語言')
+  await waitUi("document.querySelector('.ant-drawer-body').innerText.includes('介面主題')", 'Traditional Chinese setting labels')
+  await settingsInView()
+  await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+  screenshots.traditionalSettings = await screenshot('traditional-settings', settingsClip)
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+  await chooseInterfaceLanguage('介面語言', 'Español', 'es-ES', 'Idioma de la interfaz')
+  await waitUi("document.querySelector('.ant-drawer-body').innerText.includes('Notificaciones')", 'Spanish settings labels')
+  assert.equal(await evaluate("document.querySelector('.composer-input').value"), '用户输入保持原文')
+  await settingsInView()
+  await waitUi("document.documentElement.scrollWidth === 390", 'settings fit the narrow viewport')
+  await evaluate('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))')
+  screenshots.spanishSettingsNarrow = await screenshot('spanish-settings-narrow', { x: 0, y: 0, width: 390, height: 844, scale: 1 })
+
   // Restart the production app process and verify the generated title and intermediate checkpoint are persisted.
   const persistedTitle = (await getConversation(titled.id)).title
   socket.close()
@@ -457,8 +512,9 @@ try {
   child.stderr.on('data', (chunk) => { output = (output + chunk).slice(-5_000) })
   cdp = await connect()
   await waitFor(() => cdp.evaluate('window.astraDesktop?.getSnapshot().then((value) => value.astraVersion && value.auth.state === "signed_in")'), 'restarted app fixture')
-  await cdp.waitUi("document.documentElement.lang === 'en-US' && Boolean(document.querySelector('[aria-label=Settings]'))", 'English language survived restart')
-  assert.equal((await cdp.snapshot()).settings.uiLanguage, 'en-US')
+  await cdp.waitUi("document.documentElement.lang === 'es-ES' && Boolean(document.querySelector('[aria-label=Ajustes]'))", 'Spanish language survived restart')
+  assert.equal((await cdp.snapshot()).settings.uiLanguage, 'es-ES')
+  assert.equal((await cdp.getConversation(olderQuestion.id)).lastUserMessageAt, latestQuestionTime)
   await cdp.call('updateSettings', { uiLanguage: 'zh-CN' })
   await cdp.waitUi("document.documentElement.lang === 'zh-CN' && Boolean(document.querySelector('[aria-label=设置]'))", 'Chinese interface restored')
   const restartedTitle = await cdp.getConversation(titled.id)
@@ -466,7 +522,7 @@ try {
   const restartedCheckpoint = await cdp.getConversation(checkpointConversation.id)
   assert.ok(restartedCheckpoint.checkpoints.some((item) => item.id === stepCheckpoint.id && item.messageSnapshotPath))
 
-  const result = { verified: true, issues: [68, 69, 70, 71, 72, 73, 77, 80], recent, runSteps, checkpoints, firstMessageQueuedAsOrdinary: true, thinkingVisible: true, manualTitleWon: true, asyncTitleSearchable: true, scopedConversationMentions: true, localePersisted: true, restartPersistedTitle: true, restartPersistedCheckpoint: true, screenshots }
+  const result = { verified: true, issues: [68, 69, 70, 71, 72, 73, 77, 80, 82, 83], recent, runSteps, checkpoints, firstMessageQueuedAsOrdinary: true, thinkingVisible: true, manualTitleWon: true, asyncTitleSearchable: true, scopedConversationMentions: true, localePersisted: true, recentQuestionOrder: true, restartPersistedTitle: true, restartPersistedCheckpoint: true, screenshots }
   await writeFile(path.join(root, 'result.json'), `${JSON.stringify(result, null, 2)}\n`)
   console.log(JSON.stringify({ ...result, evidence: path.join(root, 'result.json') }, null, 2))
 } catch (error) {

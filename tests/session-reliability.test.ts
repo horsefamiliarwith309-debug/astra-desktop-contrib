@@ -38,7 +38,7 @@ describe('unsent conversation and historical model identity', () => {
     const imported = { ...chat, id: 'import', source: 'codex' as const }
     const chats = [chat, history, unreadable, imported]
     expect(buildWorkspaceConversationItems(chats, 'w').map((item) => item.id)).toEqual(['history', 'broken', 'import'])
-    expect(buildRecentConversationItems(chats).map((item) => item.id)).toEqual(['history', 'broken', 'import'])
+    expect(buildRecentConversationItems(chats).map((item) => item.id)).toEqual(['broken', 'history', 'import'])
     expect(buildRecentConversationItems([{ ...chat, messageCount: 1 }])).toHaveLength(1)
   })
   it('never substitutes another model when a catalog is temporarily empty or a default changes', () => {

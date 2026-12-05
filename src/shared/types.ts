@@ -557,6 +557,7 @@ export interface Conversation {
   snapshotMessageCount?: number
   messageCount?: number
   preview?: string
+  lastUserMessageAt?: string
   collaborationNoticeIds?: string[]
   createdAt: string
   updatedAt: string
