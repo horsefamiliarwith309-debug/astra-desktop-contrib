@@ -10,6 +10,9 @@ import path from 'node:path'
 import { UpdateService } from './update-service'
 import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
+import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
+import { createTaskWorkspace, taskSandbox } from './task-workspace'
+import { interjectionIntent } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
@@ -175,6 +178,7 @@ interface ActiveTurn {
   lastActivityAt: number
   quiet: boolean
   runId?: string
+  budgetTimer?: ReturnType<typeof setTimeout>
   collaborationTaskId?: string
   changeBaseline?: WorkspaceTreeSnapshot
   checkpointId?: string
@@ -203,7 +207,7 @@ const TURN_STALL_CHECK_MS = Number(process.env.ASTRA_DESKTOP_TURN_STALL_CHECK_MS
 const conversationCreations = new Map<string, Promise<Conversation>>()
 const liveProcesses = new Set<AstraProcess>()
 const collaborationSessions = new Map<string, { token: string; process: AstraProcess }>()
-const pendingCollaborationDispatches = new Map<string, Promise<CollaborationTask>>()
+const pendingCollaborationDispatches = new Map<string, { originConversationId: string; operation: Promise<CollaborationTask> }>()
 const automationProcesses = new Map<string, AstraProcess>()
 const approvals = new Map<string, { approval: Approval; process: AstraProcess }>()
 const subagentPollers = new Map<string, NodeJS.Timeout>()
@@ -289,13 +293,18 @@ function workspaceForConversation(conversation: Conversation): Workspace {
   const data = store.getCurrent()
   const workspace = data.workspaces.find((item) => item.id === conversation.workspaceId)
   if (!workspace) throw new Error('Project not found.')
-  return workspace
+  return conversation.delegatedWorkspace ? { ...workspace, path: conversation.delegatedWorkspace.path } : workspace
 }
 
 function activeConversation(): Conversation | null {
   const data = store.getCurrent()
   const id = data.settings.activeConversationId
   return data.conversations.find((item) => item.id === id && visibleConversation(item)) || null
+}
+
+function activeDocumentWorkspace(): Workspace {
+  const conversation = activeConversation()
+  return conversation ? workspaceForConversation(conversation) : activeWorkspace()
 }
 
 function selectedConversationTarget(): ConversationTarget {
@@ -630,6 +639,10 @@ function waitForAuthBeforeQuit(event: Electron.Event): boolean {
   return true
 }
 
+function delegatedTaskRoot(): string {
+  return path.join(app.getPath('userData'), 'delegated-tasks')
+}
+
 async function startProcess(
   workspace: Workspace, session: MoiSession | undefined, revision: number, conversationId: string, execution?: TurnExecutionContext,
 ): Promise<AstraProcess> {
@@ -643,25 +656,30 @@ async function startProcess(
   if (!executable) throw new Error(auth.summary)
   const data = await store.load()
   await requireRuntimeAuth(revision)
+  const delegated = data.conversations.find((item) => item.id === conversationId)?.delegatedWorkspace
+  const sandbox = delegated ? await taskSandbox(delegatedTaskRoot(), conversationId, delegated, executable) : undefined
   const scheduled = Boolean(execution?.scheduledRunId)
+  const scoped = scheduled || Boolean(sandbox)
   const model = execution?.model || data.settings.model
-  const collaborationToken = !scheduled && conversationId && collaborationServer ? crypto.randomUUID() : ''
-  const extraDirectories = scheduled ? [] : [attachmentRoot(), automationRoot()]
+  const collaborationToken = !scoped && conversationId && collaborationServer ? crypto.randomUUID() : ''
+  const extraDirectories = scoped ? [] : [attachmentRoot(), automationRoot()]
   await Promise.all(extraDirectories.map((directory) => mkdir(directory, { recursive: true })))
   const binDirectory = path.dirname(automationWrapperPath())
-  const current = new AstraProcess(executable, workspace.path, model, undefined, extraDirectories, {
+  const current = new AstraProcess(sandbox?.executable ?? executable, workspace.path, model, undefined, extraDirectories, {
     instructionsEnabled: workspace.instructionsEnabled !== false,
     moiSession: session,
+    sandboxProfile: sandbox?.profile,
     environment: {
+      ...sandbox?.environment,
       ...(session ? { ASTRA_API_URL: session.astraUrl } : {}),
-      ...(!scheduled && conversationId ? {
+      ...(!scoped && conversationId ? {
         ASTRA_DESKTOP_CONVERSATION_ID: conversationId,
         ASTRA_DESKTOP_COLLABORATION_SOCKET: collaborationSocket,
         ASTRA_DESKTOP_COLLABORATION_CLI: collaborationCli,
         ASTRA_DESKTOP_COLLABORATION_TOKEN: collaborationToken,
       } : {}),
     },
-  }, scheduled ? {} : {
+  }, scoped ? {} : {
     PATH: [binDirectory, process.env.PATH || ''].filter(Boolean).join(path.delimiter),
     ASTRA_DESKTOP_AUTOMATION_CONVERSATION: conversationId,
     ASTRA_DESKTOP_AUTOMATION_TOKEN: automationBridge?.tokenFor(conversationId) || '',
@@ -671,7 +689,7 @@ async function startProcess(
     await requireRuntimeAuth(revision)
     liveProcesses.add(current)
     if (collaborationToken) collaborationSessions.set(conversationId, { token: collaborationToken, process: current })
-    if (!scheduled && conversationId) automationProcesses.set(conversationId, current)
+    if (!scoped && conversationId) automationProcesses.set(conversationId, current)
     return current
   } catch (error) {
     await stopProcessInstance(current)
@@ -685,7 +703,7 @@ function scheduleConversationTitle(
   revision: number,
 ): void {
   const candidate = pendingConversationTitles.get(conversation.id)
-  if (!candidate || conversationTitleGenerations.has(conversation.id)) return
+  if (!candidate || conversation.delegatedWorkspace || conversationTitleGenerations.has(conversation.id)) return
   pendingConversationTitles.delete(conversation.id)
   const generation = (async () => {
     let current: AstraProcess | undefined
@@ -1346,6 +1364,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       }, store.getCurrent().settings)
     }
   } else if (method === 'turn/completed') {
+    clearTimeout(active.budgetTimer)
     const status = String(params.status || 'failed')
     const interrupted = isIntentionalInterruption(status, interruptedTurns.has(conversationId))
     const message = [...conversation.messages].reverse().find((item) => item.role === 'assistant')
@@ -1383,7 +1402,14 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     desktopIpc.publishAstraEvent(conversationId, method, params)
     void broadcast()
     try {
-      await finishCollaborationTask(active.collaborationTaskId, outcome, message?.text, collaborationError)
+      const followUp = outcome === 'interrupted' && interjectionInterrupts.has(active)
+        ? conversation.messages.find(isQueuedInterjection) : undefined
+      if (followUp && !followUp.replaceActiveTask && active.collaborationTaskId) {
+        followUp.collaborationTaskId = active.collaborationTaskId
+        followUp.collaborationFollowUp = true
+      } else {
+        await finishCollaborationTask(active.collaborationTaskId, outcome, message?.text, collaborationError)
+      }
       notifyTurnResult(conversation, outcomeMessage, outcome, active.collaborationTaskId)
       await settleScheduledConversation(conversation, outcome, message || outcomeMessage, collaborationError)
       if (store.getCurrent().settings.activeConversationId !== conversationId) conversation.unread = true
@@ -1450,6 +1476,7 @@ async function failTurn(
   { assistantMessageId, connectionLost = false }: { assistantMessageId?: string; connectionLost?: boolean } = {},
 ): Promise<void> {
   const active = activeTurns.get(conversationId)
+  clearTimeout(active?.budgetTimer)
   const changeBaseline = active?.changeBaseline || startingTurnBaselines.get(conversationId)
   try {
     const interrupted = interruptedTurns.delete(conversationId)
@@ -1926,33 +1953,37 @@ async function finishCollaborationTask(
 
 async function dispatchConversationInstruction(
   originConversationId: string,
-  targetConversationId: string,
+  targetConversationId: string | null,
   instruction: string,
   requestId?: string,
   retryOf?: string,
+  scope?: 'read-only' | 'worktree',
+  agentId?: string,
+  agentInitiated = false,
 ): Promise<CollaborationTask> {
-  const pendingKey = requestId ? `${originConversationId}:${requestId}` : ''
-  if (pendingKey) {
-    const pending = pendingCollaborationDispatches.get(pendingKey)
-    if (pending) return pending
+  const pending = requestId ? pendingCollaborationDispatches.get(requestId) : undefined
+  if (pending) {
+    if (pending.originConversationId !== originConversationId) throw new Error('协作请求 ID 已属于其他来源对话。')
+    return pending.operation
   }
-  const operation = performCollaborationDispatch(originConversationId, targetConversationId, instruction, requestId, retryOf)
-  if (pendingKey) pendingCollaborationDispatches.set(pendingKey, operation)
+  const operation = performCollaborationDispatch(originConversationId, targetConversationId, instruction, requestId, retryOf, scope, agentId, agentInitiated)
+  if (requestId) pendingCollaborationDispatches.set(requestId, { originConversationId, operation })
   try {
     return await operation
   } finally {
-    if (pendingKey && pendingCollaborationDispatches.get(pendingKey) === operation) {
-      pendingCollaborationDispatches.delete(pendingKey)
-    }
+    if (requestId) pendingCollaborationDispatches.delete(requestId)
   }
 }
 
 async function performCollaborationDispatch(
   originConversationId: string,
-  targetConversationId: string,
+  targetConversationId: string | null,
   instruction: string,
   requestId?: string,
   retryOf?: string,
+  scope?: 'read-only' | 'worktree',
+  agentId?: string,
+  agentInitiated = false,
 ): Promise<CollaborationTask> {
   const revision = authRevision
   await conversationPersistence.hydrate()
@@ -1967,24 +1998,61 @@ async function performCollaborationDispatch(
     }
   }
   const origin = data.conversations.find((item) => item.id === originConversationId && visibleConversation(item))
-  const target = data.conversations.find((item) => item.id === targetConversationId && visibleConversation(item))
-  const depth = validateCollaborationDispatch(origin, target, instruction, data.collaborationTasks)
+  if (!origin) throw new Error('来源对话不存在。')
   const now = new Date().toISOString()
+  const selection = conversationModel(origin, data.settings, models)
+  const target: Conversation | undefined = targetConversationId === null ? {
+    id: crypto.randomUUID(),
+    workspaceId: origin.workspaceId,
+    title: fallbackConversationTitle(instruction),
+    model: selection.model,
+    modelSelection: selection,
+    messages: [],
+    createdAt: now,
+    updatedAt: now,
+    source: 'astra',
+    delegatedByConversationId: origin.id,
+    moiOwner: moiOwner(observed.session),
+  } : data.conversations.find((item) => item.id === targetConversationId && visibleConversation(item))
+  const depth = validateCollaborationDispatch(origin, target, instruction, data.collaborationTasks)
+  if (!target) throw new Error('目标对话不存在。')
+  if (targetConversationId === null) {
+    if (scope !== undefined && scope !== 'read-only' && scope !== 'worktree') throw new Error('任务工作区模式无效。')
+    const source = workspaceForConversation(origin)
+    if (agentId) {
+      const catalog = await readDelegatedAgents(app.getPath('userData'), source.path)
+      const agent = catalog.effective.find((entry) => entry.id === agentId)
+      if (!agent?.enabled || (agentInitiated && !agent.allowDelegation)) throw new Error('Agent 未启用或不允许此调用。')
+      const model = agent.model ? models.find((entry) => entry.name === agent.model) : undefined
+      if (agent.model && (!model || (agent.reasoningEffort && !model.reasoningEfforts.includes(agent.reasoningEffort)))) {
+        throw new Error('Agent 配置的模型或推理强度不可用。')
+      }
+      target.delegatedAgent = agent
+      if (model) {
+        target.model = model.name
+        target.modelSelection = { model: model.name, reasoningEffort: agent.reasoningEffort }
+      }
+    }
+    target.delegatedWorkspace = await createTaskWorkspace(delegatedTaskRoot(), target.id, source.path, target.delegatedAgent?.mode ?? scope ?? 'read-only')
+    await requireRuntimeAuth(revision)
+    data.conversations.unshift(target)
+  }
   const task: CollaborationTask = {
     id: requestId || crypto.randomUUID(),
     originConversationId,
-    targetConversationId,
-    workspaceId: target!.workspaceId,
+    targetConversationId: target.id,
+    workspaceId: target.workspaceId,
     instruction: instruction.trim(),
     status: 'queued',
     depth,
     createdAt: now,
     updatedAt: now,
     ...(retryOf ? { retryOf } : {}),
+    executionWorkspace: target.delegatedWorkspace,
+    agent: target.delegatedAgent,
   }
   data.collaborationTasks.unshift(task)
-  data.collaborationTasks = data.collaborationTasks.slice(0, 200)
-  target!.messages.push({
+  target.messages.push({
     id: crypto.randomUUID(),
     role: 'user',
     text: task.instruction,
@@ -1994,11 +2062,13 @@ async function performCollaborationDispatch(
     collaborationTaskId: task.id,
     moiGeneration: observed.session?.generation,
   })
-  target!.updatedAt = now
-  await conversationPersistence.save(target!)
+  target.updatedAt = now
+  await conversationPersistence.save(target)
   await store.save()
   await broadcast()
-  await drainQueuedMessages(targetConversationId)
+  await drainQueuedMessages(target.id).catch((error) => {
+    if (task.status !== 'failed') throw error
+  })
   return data.collaborationTasks.find((item) => item.id === task.id) || task
 }
 
@@ -2137,6 +2207,19 @@ async function handleCollaborationRequest(request: CollaborationRequest): Promis
     const target = data.conversations.find((item) => item.id === request.args[0] && item.workspaceId === origin.workspaceId && visibleConversation(item))
     if (!target) throw new Error('目标对话不存在或不在当前工作区。')
     return conversationReadout(target, isConversationBusy(target.id))
+  }
+  if (request.command === 'agents') {
+    const { effective } = await readDelegatedAgents(app.getPath('userData'), workspaceForConversation(origin).path)
+    return effective.filter((agent) => agent.enabled && agent.allowDelegation)
+      .map(({ id, name, mode, scope, maxMinutes }) => ({ id, name, mode, scope, maxMinutes }))
+  }
+  if (request.command === 'dispatch-agent') {
+    const [agentId, ...instruction] = request.args
+    if (!agentId) throw new Error('请指定 Agent ID。')
+    return dispatchConversationInstruction(origin.id, null, instruction.join(' '), request.requestId, undefined, undefined, agentId, true)
+  }
+  if (request.command === 'dispatch' || request.command === 'dispatch-write') {
+    return dispatchConversationInstruction(origin.id, null, request.args.join(' '), request.requestId, undefined, request.command === 'dispatch-write' ? 'worktree' : 'read-only')
   }
   if (request.command === 'send') {
     return dispatchConversationInstruction(origin.id, String(request.args[0] || ''), request.args.slice(1).join(' '), request.requestId)
@@ -2316,6 +2399,13 @@ async function startTurn(
     }
     const data = await store.load()
     const effectiveExecution = resolveTurnExecutionContext(data.settings, execution, conversationModel(conversation, data.settings, models))
+    const delegatedAgent = conversation.delegatedAgent
+    if (delegatedAgent?.model) {
+      effectiveExecution.model = delegatedAgent.model
+      effectiveExecution.reasoningEffort = delegatedAgent.reasoningEffort
+    }
+    if (conversation.delegatedWorkspace?.mode === 'read-only') effectiveExecution.permissionMode = 'plan'
+    if (conversation.delegatedWorkspace?.mode === 'worktree') effectiveExecution.permissionMode = 'prompt'
     if (effectiveExecution.scheduledRunId) assertScheduledRunActive(effectiveExecution.scheduledRunId)
     const collaborationTaskId = queuedMessage?.collaborationTaskId
     const continuationTaskId = queuedMessage?.continuationOfTaskId
@@ -2346,7 +2436,8 @@ async function startTurn(
     const instructions = workspace.instructionsEnabled === false ? null : await readWorkspaceInstructions(workspace)
     const turnInstructions = [
       instructions?.content,
-      collaborationServer && !effectiveExecution.scheduledRunId ? collaborationInstructions() : '',
+      delegatedAgent?.prompt,
+      collaborationServer && !effectiveExecution.scheduledRunId && !conversation.delegatedWorkspace ? collaborationInstructions() : '',
     ].filter(Boolean).join('\n\n')
 
     let requestText = ''
@@ -2375,7 +2466,7 @@ async function startTurn(
         collaborationTask.status = 'running'
         collaborationTask.updatedAt = now
       }
-      requestText = collaborationTask
+      requestText = collaborationTask && !queuedMessage?.collaborationFollowUp
         ? collaborationInstructionPrompt(collaborationTask, origin?.title || '来源对话')
         : continuationTask
           ? collaborationContinuationPrompt(continuationTask, continuationTarget?.title || '目标对话', prompt)
@@ -2482,7 +2573,7 @@ async function startTurn(
           ? effectiveExecution.reasoningEffort
           : undefined,
         workspaceInstructions: turnInstructions,
-        developerInstructions: effectiveExecution.scheduledRunId ? undefined : automationInstructions(),
+        developerInstructions: effectiveExecution.scheduledRunId || conversation.delegatedWorkspace ? undefined : automationInstructions(),
       }))
       if (queuedMessageId) queuedPersistence ??= persistRecordedTurn(assistantMessage!)
       // Finish the draft write before retrying or recording an admission failure.
@@ -2523,6 +2614,16 @@ async function startTurn(
       scheduledTaskId: effectiveExecution.scheduledTaskId,
       scheduledRunId: effectiveExecution.scheduledRunId,
     })
+    const active = activeTurns.get(conversationId)!
+    if (delegatedAgent) {
+      active.budgetTimer = setTimeout(() => {
+        if (activeTurns.get(conversationId) !== active) return
+        // Close the exact local process group before another task can take over this session.
+        void stopProcessInstance(active.process).then(() => {
+          if (activeTurns.get(conversationId) === active) return failTurn(conversationId, '已达到 Agent 的运行时间上限。')
+        }).catch(console.error)
+      }, delegatedAgent.maxMinutes * 60_000)
+    }
     baselineTransferred = true
     const runningCheckpoint = conversation.checkpoints?.find((item) => item.id === turnCheckpointId)
     if (runningCheckpoint) runningCheckpoint.runtimeId = conversation.runtimeId
@@ -2550,6 +2651,10 @@ async function startTurn(
     if (pendingUserMessageId) {
       await failTurn(conversationId, describeTurnError(error), { assistantMessageId: assistantMessage?.id })
       await finishCollaborationTask(queuedMessage?.collaborationTaskId, 'failed', undefined, describeTurnError(error))
+    } else if (conversation.delegatedWorkspace && queuedMessage?.status === 'queued') {
+      queuedMessage.status = 'failed'
+      await conversationPersistence.save(conversation)
+      await finishCollaborationTask(queuedMessage.collaborationTaskId, 'failed', undefined, describeTurnError(error))
     }
     if (current) await stopProcessInstance(current)
     if (conversation.messages.some(isQueuedInterjection)) {
@@ -2699,7 +2804,13 @@ async function sendMessage(
     const previousUpdatedAt = conversation.updatedAt
     if (conversation.archivedAt) delete conversation.archivedAt
     const now = new Date().toISOString()
-    const interjection = mode === 'steer' && isConversationBusy(conversation.id)
+    const intent = interjectionIntent(prompt, mode)
+    const busy = isConversationBusy(conversation.id)
+    if (busy && intent === 'stop' && !attachments.length && !references.length) {
+      await interruptConversation(conversation.id)
+      return { ok: true }
+    }
+    const interjection = busy && (intent === 'redirect' || intent === 'replace')
     const message: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
@@ -2710,7 +2821,7 @@ async function sendMessage(
       moiGeneration: observed.session?.generation,
       ...(attachments.length ? { attachments } : {}),
       ...(references.length ? { conversationReferences: references } : {}),
-      ...(interjection ? { interjection } : {}),
+      ...(interjection ? { interjection, replaceActiveTask: intent === 'replace' } : {}),
     }
     conversation.messages.push(message)
     const titleSource = prompt || (references.length ? `接续 ${references[0].title}` : `文件附件 × ${attachments.length}`)
@@ -3754,7 +3865,17 @@ function desktopCommands(): DesktopCommands {
     searchConversations,
     referenceConversations,
     attachConversationReferences,
-    dispatchConversationInstruction,
+    dispatchConversationInstruction: (origin, target, instruction, requestId, scope, agentId) => dispatchConversationInstruction(origin, target, instruction, requestId, undefined, scope, agentId),
+    readDelegatedAgents: async (workspaceId) => {
+      const workspace = (await store.load()).workspaces.find((item) => item.id === workspaceId)
+      if (!workspace) throw new Error('工作区不存在。')
+      return readDelegatedAgents(app.getPath('userData'), workspace.path)
+    },
+    saveDelegatedAgents: async (workspaceId, scope, input) => {
+      const workspace = (await store.load()).workspaces.find((item) => item.id === workspaceId)
+      if (!workspace) throw new Error('工作区不存在。')
+      return saveDelegatedAgents(app.getPath('userData'), workspace.path, scope, input)
+    },
     cancelCollaborationTask,
     retryCollaborationTask,
     continueCollaborationTask,
@@ -3842,12 +3963,12 @@ function desktopCommands(): DesktopCommands {
     },
     openExternal: (url) => openExternalUrl(String(url)),
     readDocument: (filePath) => {
-      const workspace = activeWorkspace()
+      const workspace = activeDocumentWorkspace()
       if (workspace.available === false) throw new Error('项目目录不存在。')
       return readDocumentPreview(workspace.path, String(filePath))
     },
     openDocument: async (filePath, target = 'default') => {
-      const workspace = activeWorkspace()
+      const workspace = activeDocumentWorkspace()
       const resolved = await resolveDocumentFile(workspace.path, String(filePath))
       let application: string | undefined
       if (target === 'choose') {
@@ -3868,7 +3989,7 @@ function desktopCommands(): DesktopCommands {
       if (error) throw new Error(error)
     },
     saveDocumentAs: async (filePath) => {
-      const workspace = activeWorkspace()
+      const workspace = activeDocumentWorkspace()
       const resolved = await resolveDocumentFile(workspace.path, String(filePath))
       const result = await dialog.showSaveDialog(window!, {
         title: '另存为',
@@ -3878,9 +3999,9 @@ function desktopCommands(): DesktopCommands {
       if (result.canceled || !result.filePath) return null
       return copyWorkspaceDocument(workspace.path, resolved, result.filePath)
     },
-    readDocumentContent: (filePath) => readWorkspaceDocumentContent(activeWorkspace().path, String(filePath)),
+    readDocumentContent: (filePath) => readWorkspaceDocumentContent(activeDocumentWorkspace().path, String(filePath)),
     revealDocument: async (filePath) => {
-      const resolved = await resolveDocumentFile(activeWorkspace().path, String(filePath))
+      const resolved = await resolveDocumentFile(activeDocumentWorkspace().path, String(filePath))
       shell.showItemInFolder(resolved)
     },
     writeClipboard: async (text) => {

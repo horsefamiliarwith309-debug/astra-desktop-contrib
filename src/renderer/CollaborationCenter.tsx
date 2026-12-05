@@ -2,6 +2,7 @@ import { getUiLanguage, ui } from '@shared/ui-language'
 import { useMemo, useState } from 'react'
 import { App as AntApp, Alert, Button, Drawer, Empty, Tabs, Tag, Tooltip } from 'antd'
 import { ArrowLeftOutlined, MessageOutlined, PlayCircleOutlined, ReadOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons'
+import { DelegatedAgentEditor } from './DelegatedAgentEditor'
 import type { CollaborationTask, DesktopSnapshot } from '@shared/types'
 import {
   canCancelCollaborationTask,
@@ -26,6 +27,7 @@ export function CollaborationCenter({
 }) {
   const { message } = AntApp.useApp()
   const [filter, setFilter] = useState<CollaborationFilter>('all')
+  const [agentEditorOpen, setAgentEditorOpen] = useState(false)
   const [selectedId, setSelectedId] = useState('')
   const [busyId, setBusyId] = useState('')
   const [refreshing, setRefreshing] = useState(false)
@@ -82,6 +84,7 @@ export function CollaborationCenter({
           <div><h1>{ui("协作中心")}</h1><div className="header-subtitle">{ui("来源 · 目标 · 队列 · 结果")}</div></div>
         </div>
         <div className="header-actions">
+          <Button onClick={() => setAgentEditorOpen(true)}>{ui("自定义 Agent")}</Button>
           <Button icon={<ReloadOutlined />} loading={refreshing} onClick={() => void refresh()}>{ui("刷新")}</Button>
         </div>
       </header>
@@ -144,6 +147,7 @@ export function CollaborationCenter({
         </div>
       </div>
 
+      {agentEditorOpen && <DelegatedAgentEditor workspaceId={snapshot.settings.activeWorkspaceId} onClose={() => setAgentEditorOpen(false)} />}
       <Drawer title={ui("协作结果")} open={Boolean(selected)} onClose={() => setSelectedId('')} size={520} className="collaboration-result-drawer">
         {selected && (
           <div className="collaboration-result-content">
@@ -155,6 +159,17 @@ export function CollaborationCenter({
               <Button type="text" size="small" onClick={() => { setSelectedId(''); onOpenConversation(selected.originConversationId) }}>{ui("来源：")}{titleFor(selected.originConversationId)}</Button>
               <Button type="text" size="small" onClick={() => { setSelectedId(''); onOpenConversation(selected.targetConversationId) }}>{ui("目标：")}{titleFor(selected.targetConversationId)}</Button>
             </div>
+            {selected.executionWorkspace && (
+              <section>
+                <h3>{ui("本地执行范围")}</h3>
+                <div className="collaboration-result-text">
+                  {selected.executionWorkspace.mode === 'read-only' ? ui("只读 · 共享工作目录") : ui("可写 · 独立 Git worktree")}
+                  <br />{selected.executionWorkspace.path}
+                  {selected.executionWorkspace.branch && <><br />{selected.executionWorkspace.branch}</>}
+                  {selected.agent && <><br />{selected.agent.name} · {selected.agent.scope === 'project' ? ui("项目级") : ui("用户级")}</>}
+                </div>
+              </section>
+            )}
             <section>
               <h3>{ui("原始指令")}</h3>
               <div className="collaboration-result-text">{selected.instruction}</div>

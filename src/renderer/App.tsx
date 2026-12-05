@@ -1011,7 +1011,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [view, setView] = useState<'chat' | 'imports' | 'capabilities' | 'collaboration' | 'usage' | 'memory' | 'work' | 'scheduled'>('chat')
   const [referenceOpen, setReferenceOpen] = useState(false)
   const [astraImportOpen, setAstraImportOpen] = useState(false)
-  const [dispatchTarget, setDispatchTarget] = useState<Conversation | null>(null)
+  const [dispatchTarget, setDispatchTarget] = useState<Conversation | "new" | null>(null)
   const [detection, setDetection] = useState<CodexDetection | null>(null)
   const [detecting, setDetecting] = useState(false)
   const [codexImporting, setCodexImporting] = useState(false)
@@ -1118,6 +1118,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     conversationId: targetConversationId,
   }), [targetWorkspaceId, targetConversationId])
   const composerKey = conversationTargetKey(conversationTarget)
+  const [voicePreview, setVoicePreview] = useState({ key: '', text: '' })
+  const updateVoicePreview = useCallback((text: string) => setVoicePreview({ key: composerKey, text }), [composerKey])
   const { text: draft, files: pendingFiles, references: draftReferences } = drafts[composerKey] || EMPTY_COMPOSER
   const sending = sendingScopes.has(composerKey)
   const firstMessage = conversation?.messages.find((item) => item.role !== 'system')
@@ -2375,6 +2377,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 />
               </Tooltip>
             )}
+            {conversation && !conversationReadOnly && <Tooltip title={ui("派发到新会话")}><Button type="text" icon={<TeamOutlined />} aria-label={ui("派发到新会话")} onClick={() => setDispatchTarget("new")} /></Tooltip>}
             <Tooltip title={ui("内置浏览器")}><Button type="text" icon={<GlobalOutlined />} aria-label={ui("打开内置浏览器")} aria-pressed={browserOpen} className={browserOpen ? 'active' : ''} onClick={() => { closeDocument(); setBrowserOpen(true) }} /></Tooltip>
             <NotificationButton
               snapshot={snapshot}
@@ -2562,6 +2565,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 ))}
               </div>
             )}
+            {voicePreview.key === composerKey && voicePreview.text && (
+              <div className="composer-voice-preview" aria-label={ui("语音识别预览")}>{voicePreview.text}</div>
+            )}
             <Input.TextArea
               ref={inputRef}
               value={draft}
@@ -2639,7 +2645,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 }
               }}
               disabled={conversationReadOnly}
-              placeholder={conversationReadOnly ? ui("此会话仅可查看") : running ? ui("输入新指令，停止当前执行后接着处理…") : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? ui("发送消息将新建 Astra 会话…") : ui`给 ${activeWorkspace?.name || 'Astra'} 发送消息，输入 @ 引用对话…`}
+              placeholder={conversationReadOnly ? ui("此会话仅可查看") : running ? ui("输入补充或写明新的执行方向…") : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? ui("发送消息将新建 Astra 会话…") : ui`给 ${activeWorkspace?.name || 'Astra'} 发送消息，输入 @ 引用对话…`}
               autoSize={{ minRows: 2, maxRows: 7 }}
               aria-label={ui("消息输入")}
               className="composer-input"
@@ -2718,6 +2724,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 <Tooltip title={ui("引用旧对话摘要")}><Button type="text" size="small" icon={<HistoryOutlined />} aria-label={ui("引用旧对话")} disabled={running} onClick={() => setReferenceOpen(true)} /></Tooltip>
                 <Tooltip title={ui("添加文件（图片也可直接粘贴）")}><Button type="text" size="small" icon={<UploadOutlined />} aria-label={ui("添加文件")} disabled={pendingFiles.length >= MAX_FILE_ATTACHMENTS} onClick={() => fileInputRef.current?.click()} /></Tooltip>
                 <VoiceInput
+                  key={composerKey}
+                  onPartialText={updateVoicePreview}
                   disabled={sending}
                   onConfigurePermissions={() => setVoicePermissionOpen(true)}
                   onTranscript={(text) => {
@@ -2731,12 +2739,16 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 <div className="composer-context">{activeWorkspace ? <WorkspaceIcon workspace={activeWorkspace} size="composer" /> : <FolderOutlined />}<span>{activeWorkspace?.name || ui("选择项目")}</span></div>
               </div>
               <div className="composer-controls">
+                {conversation?.delegatedWorkspace && <Tooltip title={ui("系统级写入限制适用于本地 Astra CLI 及其子进程")}><Tag>{ui("本地写入限制")}</Tag></Tooltip>}
                 <Tooltip title={ui("权限模式")}>
                   <Select
                     size="small"
-                    value={snapshot.settings.permissionMode}
-                    disabled={running}
-                    options={VISIBLE_PERMISSION_MODES.map((mode) => ({ value: mode, label: permissionLabels[mode] }))}
+                    value={conversation?.delegatedWorkspace
+                      ? conversation.delegatedWorkspace.mode === 'read-only' ? 'plan' : 'prompt'
+                      : snapshot.settings.permissionMode}
+                    disabled={running || Boolean(conversation?.delegatedWorkspace)}
+                    options={(conversation?.delegatedWorkspace?.mode === 'read-only' ? ['plan'] as const : VISIBLE_PERMISSION_MODES)
+                      .map((mode) => ({ value: mode, label: permissionLabels[mode] }))}
                     onChange={(permissionMode: PermissionMode) => void execute(() => window.astraDesktop.updateSettings({ permissionMode }))}
                     aria-label={ui("权限模式")}
                     className="permission-select"
@@ -2745,7 +2757,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 <Select
                   size="small"
                   value={displayedModel}
-                  disabled={running || snapshot.models.length === 0}
+                  disabled={running || Boolean(conversation?.delegatedAgent?.model) || snapshot.models.length === 0}
                   loading={snapshot.models.length === 0}
                   options={snapshot.models.map((model) => ({ value: model.name, label: model.name }))}
                   onChange={(model: string) => void execute(() => conversation
@@ -2762,7 +2774,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 {running && (
                   <Dropdown
                     trigger={['click']}
-                    menu={{ items: [{ key: 'queue', label: ui("排队发送") }], onClick: () => void submit('queue') }}
+                    menu={{
+                      items: [
+                        { key: 'queue', label: ui("排队发送") },
+                        { key: 'redirect', label: ui("停止当前轮次并改向") },
+                        { key: 'replace', label: ui("停止当前任务并发送新任务") },
+                      ],
+                      onClick: ({ key }) => void submit(key === 'redirect' || key === 'replace' ? key : 'queue'),
+                    }}
                   >
                     <Button
                       type="text"
@@ -2773,7 +2792,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     />
                   </Dropdown>
                 )}
-                <Tooltip title={running ? ui("停止当前执行并发送插话") : ui("发送消息")}>
+                <Tooltip title={running ? ui("补充消息将排队，明确指令可停止或改向") : ui("发送消息")}>
                   <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || checkpointBusy || !hasComposerInput} onClick={() => void submit()} aria-label={ui("发送消息")} className={running ? 'composer-send is-interjection' : 'composer-send'} />
                 </Tooltip>
               </div>

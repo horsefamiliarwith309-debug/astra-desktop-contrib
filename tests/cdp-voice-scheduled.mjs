@@ -51,10 +51,14 @@ async function waitFor(expression, timeout = 30_000, label = expression) {
   }
   throw new Error(`Timed out waiting for ${label}`)
 }
-async function screenshot(name, width = 1440, height = 900) {
+async function screenshot(name, width = 1440, height = 900, selector) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
   await new Promise((resolve) => setTimeout(resolve, 250))
-  const result = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  const clip = selector ? await evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 };
+  })()`) : undefined
+  const result = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, clip })
   await writeFile(path.join(evidence, `${name}.png`), Buffer.from(result.data, 'base64'))
 }
 async function setValue(selector, value) {
@@ -129,7 +133,9 @@ await waitFor('window.astraDesktop.getVoiceInputState().then((state) => state.st
 await setValue('.composer-input', '语音前缀')
 await evaluate('document.querySelector(\'[aria-label="开始语音输入"]\').click()')
 await waitFor('window.astraDesktop.getVoiceInputState().then((state) => state.status === "recording")', 15_000, 'voice recording')
-await screenshot('voice-recording-1440')
+await waitFor('Boolean(document.querySelector(".composer-voice-preview")?.textContent)', 15_000, 'live speech hypothesis')
+assert.equal(await evaluate('document.querySelector(".composer-input").value'), '语音前缀')
+await screenshot('voice-recording-1440', 1440, 900, '.composer')
 await evaluate('document.querySelector(\'[aria-label="停止语音输入"]\').click()')
 await waitFor('document.querySelector(".composer-input").value.includes("这是一段用于验证桌面语音输入功能")', 15_000, 'voice transcript inserted')
 await waitFor('window.astraDesktop.getVoiceInputState().then((state) => state.status === "idle")', 15_000, 'voice idle')

@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStd
 import { EventEmitter } from 'node:events'
 import type { MoiSession, PermissionMode } from '@shared/types'
 import { moiCliArgs } from './cli'
+import { seatbeltExecutable } from './task-workspace'
 
 interface PendingRequest {
   resolve: (value: Record<string, unknown>) => void
@@ -25,7 +26,7 @@ export class AstraProcess {
   private readonly model: string
   private readonly launcher: Launcher
   private readonly additionalDirectories: readonly string[]
-  private readonly options: { instructionsEnabled?: boolean; moiSession?: MoiSession; environment?: Record<string, string> }
+  private readonly options: { instructionsEnabled?: boolean; moiSession?: MoiSession; environment?: Record<string, string>; sandboxProfile?: string }
   private readonly environment: Record<string, string>
 
   constructor(
@@ -34,7 +35,7 @@ export class AstraProcess {
     model: string,
     launcher: Launcher = spawn,
     additionalDirectories: readonly string[] = [],
-    options: { instructionsEnabled?: boolean; moiSession?: MoiSession; environment?: Record<string, string> } = {},
+    options: { instructionsEnabled?: boolean; moiSession?: MoiSession; environment?: Record<string, string>; sandboxProfile?: string } = {},
     environment: Record<string, string> = {},
   ) {
     this.executable = executable
@@ -60,8 +61,11 @@ export class AstraProcess {
   private async launch(): Promise<void> {
     const env = { ...process.env, ...this.options.environment, ...this.environment }
     delete env.ASTRA_CLI_AUTO_APPROVE
-    const child = this.launcher(this.executable, serveArgs(this.model, this.additionalDirectories, this.options), {
+    const profile = this.options.sandboxProfile
+    const args = serveArgs(this.model, this.additionalDirectories, this.options)
+    const child = this.launcher(profile ? seatbeltExecutable : this.executable, profile ? ['-p', profile, this.executable, ...args] : args, {
       cwd: this.cwd,
+      detached: Boolean(profile),
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
@@ -82,6 +86,12 @@ export class AstraProcess {
       if (this.child === child) this.failAll(error)
     })
     // stderr can arrive after 'exit', including the CLI's argument and identity errors.
+    if (profile && child.pid) {
+      const group = child.pid
+      child.once('exit', () => {
+        try { process.kill(-group, 'SIGKILL') } catch { /* The process group has already exited. */ }
+      })
+    }
     child.on('close', (code, signal) => {
       if (this.child !== child) return
       this.child = null
@@ -186,10 +196,18 @@ export class AstraProcess {
 
     child.stdin.end()
     if (await waitForExit(800)) return
-    child.kill('SIGTERM')
+    this.signal(child, 'SIGTERM')
     if (await waitForExit(1_000)) return
-    child.kill('SIGKILL')
+    this.signal(child, 'SIGKILL')
     await waitForExit(1_000)
+  }
+
+  private signal(child: ChildProcessWithoutNullStreams, signal: NodeJS.Signals): void {
+    if (!this.options.sandboxProfile || !child.pid) {
+      child.kill(signal)
+      return
+    }
+    try { process.kill(-child.pid, signal) } catch { /* The process group has already exited. */ }
   }
 }
 

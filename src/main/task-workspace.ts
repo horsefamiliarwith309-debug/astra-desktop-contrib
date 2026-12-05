@@ -1,0 +1,129 @@
+import { constants } from 'node:fs'
+import { access, lstat, mkdir, readFile, realpath } from 'node:fs/promises'
+import path from 'node:path'
+import { homedir } from 'node:os'
+import type { DelegatedTaskWorkspace } from '@shared/types'
+import { runCli } from './cli'
+
+export const seatbeltExecutable = '/usr/bin/sandbox-exec'
+
+export async function requireTaskSandbox(): Promise<void> {
+  if (process.platform !== 'darwin' || !await access(seatbeltExecutable, constants.X_OK).then(() => true, () => false)) {
+    throw new Error('当前平台不支持子任务的本地写入沙箱。')
+  }
+}
+
+export async function createTaskWorkspace(
+  root: string, id: string, source: string, mode: DelegatedTaskWorkspace['mode'],
+): Promise<DelegatedTaskWorkspace> {
+  await requireTaskSandbox()
+  const sourcePath = await realpath(source)
+  if (mode === 'read-only') return { mode, path: sourcePath }
+  const repositoryRoot = await runCli('git', ['rev-parse', '--show-toplevel'], sourcePath)
+    .then(({ stdout }) => realpath(stdout.trim()), () => {
+      throw new Error('可写子任务需要 Git 工作区。可以改用只读子任务。')
+    })
+  const commit = (await runCli('git', ['rev-parse', '--verify', 'HEAD'], repositoryRoot)).stdout.trim()
+  const branch = `astra/task-${id}`
+  const taskRoot = await prepareRoot(root, id)
+  const checkout = path.join(taskRoot, 'checkout')
+  await runCli('git', ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-b', branch, '--', checkout, commit], repositoryRoot, 60_000)
+  const relative = path.relative(repositoryRoot, sourcePath)
+  const workingPath = path.join(checkout, relative)
+  if (!await lstat(workingPath).then((entry) => entry.isDirectory(), () => false)) {
+    return { mode, path: checkout, checkout, repositoryRoot, branch, baseCommit: commit }
+  }
+  return { mode, path: workingPath, checkout, repositoryRoot, branch, baseCommit: commit }
+}
+
+async function prepareRoot(root: string, id: string): Promise<string> {
+  if (!/^[\da-f-]{36}$/i.test(id)) throw new Error('Invalid task directory ID.')
+  await mkdir(root, { recursive: true, mode: 0o700 })
+  const canonicalRoot = await realpath(root)
+  const taskRoot = path.join(canonicalRoot, id)
+  await mkdir(taskRoot, { recursive: true, mode: 0o700 })
+  if (!(await lstat(taskRoot)).isDirectory() || await realpath(taskRoot) !== taskRoot) {
+    throw new Error('The task directory has moved.')
+  }
+  return taskRoot
+}
+
+export async function taskSandbox(
+  root: string, id: string, workspace: DelegatedTaskWorkspace, executable?: string,
+): Promise<{ profile: string; environment: Record<string, string>; executable?: string }> {
+  await requireTaskSandbox()
+  const taskRoot = await prepareRoot(root, id)
+  const scratch = path.join(taskRoot, 'scratch')
+  await mkdir(scratch, { recursive: true, mode: 0o700 })
+  if (!(await lstat(scratch)).isDirectory() || await realpath(scratch) !== scratch) {
+    throw new Error('The task scratch directory has moved.')
+  }
+  const writable = [scratch]
+  if (workspace.mode === 'worktree') {
+    const checkout = path.join(taskRoot, 'checkout')
+    if (workspace.checkout !== checkout || await realpath(checkout) !== checkout
+      || await realpath(workspace.path) !== workspace.path
+      || (workspace.path !== checkout && !workspace.path.startsWith(checkout + path.sep))) {
+      throw new Error('The task checkout has moved.')
+    }
+    writable.push(checkout)
+  }
+  const credentialsRoot = process.env.ASTRA_CLI_CREDENTIALS_DIR?.trim() || path.join(homedir(), '.astra')
+  const credentialLock = await advisoryLock(credentialsRoot, 'credentials.json.lock')
+  const launch = executable ? await nativeTaskExecutable(executable) : undefined
+  const locks = [credentialLock, launch?.lock].filter((entry): entry is string => Boolean(entry))
+  const roots = writable.map((dir) => `(subpath ${JSON.stringify(dir)})`).join(' ')
+  const profile = [
+    '(version 1)',
+    '(allow default)',
+    '(deny file-write*)',
+    `(allow file-write* (literal "/dev/null") ${roots})`,
+    ...locks.map((file) => `(allow file-write-data (literal ${JSON.stringify(file)}))`),
+    ...(workspace.checkout ? [`(deny file-write* (literal ${JSON.stringify(path.join(workspace.checkout, '.git'))}))`] : []),
+  ].join('\n')
+  // Keep CLI journals, temporary files and common tool caches inside the task.
+  return {
+    profile,
+    executable: launch?.path ?? executable,
+    environment: {
+      ASTRA_LOCAL_STATE_ROOT: scratch,
+      TMPDIR: scratch,
+      XDG_CACHE_HOME: scratch,
+      npm_config_cache: path.join(scratch, 'npm-cache'),
+    },
+  }
+}
+
+async function advisoryLock(root: string, name: string): Promise<string | undefined> {
+  try {
+    const file = path.join(await realpath(root), name)
+    return (await lstat(file)).isFile() ? file : undefined
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+async function nativeTaskExecutable(executable: string): Promise<{ path: string; lock: string } | undefined> {
+  // The MOI wrapper sets its global state directory unconditionally. Use the
+  // managed binary directly inside a task while preserving the install lease.
+  const resolved = await realpath(executable)
+  const directory = path.dirname(resolved)
+  const root = path.basename(directory) === 'bin' ? path.dirname(directory)
+    : path.basename(path.dirname(directory)) === 'releases' ? path.dirname(path.dirname(directory)) : undefined
+  if (!root || path.basename(resolved) !== 'astra') return undefined
+  const manifest = path.join(root, 'installation.json')
+  const text = await readFile(manifest, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return ''
+    throw error
+  })
+  if (!text || JSON.parse(text).schema !== 'moi-client-update-v1') return undefined
+  const current = path.join(root, 'current', 'astra')
+  const binary = await realpath(current)
+  const releases = path.join(root, 'releases')
+  const release = path.relative(releases, path.dirname(binary))
+  if (!/^[a-f0-9]{64}$/.test(release) || path.basename(binary) !== 'astra') throw new Error('The managed Astra release could not be verified.')
+  const lock = await advisoryLock(root, 'runtime.lock')
+  if (!lock) throw new Error('The managed Astra runtime lock is missing.')
+  return { path: current, lock }
+}

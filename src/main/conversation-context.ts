@@ -66,6 +66,7 @@ export function findEmptyConversation(
     conversation.workspaceId === workspaceId
     && conversation.source !== 'codex'
     && !conversation.scheduledTaskId
+    && !conversation.delegatedByConversationId
     && !conversation.archivedAt
     && conversation.messages.length === 0
     && !conversation.resumeUnavailable
@@ -76,6 +77,7 @@ export function findEmptyConversation(
     conversation.workspaceId === workspaceId
     && conversation.source !== 'codex'
     && !conversation.scheduledTaskId
+    && !conversation.delegatedByConversationId
     && !conversation.archivedAt
     && conversation.messages.length === 0
     && !conversation.resumeUnavailable
@@ -99,6 +101,7 @@ export function normalizeEmptyConversations(
     conversation.messages.length > 0
     || Boolean(conversation.snapshotReadError)
     || Boolean(conversation.scheduledRunId)
+    || Boolean(conversation.delegatedByConversationId)
     || busyIds.has(conversation.id)
     || keepEmptyIds.has(conversation.id)
   ))

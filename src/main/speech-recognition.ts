@@ -31,6 +31,7 @@ export type SpeechHelperEvent =
   | { type: 'recording'; locale: VoiceInputLocale; elapsedMs: number }
   | { type: 'state'; status: 'requesting' | 'recording' | 'transcribing'; locale: VoiceInputLocale; elapsedMs: number }
   | { type: 'permissions'; microphone: VoicePermissionStatus; speech: VoicePermissionStatus }
+  | { type: 'partial'; text: string }
   | { type: 'result'; text: string; durationMs: number }
   | { type: 'error'; code: string; message: string; status?: 'error'; locale?: VoiceInputLocale; elapsedMs?: number }
 
@@ -82,6 +83,7 @@ export function parseSpeechHelperEvent(line: string): SpeechHelperEvent | null {
     if (!isVoicePermissionStatus(event.microphone) || !isVoicePermissionStatus(event.speech)) return null
     return { type: 'permissions', microphone: event.microphone, speech: event.speech }
   }
+  if (event.type === 'partial') return typeof event.text === 'string' ? { type: 'partial', text: event.text } : null
   if (event.type === 'result') {
     if (typeof event.text !== 'string' || typeof event.durationMs !== 'number' || !Number.isFinite(event.durationMs)) return null
     return { type: 'result', text: event.text, durationMs: Math.max(0, Math.round(event.durationMs)) }
@@ -455,7 +457,7 @@ export class VoiceInputService {
               startedAt = Date.now()
               if (!progressTimer) {
                 progressTimer = setInterval(() => {
-                  if (startedAt) this.setState({ status: 'recording', locale, elapsedMs: Math.min(MAX_RECORDING_MS, Date.now() - startedAt) })
+                  if (startedAt && this.state.status === 'recording') this.setState({ ...this.state, elapsedMs: Math.min(MAX_RECORDING_MS, Date.now() - startedAt) })
                 }, 250)
               }
               this.setState({ status: 'recording', locale, elapsedMs: nonNegativeInteger(event.elapsedMs) })
@@ -470,8 +472,10 @@ export class VoiceInputService {
                 },
                 dispose: cleanup,
               })
-            } else if (event.type === 'state') {
-              this.setState({ status: event.status, locale: event.locale, elapsedMs: event.elapsedMs })
+            } else if (event.type === 'partial' && this.state.status === 'recording') {
+              this.setState({ ...this.state, partialText: event.text })
+            } else if (event.type === 'state' && event.status !== 'recording') {
+              this.setState({ ...this.state, status: event.status, locale: event.locale, elapsedMs: event.elapsedMs })
             }
           },
           onError: error => failActiveSession(error),
@@ -577,7 +581,7 @@ export class VoiceInputService {
     if (!session?.startedAt || this.state.status !== 'recording') {
       throw new Error('No recording is active.')
     }
-    this.setState({ status: 'transcribing', locale: this.locale, elapsedMs: this.state.elapsedMs })
+    this.setState({ ...this.state, status: 'transcribing' })
     try {
       const result = await session.stop()
       if (this.session !== session || this.disposed) throw new SpeechInputError('Voice input was cancelled.', 'cancelled')
@@ -656,7 +660,9 @@ export class VoiceInputService {
     }
     session.startedAt = Date.now()
     progressTimer = setInterval(() => {
-      if (session.startedAt) this.setState({ status: 'recording', locale, elapsedMs: Date.now() - session.startedAt })
+      if (session.startedAt && this.state.status === 'recording') {
+        this.setState({ ...this.state, partialText: FAKE_SPEECH_TRANSCRIPT.slice(0, 10), elapsedMs: Date.now() - session.startedAt })
+      }
     }, 250)
     session.progressTimer = progressTimer
     this.session = session

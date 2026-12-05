@@ -18,7 +18,7 @@ export type PermissionMode = (typeof PERMISSION_MODES)[number]
 export const VISIBLE_PERMISSION_MODES = ['prompt', 'auto', 'bypass'] as const
 export type ConversationTarget = { workspaceId: string; conversationId: string | null }
 
-export type SendMessageMode = 'steer' | 'queue'
+export type SendMessageMode = 'steer' | 'queue' | 'redirect' | 'replace'
 
 export type SendMessageResult =
   | { ok: true }
@@ -131,6 +131,8 @@ export type ChatMessage = {
   usage?: TokenUsage
   model?: string
   collaborationTaskId?: string
+  collaborationFollowUp?: boolean
+  replaceActiveTask?: boolean
   moiGeneration?: string
   continuationOfTaskId?: string
   interjection?: boolean
@@ -241,6 +243,37 @@ export interface ConversationReference {
 
 export type CollaborationTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'interrupted'
 
+export type DelegatedAgentScope = 'user' | 'project'
+
+export interface DelegatedAgent {
+  id: string
+  name: string
+  prompt: string
+  enabled: boolean
+  allowDelegation: boolean
+  mode: DelegatedTaskWorkspace['mode']
+  maxMinutes: number
+  model?: string
+  reasoningEffort?: string
+}
+
+export type ResolvedDelegatedAgent = DelegatedAgent & { scope: DelegatedAgentScope }
+
+export interface DelegatedAgentCatalog {
+  user: DelegatedAgent[]
+  project: DelegatedAgent[]
+  effective: ResolvedDelegatedAgent[]
+}
+
+export interface DelegatedTaskWorkspace {
+  mode: 'read-only' | 'worktree'
+  path: string
+  checkout?: string
+  repositoryRoot?: string
+  branch?: string
+  baseCommit?: string
+}
+
 export interface CollaborationTask {
   id: string
   originConversationId: string
@@ -254,6 +287,8 @@ export interface CollaborationTask {
   result?: string
   error?: string
   retryOf?: string
+  executionWorkspace?: DelegatedTaskWorkspace
+  agent?: ResolvedDelegatedAgent
 }
 
 export interface CollaborationServiceStatus {
@@ -484,6 +519,7 @@ export interface VoiceInputState {
   status: VoiceInputStatus
   locale: VoiceInputLocale
   elapsedMs: number
+  partialText?: string
   error?: string
   code?: string
 }
@@ -579,6 +615,9 @@ export interface Conversation {
   sideTask?: boolean
   parentId?: string
   branchSeed?: boolean
+  delegatedByConversationId?: string
+  delegatedWorkspace?: DelegatedTaskWorkspace
+  delegatedAgent?: ResolvedDelegatedAgent
   branchPointId?: string
   checkpoints?: TaskCheckpoint[]
   subagent?: SubagentMetadata
@@ -1011,7 +1050,9 @@ export type DesktopApi = {
   searchConversations(query: string, allWorkspaces?: boolean): Promise<ConversationSearchResult[]>
   referenceConversations(ids: string[]): Promise<Conversation>
   attachConversationReferences(conversationId: string, ids: string[]): Promise<Conversation>
-  dispatchConversationInstruction(originConversationId: string, targetConversationId: string, instruction: string): Promise<CollaborationTask>
+  dispatchConversationInstruction(originConversationId: string, targetConversationId: string | null, instruction: string, requestId?: string, scope?: DelegatedTaskWorkspace['mode'], agentId?: string): Promise<CollaborationTask>
+  readDelegatedAgents(workspaceId: string): Promise<DelegatedAgentCatalog>
+  saveDelegatedAgents(workspaceId: string, scope: DelegatedAgentScope, input: string): Promise<void>
   cancelCollaborationTask(taskId: string): Promise<CollaborationTask>
   retryCollaborationTask(taskId: string): Promise<CollaborationTask>
   continueCollaborationTask(taskId: string): Promise<Conversation>

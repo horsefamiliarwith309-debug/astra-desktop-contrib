@@ -7,7 +7,7 @@ export const MAX_COLLABORATION_DEPTH = 3
 export const MAX_COLLABORATION_INSTRUCTION_CHARS = 12_000
 const MAX_SOCKET_FRAME_CHARS = 64 * 1024
 
-export type CollaborationCommand = 'list' | 'read' | 'send' | 'status'
+export type CollaborationCommand = 'list' | 'read' | 'dispatch' | 'dispatch-write' | 'agents' | 'dispatch-agent' | 'send' | 'status'
 
 export interface CollaborationRequest {
   originConversationId: string
@@ -25,9 +25,13 @@ export function collaborationInstructions(): string {
     '当前工作区的其他对话可以通过本机协作命令读取或派发任务。仅在用户明确要求了解其他对话、协作或派发时使用，不要自行互派。',
     '命令：node "$ASTRA_DESKTOP_COLLABORATION_CLI" list',
     '读取：node "$ASTRA_DESKTOP_COLLABORATION_CLI" read <conversationId>',
-    '派发：node "$ASTRA_DESKTOP_COLLABORATION_CLI" send <conversationId> <instruction>',
+    '新建子任务：node "$ASTRA_DESKTOP_COLLABORATION_CLI" dispatch <instruction>',
+    '新建可写子任务（独立 Git worktree）：node "$ASTRA_DESKTOP_COLLABORATION_CLI" dispatch-write <instruction>',
+    '列出允许协作调用的 Agent：node "$ASTRA_DESKTOP_COLLABORATION_CLI" agents',
+    '调用 Agent：node "$ASTRA_DESKTOP_COLLABORATION_CLI" dispatch-agent <agentId> <instruction>',
+    '明确续聊：node "$ASTRA_DESKTOP_COLLABORATION_CLI" send <conversationId> <instruction>',
     '查询派发结果：node "$ASTRA_DESKTOP_COLLABORATION_CLI" status <taskId>',
-    '派发前先 list 确认目标。目标忙碌时会排队，禁止向自己或不同工作区派发，最多三层协作。完成后向用户报告 taskId 和状态。',
+    '派发子任务默认使用 dispatch。只有用户明确指定已有对话时，才用 list 核对目标并通过 send 续聊。最多三层协作。发生响应丢失时，用同一个 --request-id 重试，避免重复创建。完成后向用户报告 taskId 和状态。',
     '</conversation_collaboration>',
   ].join('\n')
 }
@@ -209,12 +213,22 @@ const { randomUUID } = require('node:crypto')
 const socketPath = process.env.ASTRA_DESKTOP_COLLABORATION_SOCKET
 const originConversationId = process.env.ASTRA_DESKTOP_CONVERSATION_ID
 const sessionToken = process.env.ASTRA_DESKTOP_COLLABORATION_TOKEN
-const [command, ...args] = process.argv.slice(2)
+const argv = process.argv.slice(2)
+let requestId = randomUUID()
+if (argv[0] === '--request-id') {
+  argv.shift()
+  requestId = argv.shift()
+  if (!requestId) {
+    console.error('请提供协作请求 ID。')
+    process.exit(1)
+  }
+}
+const [command, ...args] = argv
 if (!socketPath || !originConversationId || !sessionToken || !command) {
   console.error('缺少协作命令或当前对话环境。')
   process.exit(1)
 }
-const request = { originConversationId, sessionToken, command, args, requestId: randomUUID() }
+const request = { originConversationId, sessionToken, command, args, requestId }
 const socket = net.createConnection(socketPath)
 let buffer = ''
 socket.setEncoding('utf8')

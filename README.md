@@ -71,8 +71,36 @@ The following comparison was checked against local Codex CLI `0.171.0-alpha.13.2
 
 - Astra Desktop supports sessions across multiple workspaces, subagents, session collaboration, message queuing and interruption, MCP and OAuth, skill and plugin diagnostics, an embedded browser, macOS automation, read-only Codex import, conversation checkpoints with resume and branching, and local releases.
 - The desktop integration uses the Astra CLI's local stdio App Server protocol.
-- Codex features still pending include remote control, Cloud Tasks, native fork and worktree workflows, top-level agent management, the standalone `review` command, and `migrate-rollouts`.
+- Codex features still pending include remote control, Cloud Tasks, general-purpose worktree management, the standalone `review` command, and `migrate-rollouts`.
 - Codex Hooks and Apps support compatibility diagnostics only.
+
+### Independent collaboration tasks
+
+- Use **Delegate to a new conversation** to start each task with a new Astra thread. The task receives its own instruction and reports back to the source conversation. Only the explicit dispatch action on an existing conversation continues that conversation's history.
+- On macOS, a read-only task shares the project directory through a CLI process that cannot write there. A writable task checks out the current Git HEAD to its own worktree and branch. The source index, working files, and untracked files stay in the source checkout. A non-Git project can use read-only tasks. Worktrees stay on disk after completion, cancellation, or restart so you can recover unfinished changes.
+- The local write boundary uses macOS Seatbelt for Astra CLI and its descendant processes, including local commands and any local MCP or Hook subprocesses they launch. Read access and network access follow ordinary system permissions. Writable locations are the task's scratch directory, plus its checkout for writable tasks. The CLI can open existing advisory lock files for installation and credential coordination. The credential files themselves are outside the write scope. The source repository's Git metadata stays outside the allowed write roots. Remote services, already-running servers, and desktop file or browser actions run outside that process boundary. Scoped tasks do not receive the desktop automation or collaboration bridge. CLI approval is displayed separately from the scope.
+- In the collaboration center, open **Custom agents** to edit project or user JSON definitions. The project file is `.astra/agents.json`. Matching project IDs override the user definition, including when disabled. Existing task conversations retain the definition they were started with. Delegation from an agent is allowed only when `allowDelegation` is true.
+
+```json
+{
+  "version": 1,
+  "agents": [
+    {
+      "id": "reviewer",
+      "name": "Reviewer",
+      "prompt": "Review the requested changes and report concrete findings.",
+      "mode": "read-only",
+      "enabled": true,
+      "allowDelegation": false,
+      "maxMinutes": 15
+    }
+  ]
+}
+```
+
+Optional `model` and `reasoningEffort` use identifiers shown by the connected Astra CLI. The desktop enforces local write scope and a wall-clock limit per turn. Per-tool allowlists and remote execution limits require support from the CLI or service.
+
+Astra CLI 0.2.16 exposes local turn interruption through its App Server. Ordinary follow-up messages wait for the current turn. Explicit stop, redirect, and new-task actions can interrupt it. The running CLI must expose in-turn input before the desktop can deliver ordinary follow-ups to a turn already in progress.
 
 ### Automation and resource compatibility
 
