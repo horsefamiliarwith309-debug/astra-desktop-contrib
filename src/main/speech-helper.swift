@@ -92,6 +92,7 @@ private final class SpeechHelper {
   private var output: FileHandle = .standardOutput
   private var locale = "zh-CN"
   private var recognizer: SFSpeechRecognizer?
+  private var liveRecognitionTask: SFSpeechRecognitionTask?
   private var recognitionTask: SFSpeechRecognitionTask?
   private var audioFile: AVAudioFile?
   private var audioURL: URL?
@@ -272,10 +273,22 @@ private final class SpeechHelper {
       guard format.sampleRate > 0, format.channelCount > 0 else {
         throw SpeechFailure(code: "audio_failed", message: "No usable microphone input is available.")
       }
-      audioFile = try AVAudioFile(forWriting: url, settings: format.settings)
-      input.installTap(onBus: 0, bufferSize: 4_096, format: format) { [weak self] buffer, _ in
-        // AVAudioFile is thread-safe; the callback never waits on the main actor.
-        try? self?.audioFile?.write(from: buffer)
+      let file = try AVAudioFile(forWriting: url, settings: format.settings)
+      audioFile = file
+      let liveRequest = SFSpeechAudioBufferRecognitionRequest()
+      liveRequest.shouldReportPartialResults = true
+      liveRequest.taskHint = .dictation
+      liveRequest.requiresOnDeviceRecognition = true
+      liveRecognitionTask = speechRecognizer.recognitionTask(with: liveRequest) { [weak self] result, _ in
+        guard let text = result?.bestTranscription.formattedString else { return }
+        Task { @MainActor in
+          guard let self, self.isRecording, !self.stopping else { return }
+          self.emit(Event(type: "partial", text: text))
+        }
+      }
+      input.installTap(onBus: 0, bufferSize: 4_096, format: format) { buffer, _ in
+        try? file.write(from: buffer)
+        liveRequest.append(buffer)
       }
       engine.prepare()
       try engine.start()
@@ -324,7 +337,7 @@ private final class SpeechHelper {
     }
     recognitionTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
       Task { @MainActor in
-        guard let self else { return }
+        guard let self, self.isTranscribing, !self.stopping else { return }
         if let result, result.isFinal {
           let text = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
           self.recognitionTask = nil
@@ -345,6 +358,8 @@ private final class SpeechHelper {
   }
 
   private func stopEngine() {
+    liveRecognitionTask?.cancel()
+    liveRecognitionTask = nil
     if engine.isRunning { engine.stop() }
     engine.inputNode.removeTap(onBus: 0)
     if #available(macOS 15.0, *) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -17,6 +17,9 @@ assert(evidence, 'QA_EVIDENCE must point to a new isolated evidence directory.')
 const userData = path.join(evidence, 'user-data')
 const stateRoot = path.join(evidence, 'local-state')
 const conversationRoot = path.join(userData, 'conversations', 'astra')
+const deployment = 'https://synthetic.example.test'
+const moiState = path.join(evidence, 'auth.json')
+const moiOwner = JSON.stringify(['test-deployment', 'account-a'])
 const turnLog = path.join(evidence, 'turns.jsonl')
 const socketPath = path.join(userData, 'conversation-collaboration.sock')
 const fakeAstra = path.join(worktree, 'tests/fixtures/fake-astra.mjs')
@@ -24,6 +27,7 @@ const now = new Date().toISOString()
 const conversations = ['origin-a', 'origin-b', 'target-c', 'target-d'].map((id) => ({
   id,
   workspaceId: 'workspace',
+  moiOwner,
   title: id,
   model: 'test-model',
   messages: [{
@@ -42,7 +46,17 @@ const conversations = ['origin-a', 'origin-b', 'target-c', 'target-d'].map((id) 
 
 await mkdir(conversationRoot, { recursive: true })
 await mkdir(userData, { recursive: true })
+await writeFile(moiState, JSON.stringify({
+  version: 1, state: 'signed_in', environment: 'test-deployment', subject: 'account-a',
+  generation: 'collaboration-fixture', astra_url: deployment,
+}))
 await mkdir(repo, { recursive: true })
+assert.deepEqual(await readdir(repo), [], 'Use an empty test workspace.')
+const git = (...args) => execFileSync('git', args, { cwd: repo })
+git('init', '-q')
+await writeFile(path.join(repo, 'fixture.txt'), 'baseline\n')
+git('add', 'fixture.txt')
+git('-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'baseline')
 for (const conversation of conversations) {
   await writeFile(conversation.sourcePath, `${JSON.stringify({
     version: 1,
@@ -94,7 +108,12 @@ async function launch() {
       ...process.env,
       ASTRA_DESKTOP_BIN: fakeAstra,
       ASTRA_LOCAL_STATE_ROOT: stateRoot,
+      CODEX_HOME: path.join(evidence, 'codex'),
+      MOI_AUTH_DIR: path.join(evidence, 'moi'),
+      ASTRA_FAKE_MOI_STATE: moiState,
+      ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
       ASTRA_FAKE_TURN_LOG: turnLog,
+      ASTRA_FAKE_ISOLATED_LOG: '1',
       ASTRA_FAKE_TURN_DELAY_MS: '1200',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -158,10 +177,14 @@ async function waitFor(expression, timeout = 30_000, label = expression) {
   throw new Error(`Timed out waiting for ${label}`)
 }
 
-async function screenshot(name, width = 1440, height = 900) {
+async function screenshot(name, width = 1440, height = 900, selector) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
   await new Promise((resolve) => setTimeout(resolve, 250))
-  const result = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  const clip = selector ? await evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 };
+  })()`) : undefined
+  const result = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, clip })
   await writeFile(path.join(evidence, `${name}.png`), Buffer.from(result.data, 'base64'))
 }
 
@@ -186,8 +209,12 @@ async function snapshot() {
   return evaluate('window.astraDesktop.getSnapshot()')
 }
 
-async function dispatch(origin, target, instruction) {
-  return evaluate(`window.astraDesktop.dispatchConversationInstruction(${JSON.stringify(origin)}, ${JSON.stringify(target)}, ${JSON.stringify(instruction)})`)
+async function dispatch(origin, target, instruction, requestId, mode, agentId) {
+  const args = JSON.stringify([origin, target, instruction, requestId, mode, agentId])
+  return evaluate(`(() => {
+    const [origin, target, instruction, requestId, mode, agentId] = ${args};
+    return window.astraDesktop.dispatchConversationInstruction(origin, target, instruction, requestId ?? undefined, mode ?? undefined, agentId ?? undefined);
+  })()`)
 }
 
 async function waitTask(id, status, timeout = 30_000) {
@@ -266,6 +293,16 @@ try {
     return conversation?.messages.some((message) => message.role === 'assistant' && message.status === 'completed' && message.text.includes('"self": true'));
   })`, 30_000, 'authenticated CLI list')
 
+  await evaluate('document.querySelector(\'[aria-label="返回聊天"]\').click()')
+  await evaluate('window.astraDesktop.selectConversation("origin-a")')
+  await waitFor('Boolean(document.querySelector(\'[aria-label="派发到新会话"]\'))')
+  await evaluate('document.querySelector(\'[aria-label="派发到新会话"]\').click()')
+  await waitFor('document.body.textContent.includes("新建独立子会话")')
+  await screenshot('independent-dispatch-1440', 1440, 900, '.ant-modal')
+  await screenshot('independent-dispatch-390', 390, 844, '.ant-modal')
+  await evaluate('document.querySelector(".ant-modal-close").click()')
+  await screenshot('independent-dispatch-closed-1440')
+
   const [parallelA, parallelB] = await Promise.all([
     dispatch('origin-a', 'target-c', '并发协作 A'),
     dispatch('origin-b', 'target-d', '并发协作 B'),
@@ -291,6 +328,49 @@ try {
   assert.equal(alternateTurn?.model, 'scheduled-model(thinking:high)')
   await evaluate('window.astraDesktop.updateSettings({ model: "test-model" })')
 
+  const redirected = await dispatch('origin-a', 'target-c', '[hold] 原协作任务')
+  await waitTask(redirected.id, 'running')
+  await evaluate(`window.astraDesktop.sendMessage('请立即改为新的协作方向', [], { workspaceId: 'workspace', conversationId: 'target-c' })`)
+  await waitTask(redirected.id, 'completed')
+  const redirectTurns = await turns()
+  assert.equal(redirectTurns.filter(({ text }) => text.includes('[hold] 原协作任务')).length, 1)
+  assert.equal(redirectTurns.filter(({ text }) => text === '请立即改为新的协作方向').length, 1)
+  const monitor = (await snapshot()).conversations.find((conversation) => conversation.id === 'origin-a')
+  assert.equal(monitor.messages.filter((message) => message.collaborationTaskId === redirected.id).length, 1)
+
+  const requestId = randomUUID()
+  const [isolatedA, duplicateA, isolatedB] = await Promise.all([
+    dispatch('origin-a', null, '子任务输入 A', requestId, 'worktree'),
+    dispatch('origin-a', null, '子任务输入 A', requestId, 'worktree'),
+    dispatch('origin-a', null, '子任务输入 B', randomUUID(), 'worktree'),
+  ])
+  assert.equal(isolatedA.targetConversationId, duplicateA.targetConversationId)
+  assert.notEqual(isolatedA.targetConversationId, isolatedB.targetConversationId)
+  for (const [task, expected, absent] of [[isolatedA, '子任务输入 A', '子任务输入 B'], [isolatedB, '子任务输入 B', '子任务输入 A']]) {
+    assert(!conversations.some((conversation) => conversation.id === task.targetConversationId))
+    await waitTask(task.id, 'completed')
+    await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(task.targetConversationId)})`)
+    const chat = (await snapshot()).conversations.find((item) => item.id === task.targetConversationId)
+    assert.equal(chat.delegatedByConversationId, 'origin-a')
+    assert.equal(chat.messages.filter((item) => item.role === 'user').length, 1)
+    assert.equal(chat.messages.find((item) => item.role === 'user').text, expected)
+    const log = await readFile(path.join(userData, 'delegated-tasks', task.targetConversationId, 'scratch', 'qa-turns.jsonl'), 'utf8')
+    assert(log.includes(expected) && !log.includes(absent) && !log.includes('origin-a 已就绪'))
+    assert.equal(JSON.parse(log.trim()).cwd, task.executionWorkspace.path)
+  }
+  assert.notEqual(isolatedA.executionWorkspace.path, isolatedB.executionWorkspace.path)
+
+  const reviewer = { id: 'reviewer', name: 'QA Reviewer', mode: 'read-only', enabled: true, allowDelegation: false, maxMinutes: 1,
+    model: 'scheduled-model', reasoningEffort: 'high', prompt: 'QA 确认 Agent 使用定义里的提示词' }
+  await evaluate(`window.astraDesktop.saveDelegatedAgents('workspace', 'user', ${JSON.stringify(JSON.stringify({ version: 1, agents: [reviewer] }))})`)
+  const reviewed = await dispatch('origin-a', null, '检查测试项目', randomUUID(), 'worktree', 'reviewer')
+  await waitTask(reviewed.id, 'completed')
+  const reviewTurn = JSON.parse((await readFile(path.join(userData, 'delegated-tasks', reviewed.targetConversationId, 'scratch', 'qa-turns.jsonl'), 'utf8')).trim())
+  assert.equal(reviewed.executionWorkspace.mode, 'read-only')
+  assert.equal(reviewTurn.permissionMode, 'plan')
+  assert.equal(reviewTurn.model, 'scheduled-model(thinking:high)')
+  assert(reviewTurn.developerInstructions.includes(reviewer.prompt))
+
   const runningBeforeRestart = await dispatch('origin-a', 'target-c', '[hold] 重启前运行')
   const queuedBeforeRestart = await dispatch('origin-b', 'target-c', '重启后排队')
   await waitTask(runningBeforeRestart.id, 'running')
@@ -300,6 +380,9 @@ try {
   await stop('SIGKILL')
 
   await launch()
+  await waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.auth.signedIn)', 30_000, 'fixture authentication after restart')
+  const persistedDuplicate = await dispatch('origin-a', null, '子任务输入 A', requestId, 'worktree')
+  assert.equal(persistedDuplicate.targetConversationId, isolatedA.targetConversationId)
   const interrupted = await waitTask(runningBeforeRestart.id, 'interrupted')
   const resumed = await waitTask(queuedBeforeRestart.id, 'completed')
   assert.match(interrupted.error, /避免重复执行/)
@@ -325,6 +408,10 @@ try {
     parallelTaskIds: [parallelA.id, parallelB.id],
     sameTargetQueueTaskIds: [queuedA.id, queuedB.id],
     alternateModel: alternateTurn.model,
+    redirectedTaskStatus: 'completed',
+    independentConversationIds: [isolatedA.targetConversationId, isolatedB.targetConversationId],
+    idempotentAfterRestart: persistedDuplicate.targetConversationId === isolatedA.targetConversationId,
+    reviewedPermissionMode: reviewTurn.permissionMode,
     restartedRunningStatus: interrupted.status,
     restartedQueuedStatus: resumed.status,
     runningTaskReplayed: holdTurnsAfter !== holdTurnsBefore,

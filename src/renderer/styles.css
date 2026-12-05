@@ -528,6 +528,8 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .composer { position: relative; width: min(100%, 824px); margin: 0 auto; padding: 12px 12px 10px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface); box-shadow: 0 4px 18px rgb(30 40 30 / 6%); transition: border-color .15s, box-shadow .15s; }
 .composer:focus-within { border-color: color-mix(in srgb, var(--color-accent) 50%, var(--color-border)); box-shadow: 0 4px 18px rgb(30 40 30 / 8%); }
 .composer.is-running { border-color: color-mix(in srgb, var(--color-accent) 30%, var(--color-border)); }
+.delegated-agent-editor, .delegated-agent-scope { width: 100%; }
+.composer-voice-preview { padding: 2px 4px; color: var(--color-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .composer-input.ant-input { padding: 2px 4px; border: 0; box-shadow: none; background: transparent; font-size: 14px; line-height: 1.6; resize: none; }
 .composer-input.ant-input:focus { box-shadow: none; }
 .composer-input.ant-input::placeholder { color: var(--color-faint); }

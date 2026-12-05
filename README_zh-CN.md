@@ -74,6 +74,17 @@ export ASTRA_DESKTOP_BIN=/absolute/path/to/astra
 - 远程控制、Cloud Tasks、原生 fork 和 worktree 流程、顶层智能体管理、独立 `review` 命令及 `migrate-rollouts` 尚待支持。
 - Codex Hooks 和 Apps 当前仅支持兼容性诊断。
 
+### 独立协作子任务
+
+- 点击「派发到新会话」可以为每个子任务创建独立会话。子会话只接收自己的任务指令，结果会回传给来源会话。需要带着已有聊天记录继续时，请明确选择那个会话。
+- 在 macOS 上，只读任务共享项目目录，可写任务从当前 Git HEAD 创建独立 worktree 和分支。原目录的暂存、未暂存和未跟踪文件都会保留。非 Git 项目可以用只读模式。完成、取消或应用重启时，任务目录会保留下来以便恢复改动。
+- 本地写入限制由 macOS Seatbelt 执行，覆盖 Astra CLI 及它启动的本地命令、MCP 和 Hook 子进程。允许写入任务临时目录以及可写任务的 worktree。CLI 可打开安装和凭据协调所需的现有锁文件。网络、只读访问、远端执行、已在运行的服务以及桌面文件和浏览器操作各自沿用原有权限。协作任务的审批模式单独显示。
+- 在协作中心打开「自定义 Agent」，可编辑项目级或用户级 JSON 定义。项目定义保存在 `.astra/agents.json`。同 ID 的项目级定义优先，停用后也不会回退到用户级同名定义。已创建的子任务沿用派发时的定义。只有 `allowDelegation` 为 `true` 的 Agent 允许被协作命令调用。
+
+[查看 Agent 定义示例](README.md#independent-collaboration-tasks)。可选配置 `model` 和 `reasoningEffort` 使用已连接的 Astra CLI 提供的标识。桌面版按轮次执行时间预算，并限制本地写入。按工具设置名单及约束远端运行需要上游支持。
+
+Astra CLI 0.2.16 的桌面接口支持中断轮次。普通补充消息会等待当前轮结束，明确停止、改向或开始新任务可以立即中断。普通补充要进入正在执行的轮次，需要 CLI 提供相应接口。
+
 ### 自动化与资源兼容
 
 - 内置浏览器支持在后台读取页面、点击、输入、截图和下载文件。

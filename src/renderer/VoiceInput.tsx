@@ -1,5 +1,5 @@
 import { ui } from '@shared/ui-language'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { App as AntApp, Button, Select, Tooltip } from 'antd'
 import { AudioOutlined, CloseOutlined, LoadingOutlined, SettingOutlined, StopOutlined } from '@ant-design/icons'
 import type { VoiceInputLocale, VoiceInputState } from '@shared/types'
@@ -10,25 +10,34 @@ export function VoiceInput({
   disabled,
   onConfigurePermissions,
   onTranscript,
+  onPartialText,
 }: {
   disabled?: boolean
   onConfigurePermissions: () => void
   onTranscript: (text: string) => void
+  onPartialText: (text: string) => void
 }) {
   const { message } = AntApp.useApp()
   const [state, setState] = useState<VoiceInputState>(initialState)
   const [busy, setBusy] = useState(false)
+  const mounted = useRef(false)
 
   useEffect(() => {
+    mounted.current = true
     let active = true
     void window.astraDesktop.getVoiceInputState().then((value) => { if (active) setState(value) }).catch(() => undefined)
     const unsubscribe = window.astraDesktop.onVoiceState((value) => { if (active) setState(value) })
     return () => {
       active = false
+      mounted.current = false
       unsubscribe()
       void window.astraDesktop.cancelVoiceInput().catch(() => undefined)
     }
   }, [])
+
+  useEffect(() => {
+    onPartialText(state.partialText ?? '')
+  }, [onPartialText, state.partialText])
 
   const start = async () => {
     if (busy || disabled) return
@@ -36,7 +45,7 @@ export function VoiceInput({
     try {
       setState(await window.astraDesktop.startVoiceInput(state.locale))
     } catch (cause) {
-      message.error(cause instanceof Error ? cause.message : String(cause))
+      if (mounted.current) message.error(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(false)
     }
@@ -47,17 +56,15 @@ export function VoiceInput({
     setBusy(true)
     try {
       const result = await window.astraDesktop.stopVoiceInput()
-      if (result.text.trim()) onTranscript(result.text)
+      if (mounted.current && result.text.trim()) onTranscript(result.text)
     } catch (cause) {
-      message.error(cause instanceof Error ? cause.message : String(cause))
+      if (mounted.current && (cause as { code?: string }).code !== 'cancelled') message.error(cause instanceof Error ? cause.message : String(cause))
     } finally {
       setBusy(false)
     }
   }
 
   const cancel = async () => {
-    if (busy) return
-    setBusy(true)
     try {
       await window.astraDesktop.cancelVoiceInput()
     } catch (cause) {
@@ -78,7 +85,7 @@ export function VoiceInput({
           {recording ? ui`录音中 ${formatElapsed(state.elapsedMs)}` : state.status === 'transcribing' ? ui("正在转文字…") : ui("正在请求权限…")}
         </span>
         <Tooltip title={ui("停止并转文字")}><Button type="text" size="small" icon={<StopOutlined />} aria-label={ui("停止语音输入")} disabled={!recording || busy} loading={busy && !recording} onClick={() => void stop()} /></Tooltip>
-        <Tooltip title={ui("取消录音")}><Button type="text" size="small" icon={<CloseOutlined />} aria-label={ui("取消语音输入")} disabled={busy} onClick={() => void cancel()} /></Tooltip>
+        <Tooltip title={ui("取消录音")}><Button type="text" size="small" icon={<CloseOutlined />} aria-label={ui("取消语音输入")} onClick={() => void cancel()} /></Tooltip>
       </div>
     )
   }

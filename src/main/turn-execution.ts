@@ -4,12 +4,12 @@ import { canRestartUnrestorableThread } from './conversation-context'
 
 export async function bindConversationThread(
   process: Pick<AstraProcess, 'request'>,
-  conversation: Pick<Conversation, 'id' | 'runtimeId' | 'source' | 'branchSeed' | 'contextSeeded'>,
+  conversation: Pick<Conversation, 'id' | 'runtimeId' | 'source' | 'branchSeed' | 'contextSeeded' | 'delegatedByConversationId'>,
   startThread: () => Promise<string>,
   freshRuntime: boolean,
 ): Promise<{ threadId: string; created: boolean; restartedRuntime: boolean }> {
   if (freshRuntime || (!conversation.runtimeId
-    && (conversation.source === 'codex' || (conversation.branchSeed && !conversation.contextSeeded)))) {
+    && (conversation.source === 'codex' || conversation.delegatedByConversationId || (conversation.branchSeed && !conversation.contextSeeded)))) {
     return { threadId: await startThread(), created: true, restartedRuntime: false }
   }
   const threadId = conversation.runtimeId || conversation.id

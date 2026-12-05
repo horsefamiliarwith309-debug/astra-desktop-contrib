@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import path from 'node:path'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -173,7 +174,9 @@ function recordTurn(params) {
       token: process.env.ASTRA_DESKTOP_AUTOMATION_TOKEN,
     })}\n`)
   }
-  appendFileSync(process.env.ASTRA_FAKE_TURN_LOG, `${JSON.stringify({
+  const isolated = process.env.ASTRA_FAKE_ISOLATED_LOG === '1' && path.basename(process.env.ASTRA_LOCAL_STATE_ROOT ?? '') === 'scratch'
+  const log = isolated ? path.join(process.env.ASTRA_LOCAL_STATE_ROOT, 'qa-turns.jsonl') : process.env.ASTRA_FAKE_TURN_LOG
+  appendFileSync(log, `${JSON.stringify({
     threadId: params.threadId,
     text,
     cwd: process.cwd(),
@@ -325,6 +328,11 @@ input.on('line', (line) => {
         completeTurn(turnId, 'completed', responseText)
       }
     }, delay)
+    return
+  }
+  if (frame.method === 'turn/interrupt') {
+    send({ jsonrpc: '2.0', id: frame.id, result: {} })
+    send({ jsonrpc: '2.0', method: 'turn/completed', params: { status: 'interrupted', turn: { id: frame.params.turnId } } })
     return
   }
   if (frame.method === 'approval/respond') {
