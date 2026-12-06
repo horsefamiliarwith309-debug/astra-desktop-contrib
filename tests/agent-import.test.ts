@@ -184,6 +184,23 @@ describe('Agent import adapters', () => {
     expect(await sourceDigest('qoder')).toBe(before)
   })
 
+  it('marks only existing source workspace directories as available', async () => {
+    const root = path.join(fixtureRoot, 'pi-agent')
+    const existing = path.join(fixtureRoot, 'existing-workspace')
+    const missing = path.join(fixtureRoot, 'missing-workspace')
+    await mkdir(existing, { recursive: true })
+    await mkdir(path.join(root, 'sessions', 'fixture'), { recursive: true })
+    for (const [id, cwd] of [['pi-existing', existing], ['pi-missing', missing]] as const) {
+      await writeFile(path.join(root, 'sessions', 'fixture', `${id}.jsonl`), `${JSON.stringify({
+        type: 'session', version: 1, id, timestamp: '2026-12-01T00:00:00.000Z', cwd,
+      })}\n`, 'utf8')
+    }
+    const detection = await detectAgentImport('pi')
+    expect(detection.workspaceItems?.find((item) => item.path === existing)).toMatchObject({ available: true })
+    expect(detection.workspaceItems?.find((item) => item.path === missing)).toMatchObject({ available: false })
+    expect(detection.workspaceItems?.filter((item) => item.available)).toHaveLength(1)
+  })
+
   it('fails an import instead of reporting success when a source is unavailable', async () => {
     for (const source of ['workbuddy', 'pi', 'qoder'] as const) {
       expect((await detectAgentImport(source)).available).toBe(false)

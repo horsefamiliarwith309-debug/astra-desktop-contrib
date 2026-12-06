@@ -320,7 +320,7 @@ async function readWorkBuddySource(): Promise<AgentSourceData> {
     return {
       available: true,
       warnings: metadataOnly ? [`${metadataOnly} 条 WorkBuddy 会话未找到可映射的本地正文，仅导入元数据。`] : [],
-      workspaces: buildWorkspaceItems([...paths]),
+      workspaces: await buildWorkspaceItems([...paths]),
       conversations: conversations.filter((conversation) => conversation.id),
       resources: await readWorkBuddyResources(root, database),
     }
@@ -372,7 +372,7 @@ async function readPiSource(): Promise<AgentSourceData> {
   return {
     available: true,
     warnings: [],
-    workspaces: buildWorkspaceItems(conversations.map((conversation) => conversation.cwd)),
+    workspaces: await buildWorkspaceItems(conversations.map((conversation) => conversation.cwd)),
     conversations,
     resources: await readPiResources(agentImportHome('pi')),
   }
@@ -489,7 +489,7 @@ async function readQoderSource(includeArchived: boolean): Promise<AgentSourceDat
     return {
       available: true,
       warnings: [],
-      workspaces: buildWorkspaceItems([...paths]),
+      workspaces: await buildWorkspaceItems([...paths]),
       conversations,
       resources: await readQoderResources(root, database),
     }
@@ -525,13 +525,13 @@ function readQoderMessages(database: DatabaseSync, sessionId: string): ChatMessa
   })
 }
 
-function buildWorkspaceItems(paths: string[]): Array<{ path: string; name: string; conversations: number; available: boolean }> {
-  return [...new Set(paths.filter(Boolean).map((item) => path.resolve(item)))].map((workspacePath) => ({
+async function buildWorkspaceItems(paths: string[]): Promise<Array<{ path: string; name: string; conversations: number; available: boolean }>> {
+  return Promise.all([...new Set(paths.filter(Boolean).map((item) => path.resolve(item)))].map(async (workspacePath) => ({
     path: workspacePath,
     name: workspaceName(workspacePath),
     conversations: 0,
-    available: true,
-  }))
+    available: await fileExists(workspacePath),
+  })))
 }
 
 function agentWorkspaceId(source: AgentImportSource, workspacePath: string): string {
