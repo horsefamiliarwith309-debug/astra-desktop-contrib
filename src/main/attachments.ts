@@ -1,11 +1,13 @@
-import { app, protocol } from 'electron'
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { app, protocol, WebContentsView } from 'electron'
+import { mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { MAX_FILE_ATTACHMENTS } from '@shared/constants'
+import { MAX_FILE_ATTACHMENTS, MAX_IMAGE_BYTES } from '@shared/constants'
 import type { FileAttachment, FileAttachmentInput } from '@shared/types'
 import { analyzeDocument } from './document-analysis'
-import { attachmentProtocolUrl, parseFileDataUrl, sanitizeAttachmentName } from './file-policy'
+import { attachmentProtocolUrl, parseFileDataUrl, parseImageDataUrl, sanitizeAttachmentName } from './file-policy'
 import { analyzeImage } from './image-ocr'
+import { automationRoot } from './automation-paths'
+import { isPathInside } from './document-preview'
 
 const ATTACHMENT_SCHEME = 'astra-attachment'
 const MIME_TYPES: Record<string, string> = {
@@ -88,4 +90,68 @@ export async function saveFileAttachments(files: FileAttachmentInput[]): Promise
     await Promise.all(created.map((filePath) => unlink(filePath).catch(() => undefined)))
     throw error
   }
+}
+
+async function canDecodeImage(dataUrl: string): Promise<boolean> {
+  // Use the same Chromium codecs as the preview. nativeImage is limited to PNG and JPEG.
+  const { webContents } = new WebContentsView({
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  })
+  try {
+    await webContents.loadURL('about:blank')
+    return await webContents.executeJavaScript(`(async () => {
+      try {
+        const data = await (await fetch(${JSON.stringify(dataUrl)})).blob();
+        const bitmap = await createImageBitmap(data);
+        const valid = bitmap.width > 0 && bitmap.height > 0;
+        bitmap.close();
+        return valid;
+      } catch {
+        return false;
+      }
+    })()`)
+  } finally {
+    if (!webContents.isDestroyed()) webContents.close()
+  }
+}
+
+/** Copy an existing local image into the attachment store after enforcing path and decode boundaries. */
+export async function publishImageAttachment(workspacePath: string, sourcePath: string): Promise<FileAttachment> {
+  if (!sourcePath.trim()) throw new Error('请提供要发布的图片路径。')
+  let resolved: string
+  try {
+    resolved = await realpath(path.resolve(workspacePath, sourcePath))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`图片不存在：${sourcePath}`)
+    throw error
+  }
+  const allowedRoots = await Promise.all([workspacePath, automationRoot()].map(async (root) => {
+    try {
+      return await realpath(root)
+    } catch {
+      return ''
+    }
+  }))
+  if (!allowedRoots.some((root) => root && isPathInside(root, resolved))) {
+    throw new Error('只能发布当前工作区或 Astra Desktop 自动化目录中的图片。')
+  }
+  const info = await stat(resolved)
+  if (!info.isFile()) throw new Error('发布目标不是文件。')
+  if (info.size > MAX_IMAGE_BYTES) throw new Error('单张图片不能超过 5 MB。')
+  const extension = path.extname(resolved).slice(1).toLowerCase()
+  const mimeType = MIME_TYPES[extension]
+  if (!mimeType) throw new Error('仅支持发布 PNG、JPEG、WebP 和 GIF 图片。')
+  const buffer = await readFile(resolved)
+  const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`
+  parseImageDataUrl(dataUrl)
+  if (!await canDecodeImage(dataUrl)) {
+    throw new Error('图片无法解码，请提供有效的 PNG、JPEG、WebP 或 GIF 文件。')
+  }
+  const [attachment] = await saveFileAttachments([{
+    name: path.basename(resolved),
+    mimeType,
+    size: buffer.length,
+    dataUrl,
+  }])
+  return attachment
 }

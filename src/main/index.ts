@@ -4,7 +4,7 @@ import { app, BrowserWindow, clipboard, dialog, powerMonitor, protocol, shell } 
 import electronUpdater from 'electron-updater'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
-import { access, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { UpdateService } from './update-service'
@@ -57,7 +57,7 @@ import { CapabilityEventStore } from './capability-events'
 import { readCapabilityCenter } from './capability-center'
 import { appendThinkingDetail, completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
 import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection } from './subagents'
-import { attachmentRoot, isAttachmentPath, registerAttachmentProtocol, saveFileAttachments } from './attachments'
+import { attachmentRoot, isAttachmentPath, publishImageAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { withFilePrompt } from './file-policy'
 import { fileAccessSnapshot, inspectDocumentsAccess, openFilesAndFoldersSettings } from './file-access'
 import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, workspaceDefinition } from './workspace-policy'
@@ -1051,7 +1051,10 @@ async function bindConversation(
 }
 
 function streamingMessage(conversation: Conversation): ChatMessage {
-  return [...conversation.messages].reverse().find((message) => message.role === 'assistant') || conversation.messages.at(-1)!
+  const messages = [...conversation.messages].reverse()
+  return messages.find((message) => message.role === 'assistant' && message.status === 'streaming')
+    || messages.find((message) => message.role === 'assistant')
+    || messages[0]!
 }
 
 function messageSteps(message: ChatMessage): NonNullable<ChatMessage['steps']> {
@@ -4117,14 +4120,20 @@ function desktopCommands(): DesktopCommands {
       if (error) throw new Error(error)
     },
     saveDocumentAs: async (filePath) => {
+      const value = String(filePath)
+      const attachment = isAttachmentPath(value)
       const workspace = activeDocumentWorkspace()
-      const resolved = await resolveDocumentFile(workspace.path, String(filePath))
+      const resolved = attachment ? value : await resolveDocumentFile(workspace.path, value)
       const result = await dialog.showSaveDialog(window!, {
         title: '另存为',
         buttonLabel: '保存',
         defaultPath: path.join(app.getPath('downloads'), path.basename(resolved)),
       })
       if (result.canceled || !result.filePath) return null
+      if (attachment) {
+        await copyFile(resolved, result.filePath)
+        return result.filePath
+      }
       return copyWorkspaceDocument(workspace.path, resolved, result.filePath)
     },
     readDocumentContent: (filePath) => readWorkspaceDocumentContent(activeDocumentWorkspace().path, String(filePath)),
@@ -4210,6 +4219,38 @@ async function createWorkspace(name: string): Promise<Workspace> {
   return workspace
 }
 
+async function publishConversationArtifact(conversationId: string, sourcePath: string): Promise<unknown> {
+  await conversationPersistence.hydrate()
+  const data = store.getCurrent()
+  const conversation = [...data.conversations, ...data.subagents].find((item) => item.id === conversationId)
+  if (!conversation) throw new Error('发布目标会话不存在或已关闭。')
+  const workspace = workspaceForConversation(conversation)
+  if (workspace.available === false) throw new Error('发布目标会话的项目目录不存在。')
+  const attachment = await publishImageAttachment(workspace.path, sourcePath)
+  const now = new Date().toISOString()
+  const message: ChatMessage = {
+    id: crypto.randomUUID(),
+    role: 'assistant',
+    text: `已发布图片附件：${attachment.name}`,
+    createdAt: now,
+    status: 'completed',
+    tools: [],
+    attachments: [attachment],
+  }
+  conversation.messages.push(message)
+  conversation.updatedAt = now
+  try {
+    await conversationPersistence.save(conversation)
+  } catch (error) {
+    conversation.messages = conversation.messages.filter((item) => item.id !== message.id)
+    await unlink(attachment.path).catch(() => undefined)
+    throw error
+  }
+  await store.save()
+  await broadcast()
+  return { conversationId, messageId: message.id, attachment }
+}
+
 async function setupAutomation(): Promise<void> {
   await automationBridge?.stop()
   automationBridge = null
@@ -4225,7 +4266,7 @@ async function setupAutomation(): Promise<void> {
     const conversation = [...data.conversations, ...data.subagents].find((item) => item.id === conversationId)
     if (!conversation) throw new Error('浏览器所属会话已不存在。')
     return browsers.get({ workspaceId: conversation.workspaceId, conversationId })
-  }, desktopDriver)
+  }, desktopDriver, publishConversationArtifact)
   automationBridge = new AutomationBridge(automationService, async (conversationId) => automationProcesses.has(conversationId))
   try {
     await automationBridge.start()
