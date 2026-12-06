@@ -112,7 +112,11 @@ export function AgentImportSettings() {
           setActive(key as AgentImportSource)
           setSelectionOpen(false)
         }}
-        items={sources.map((source) => ({ key: source.key, label: source.label }))}
+        items={sources.map((source) => ({
+          key: source.key,
+          label: source.label,
+          disabled: source.key !== active && (importing || resetting),
+        }))}
       />
       <div className="source-detail">
         <span>{ui("可选择工作区、会话与能力资源；未映射的资源不会显示为可导入。")}</span>
@@ -149,7 +153,7 @@ export function AgentImportSettings() {
           )}
         </>
       )}
-      {progress && <Progress percent={codexImportPercent(progress)} status="active" />}
+      {importing && progress && <Progress percent={codexImportPercent(progress)} status="active" />}
       {result && (
         <Alert
           type={result.failed ? 'warning' : 'success'}

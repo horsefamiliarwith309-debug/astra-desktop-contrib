@@ -10,8 +10,6 @@ import type { AgentImportSource, ChatMessage, CodexDetection, CodexImportOptions
 import { isAllowedWorkspacePath } from './workspace-policy'
 import { emptyAgentResources, publicResourceItems, readPiResources, readQoderResources, readWorkBuddyResources, writeAgentResourceSnapshot, type AgentResourceInventory } from './agent-resources'
 
-export const AGENT_IMPORT_SOURCES: AgentImportSource[] = ['workbuddy', 'pi', 'qoder']
-
 export const AGENT_IMPORT_LABELS: Record<AgentImportSource, string> = {
   workbuddy: 'WorkBuddy',
   pi: 'Pi',

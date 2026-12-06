@@ -1,5 +1,6 @@
 import { ui } from '@shared/ui-language'
 import type { Conversation } from '@shared/types'
+import { isImportedConversationSource } from '@shared/types'
 
 export interface ConversationGroup {
   key: string
@@ -24,7 +25,7 @@ function sorted(items: Conversation[]): Conversation[] {
 }
 
 export function isUnsentConversation(conversation: Conversation): boolean {
-  return conversation.source !== 'codex' && !conversation.scheduledTaskId && !conversation.sideTask
+  return !isImportedConversationSource(conversation.source) && !conversation.scheduledTaskId && !conversation.sideTask
     && !conversation.snapshotReadError && !conversation.checkpoints?.length
     && (conversation.messageCount ?? conversation.snapshotMessageCount ?? conversation.messages.length) === 0
     && conversation.messages.length === 0

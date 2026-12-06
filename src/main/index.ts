@@ -78,7 +78,7 @@ import { ScheduledTaskService } from './scheduled-task-service'
 import { findScheduledConversation } from './scheduled-conversation'
 import { VoiceInputService, openVoicePrivacySettings } from './speech-recognition'
 import { isThemeMode, isThemePreset } from '@shared/appearance'
-import { conversationTargetKey } from '@shared/types'
+import { conversationTargetKey, isAgentImportSource, isImportedConversationSource } from '@shared/types'
 import { conversationModel } from '@shared/conversation-model'
 import { summarizeUsage } from '@shared/usage'
 import type {
@@ -366,7 +366,7 @@ async function snapshot(publish = false): Promise<DesktopSnapshot> {
     models,
     workspaces: orderWorkspaces(data.workspaces),
     conversations: snapshotConversations(conversations, activeConversationId),
-    unclaimedConversationCount: auth.session ? data.conversations.filter((item) => !item.moiOwner && item.source !== 'codex').length : 0,
+    unclaimedConversationCount: auth.session ? data.conversations.filter(isUnclaimedAstraHistory).length : 0,
     subagents: snapshotConversations(data.subagents.filter((conversation) => Boolean(conversation.parentId && visibleIds.has(conversation.parentId))), activeConversationId,
       (conversation) => Boolean(activeConversationId && conversation.parentId === activeConversationId)),
     works: data.works.filter((work) => work.moiOwner === moiOwner(auth.session)),
@@ -488,9 +488,16 @@ function moiOwner(session?: MoiSession): string | undefined {
   return session && JSON.stringify([session.environment, session.subject])
 }
 
+function isLocalImportedHistory(conversation: Conversation): boolean {
+  return !conversation.moiOwner && !conversation.runtimeId && isImportedConversationSource(conversation.source)
+}
+
+function isUnclaimedAstraHistory(conversation: Conversation): boolean {
+  return !conversation.moiOwner && conversation.source !== 'codex' && !isLocalImportedHistory(conversation)
+}
+
 function visibleConversation(conversation: Conversation): boolean {
-  if (!conversation.moiOwner && conversation.source === 'codex' && !conversation.runtimeId) return true
-  return conversation.moiOwner === moiOwner(auth.session)
+  return isLocalImportedHistory(conversation) || conversation.moiOwner === moiOwner(auth.session)
 }
 
 async function publishAuth(next: AuthInfo): Promise<AuthInfo> {
@@ -1651,7 +1658,7 @@ async function listAstraHistory(): Promise<AstraHistoryItem[]> {
   const data = await store.load()
   const items: AstraHistoryItem[] = []
   const unclaimed = auth.session ? data.conversations.filter((conversation) => (
-    conversation.source !== 'codex' && !conversation.moiOwner && !conversation.snapshotReadError
+    isUnclaimedAstraHistory(conversation) && !conversation.snapshotReadError
     && !data.deletedConversationIds.includes(conversation.id)
   )) : []
   for (const conversation of unclaimed) {
@@ -1759,6 +1766,11 @@ type AgentMemoryData = {
   conversations: Array<{ id: string; workspaceId: string }>
 }
 
+function checkedAgentImportSource(source: unknown): AgentImportSource {
+  if (!isAgentImportSource(source)) throw new Error('导入数据源无效。')
+  return source
+}
+
 async function readAgentMemoryRecords(source: AgentImportSource): Promise<AgentMemoryRecord[]> {
   try {
     const parsed = JSON.parse(await readFile(path.join(agentImportRoot(source), 'memories.json'), 'utf8')) as { memories?: AgentMemoryRecord[] }
@@ -1799,29 +1811,16 @@ async function importAgentMemoryRecords(source: AgentImportSource, data: AgentMe
       existing = new Set(workspaceMemories().listMemories(workspace.id).map((item) => item.content.trim()))
       existingByWorkspace.set(workspace.id, existing)
     }
-    const content = memory.memory.trim()
+    const content = memory.memory.trim().replace(/\r\n/g, '\n')
     if (existing.has(content)) continue
     workspaceMemories().createMemory(workspace.id, 'decision', content, {
       conversationId: conversation?.id,
       candidate: true,
+      importSource: source,
     })
     existing.add(content)
   }
   return failed
-}
-
-async function removeAgentMemoryRecords(source: AgentImportSource, data: AgentMemoryData): Promise<void> {
-  for (const memory of await readAgentMemoryRecords(source)) {
-    if (typeof memory.memory !== 'string' || !memory.memory.trim()) continue
-    const { conversation, workspace } = agentMemoryTarget(source, data, memory)
-    if (!workspace) continue
-    const content = memory.memory.trim()
-    for (const item of workspaceMemories().listMemories(workspace.id)) {
-      if (item.status !== 'candidate' || item.content.trim() !== content) continue
-      if (conversation && item.sourceConversationId !== conversation.id) continue
-      workspaceMemories().deleteMemory(item.id)
-    }
-  }
 }
 
 async function importAgentData(source: AgentImportSource, options: CodexImportOptions = {}): Promise<CodexImportResult> {
@@ -1847,13 +1846,20 @@ async function importAgentData(source: AgentImportSource, options: CodexImportOp
 
 async function resetAgentData(source: AgentImportSource) {
   const data = await store.load()
-  await removeAgentMemoryRecords(source, data)
-  const removedConversationIds = new Set(data.conversations.filter((conversation) => conversation.source === source).map((conversation) => conversation.id))
+  const removedConversationIds = new Set(data.conversations.filter((conversation) => (
+    conversation.source === source && visibleConversation(conversation)
+  )).map((conversation) => conversation.id))
+  for (const id of removedConversationIds) {
+    if (isConversationBusy(id)) throw new Error('请先停止导入会话中的任务，再清除导入数据。')
+  }
+  workspaceMemories().deleteImportedMemoryCandidates(source)
+  for (const id of removedConversationIds) conversationPersistence.forget(id)
   const removedConversations = removedConversationIds.size
   data.conversations = data.conversations.filter((conversation) => !removedConversationIds.has(conversation.id))
   const removedWorkspaceIds = new Set(data.workspaces.filter((workspace) => (
     workspace.id.startsWith(`${source}:workspace:`)
     && !data.conversations.some((conversation) => conversation.workspaceId === workspace.id)
+    && workspaceMemories().listMemories(workspace.id).length === 0
   )).map((workspace) => workspace.id))
   data.workspaces = data.workspaces.filter((workspace) => !removedWorkspaceIds.has(workspace.id))
   if (data.settings.activeConversationId && removedConversationIds.has(data.settings.activeConversationId)) {
@@ -2612,7 +2618,7 @@ async function startTurn(
     const continuationTask = continuationTaskId ? data.collaborationTasks.find((task) => task.id === continuationTaskId) : undefined
     const origin = collaborationTask ? data.conversations.find((item) => item.id === collaborationTask.originConversationId) : undefined
     const continuationTarget = continuationTask ? data.conversations.find((item) => item.id === continuationTask.targetConversationId) : undefined
-    const codexSeed = conversation.source === 'codex' && !conversation.contextSeeded
+    const importedHistorySeed = isImportedConversationSource(conversation.source) && !conversation.contextSeeded
     const branchSeed = conversation.branchSeed && !conversation.contextSeeded
     const sideTaskParent = conversation.sideTask && conversation.parentId && !conversation.contextSeeded
       ? data.conversations.find((item) => item.id === conversation.parentId)
@@ -2752,10 +2758,10 @@ async function startTurn(
         message.id !== pendingUserMessageId && message.id !== assistantMessage?.id && isAdmittedConversationMessage(message)
       ))
       const priorConversation = { ...conversation, messages: priorMessages }
-      const useRestartHistory = bound.restartedRuntime && priorMessages.length > 0 && !codexSeed && !branchSeed && !sideTaskParent
+      const useRestartHistory = bound.restartedRuntime && priorMessages.length > 0 && !importedHistorySeed && !branchSeed && !sideTaskParent
       historyReseeded ||= useRestartHistory
       const promptWithHistory = () => {
-        if (codexSeed || branchSeed || useRestartHistory) {
+        if (importedHistorySeed || branchSeed || useRestartHistory) {
           const historyPrompt = codexContinuationPrompt(priorConversation, requestText)
           return withReferences(historyPrompt)
         }
@@ -2830,7 +2836,7 @@ async function startTurn(
     baselineTransferred = true
     const runningCheckpoint = conversation.checkpoints?.find((item) => item.id === turnCheckpointId)
     if (runningCheckpoint) runningCheckpoint.runtimeId = conversation.runtimeId
-    if (codexSeed || branchSeed || sideTaskParent || historyReseeded) {
+    if (importedHistorySeed || branchSeed || sideTaskParent || historyReseeded) {
       conversation.contextSeeded = true
     }
     const referenceSeed = Boolean(includedLegacyReferences && conversation.references === includedLegacyReferences)
@@ -2842,7 +2848,7 @@ async function startTurn(
       void interruptForInterjection(conversation)
     }
     void broadcast()
-    if (codexSeed || branchSeed || sideTaskParent || historyReseeded || referenceSeed) {
+    if (importedHistorySeed || branchSeed || sideTaskParent || historyReseeded || referenceSeed) {
       await store.save().catch((error) => console.error('Could not save active turn metadata:', error))
     }
   } catch (error) {
@@ -4131,9 +4137,9 @@ function desktopCommands(): DesktopCommands {
     importCodex: (options) => withCodexImportMutation(() => importCodex(options)),
     resetCodexImport: () => withCodexImportMutation(resetCodexImport),
     detectCodex: async (options) => detectCodexResources((await store.load()).restrictWorkspaces, options?.includeArchived),
-    importAgent: (source, options) => withCodexImportMutation(() => importAgentData(source, options)),
-    resetAgentImport: (source) => withCodexImportMutation(() => resetAgentData(source)),
-    detectAgentImport: async (source, options) => detectAgentSource(source, (await store.load()).restrictWorkspaces, options?.includeArchived),
+    importAgent: (source, options) => withCodexImportMutation(() => importAgentData(checkedAgentImportSource(source), options)),
+    resetAgentImport: (source) => withCodexImportMutation(() => resetAgentData(checkedAgentImportSource(source))),
+    detectAgentImport: async (source, options) => detectAgentSource(checkedAgentImportSource(source), (await store.load()).restrictWorkspaces, options?.includeArchived),
     openCodexImport: async () => {
       await shell.openPath(codexImportRoot())
     },

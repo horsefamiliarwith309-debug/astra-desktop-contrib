@@ -16,6 +16,9 @@ const temporary = await mkdtemp(path.join(os.tmpdir(), 'astra-agent-import-ui-')
 const evidence = path.join(root, 'test-evidence')
 const state = path.join(temporary, 'state')
 const userData = path.join(temporary, 'user-data')
+const moiState = path.join(temporary, 'auth.json')
+const turnLog = path.join(temporary, 'turns.jsonl')
+const deployment = 'https://agent-import.example.test'
 const homes = {
   workbuddy: path.join(temporary, 'workbuddy'),
   pi: path.join(temporary, 'pi-agent'),
@@ -34,6 +37,11 @@ async function writeJson(file, value) {
   await mkdir(path.dirname(file), { recursive: true })
   await writeFile(file, JSON.stringify(value, null, 2), 'utf8')
 }
+
+const signedIn = (subject) => writeJson(moiState, {
+  version: 1, state: 'signed_in', environment: 'agent-import-test',
+  subject, generation: `test-generation-${subject}`, astra_url: deployment,
+})
 
 async function writeSkill(rootPath, name) {
   await mkdir(path.join(rootPath, name), { recursive: true })
@@ -64,6 +72,7 @@ async function createFixtures() {
     CREATE TABLE workspaces (path TEXT);
     CREATE TABLE automations (id TEXT, name TEXT, prompt TEXT, status TEXT, rrule TEXT, schedule_type TEXT, scheduled_at INTEGER, next_run_at INTEGER, cwds TEXT, deleted_at INTEGER, updated_at INTEGER);
     INSERT INTO sessions VALUES ('wb-one', '${workspaces.workbuddy}', 'WorkBuddy 验收会话 with a long bilingual title', NULL, 'wb-model', 1760000000000, 1760000001000, NULL, 0);
+    INSERT INTO sessions VALUES ('wb-metadata', '${workspaces.workbuddy}', 'WorkBuddy 仅元数据会话', NULL, 'wb-model', 1759999999000, 1760000000000, NULL, 0);
     INSERT INTO workspaces VALUES ('${workspaces.workbuddy}');
     INSERT INTO automations VALUES ('wb-auto', 'WB automation', 'run wb', 'ENABLED', 'FREQ=DAILY', NULL, NULL, NULL, '[]', NULL, 0);
   `)
@@ -126,6 +135,7 @@ const address = portServer.address()
 assert(address && typeof address === 'object')
 const port = address.port
 await new Promise((resolve) => portServer.close(resolve))
+await signedIn('account-a')
 const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
   cwd: root,
   env: {
@@ -133,12 +143,16 @@ const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-d
     CODEX_HOME: path.join(temporary, 'codex-home'),
     ASTRA_DESKTOP_BIN: path.join(root, 'tests', 'fixtures', 'fake-astra.mjs'),
     ASTRA_LOCAL_STATE_ROOT: state,
+    ASTRA_CLI_CREDENTIALS_DIR: path.join(temporary, 'credentials'),
+    MOI_AUTH_DIR: path.join(temporary, 'moi'),
+    ASTRA_FAKE_MOI_STATE: moiState,
+    ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
     ASTRA_WORKBUDDY_HOME: homes.workbuddy,
     ASTRA_PI_HOME: homes.pi,
     ASTRA_QODER_HOME: homes.qoder,
     ASTRA_PI_GLOBAL_SKILLS_HOME: path.join(temporary, 'pi-global-skills'),
     ASTRA_QODER_SKILLS_HOME: path.join(temporary, 'qoder-global-skills'),
-    ASTRA_FAKE_TURN_LOG: path.join(temporary, 'turns.jsonl'),
+    ASTRA_FAKE_TURN_LOG: turnLog,
   },
   stdio: 'ignore',
 })
@@ -187,7 +201,7 @@ try {
   const waitFor = async (expression, timeout = 30_000) => {
     const deadline = Date.now() + timeout
     while (Date.now() < deadline) {
-      if (await evaluate(`Boolean(${expression})`)) return
+      if (await evaluate(`Promise.resolve((${expression})).then(Boolean)`)) return
       await new Promise((resolve) => setTimeout(resolve, 200))
     }
     throw new Error(`Timed out waiting for ${expression}`)
@@ -218,13 +232,17 @@ try {
     assert(layout.documentWidth <= layout.viewport, `Unexpected horizontal overflow: ${JSON.stringify(layout)}`)
     return layout
   }
+  const showAgentSection = () => evaluate(`document.querySelector('.agent-import-settings').scrollIntoView({ block: 'start' })`)
 
   await send('Runtime.enable')
   await send('Page.enable')
   await waitFor('Boolean(document.querySelector(".desktop-shell"))')
+  await waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.auth.signedIn)')
   await evaluate('window.astraDesktop.dismissFileAccessGuide()')
   await openAppNavigation(evaluate, waitFor, '数据导入')
-  await waitFor('Boolean(document.querySelector(".agent-import-settings"))')
+  await waitFor('document.querySelector(".import-scroll .agent-import-settings")')
+  assert(await evaluate('Boolean(document.querySelector(".import-scroll .codex-source-card"))'))
+  await showAgentSection()
   await waitFor('document.body.innerText.includes("未检测到可用的 WorkBuddy 数据源")')
   await screenshot('agent-import-empty-1440', 1440, 900)
   await writeFile(path.join(homes.workbuddy, 'workbuddy.db'), 'not a sqlite database', 'utf8')
@@ -259,6 +277,16 @@ try {
     const prefix = source === 'workbuddy' ? 'wb' : source
     if (narrow) await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
     else await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+    if (narrow) {
+      assert(await evaluate(`(() => {
+        const codex = document.querySelector('.import-scroll .codex-source-card');
+        const button = codex.querySelector('button');
+        button.scrollIntoView({ block: 'center' });
+        const rect = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      })()`), 'Codex import remains reachable in the narrow layout')
+    }
+    await showAgentSection()
     await clickText('.agent-import-settings .ant-tabs-tab', label)
     await waitFor(`(() => [...document.querySelectorAll('.agent-import-settings button')].some((button) => button.textContent.includes('选择导入内容')))()`)
     await clickText('.agent-import-settings button', '选择导入内容')
@@ -290,6 +318,7 @@ try {
     const resultText = await evaluate('document.querySelector(".agent-import-settings").innerText')
     assert(!resultText.includes('有失败项'), `${label} import reported failures: ${resultText}`)
     assert(resultText.includes('失败 0'), `${label} result did not report zero failures: ${resultText}`)
+    await showAgentSection()
     if (narrow) await screenshot(`agent-import-${source}-result-390`, 390, 844)
     else await screenshot(`agent-import-${source}-result-1440`, 1440, 900)
     await assertNoOverflow()
@@ -315,6 +344,47 @@ try {
       assert(memories.some((memory) => memory.content.includes('UI memory')))
     }
 
+    if (source === 'workbuddy') {
+      const memoryDb = new DatabaseSync(path.join(userData, 'workspace-context.sqlite'))
+      try {
+        memoryDb.prepare(`
+          INSERT INTO workspace_memories (id, workspace_id, kind, content, status, created_at, updated_at)
+          VALUES ('unrelated-local-memory', ?, 'decision', 'WorkBuddy UI memory', 'candidate', '0', '0')
+        `).run(workspaceId)
+      } finally {
+        memoryDb.close()
+      }
+      const reimport = await evaluate(`window.astraDesktop.importAgent('workbuddy', {
+        selectedConversationIds: ['wb-metadata'], includeWorkspaces: false,
+        resources: { skills: false, mcpServers: false, memories: false, automations: false, plugins: false },
+      })`)
+      assert.equal(reimport.metadataOnlyConversations, 1)
+      const metadata = await evaluate(`window.astraDesktop.getSnapshot().then((snapshot) =>
+        snapshot.conversations.find((conversation) => conversation.title === 'WorkBuddy 仅元数据会话'))`)
+      assert(metadata)
+      await waitFor(`document.querySelector('[data-conversation-id="${metadata.id}"]')`)
+      await screenshot('agent-import-metadata-sidebar-1440', 1440, 900)
+    }
+    if (source === 'pi') {
+      const target = { workspaceId, conversationId: conversations[0].id }
+      const resumed = await evaluate(`window.astraDesktop.sendMessage('Continue the imported Pi history', [], ${JSON.stringify(target)}, 'queue')`)
+      assert.equal(resumed.ok, true)
+      await waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => {
+        const current = snapshot.conversations.find((conversation) => conversation.id === ${JSON.stringify(target.conversationId)});
+        return current?.moiOwner && current.runtimeId && !snapshot.runningConversationIds.includes(current.id);
+      })`)
+      const turns = (await readFile(turnLog, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
+      const resumedTurn = turns.find((turn) => turn.text.includes('Continue the imported Pi history'))
+      assert.match(resumedTurn?.threadId || '', /^fake-thread-/)
+      assert.match(resumedTurn?.text || '', /Pi UI question[\s\S]*Pi UI answer/)
+      await signedIn('account-b')
+      await evaluate('window.astraDesktop.refreshAuth()')
+      assert(!(await evaluate('window.astraDesktop.getSnapshot()')).conversations.some((conversation) => conversation.id === target.conversationId))
+      await signedIn('account-a')
+      await evaluate('window.astraDesktop.refreshAuth()')
+      assert((await evaluate('window.astraDesktop.getSnapshot()')).conversations.some((conversation) => conversation.id === target.conversationId))
+    }
+
     await clickText('.agent-import-settings button', `清除已导入的 ${label} 数据`)
     await waitFor(`document.body.innerText.includes("清除已导入的 ${label} 数据？")`)
     if (source === 'workbuddy') await screenshot('agent-import-reset-confirm-1440', 1440, 900)
@@ -322,7 +392,14 @@ try {
     await waitFor(`document.querySelector(".agent-import-settings")?.innerText.includes("已清除")`)
     const resetSnapshot = await evaluate('window.astraDesktop.getSnapshot()')
     assert.equal(resetSnapshot.conversations.filter((conversation) => conversation.source === source).length, 0)
-    assert.equal(resetSnapshot.workspaces.filter((workspace) => workspace.id.startsWith(`${source}:workspace:`)).length, 0)
+    assert.equal(resetSnapshot.workspaces.filter((workspace) => workspace.id.startsWith(`${source}:workspace:`)).length, source === 'workbuddy' ? 1 : 0)
+    const memoryDb = new DatabaseSync(path.join(userData, 'workspace-context.sqlite'), { readOnly: true })
+    try {
+      const remainingMemories = memoryDb.prepare('SELECT id FROM workspace_memories WHERE workspace_id = ?').all(workspaceId)
+      assert.deepEqual(remainingMemories.map((memory) => memory.id), source === 'workbuddy' ? ['unrelated-local-memory'] : [])
+    } finally {
+      memoryDb.close()
+    }
     const resetMcp = JSON.parse(await readFile(path.join(state, 'mcp.json'), 'utf8'))
     assert.equal(resetMcp.mcpServers[`${prefix}-mcp`], undefined)
     assert.equal(await hashTree(homes[source]), beforeHashes[source])

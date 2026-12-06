@@ -1,4 +1,5 @@
 import type { ChatMessage, Conversation, DesktopSnapshot } from '@shared/types'
+import { isAgentImportSource, isImportedConversationSource } from '@shared/types'
 import { isAdmittedConversationMessage } from './interjection'
 
 const MAX_HISTORY_CHARS = 48_000
@@ -66,7 +67,7 @@ export function findEmptyConversation(
 ): Conversation | undefined {
   return conversations.find((conversation) => (
     conversation.workspaceId === workspaceId
-    && conversation.source !== 'codex'
+    && !isImportedConversationSource(conversation.source)
     && !conversation.scheduledTaskId
     && !conversation.delegatedByConversationId
     && !conversation.archivedAt
@@ -77,7 +78,7 @@ export function findEmptyConversation(
     && conversation.id === activeConversationId
   )) || conversations.find((conversation) => (
     conversation.workspaceId === workspaceId
-    && conversation.source !== 'codex'
+    && !isImportedConversationSource(conversation.source)
     && !conversation.scheduledTaskId
     && !conversation.delegatedByConversationId
     && !conversation.archivedAt
@@ -101,6 +102,7 @@ export function normalizeEmptyConversations(
   }
   const normalized = conversations.filter((conversation) => (
     conversation.messages.length > 0
+    || isAgentImportSource(conversation.source)
     || Boolean(conversation.snapshotReadError)
     || Boolean(conversation.scheduledRunId)
     || Boolean(conversation.delegatedByConversationId)

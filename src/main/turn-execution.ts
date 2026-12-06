@@ -1,4 +1,5 @@
 import type { Conversation, ConversationModelSelection, DesktopSnapshot, PermissionMode, ScheduledTask } from '@shared/types'
+import { isImportedConversationSource } from '@shared/types'
 import type { AstraProcess } from './astra-process'
 import { canRestartUnrestorableThread } from './conversation-context'
 
@@ -9,7 +10,7 @@ export async function bindConversationThread(
   freshRuntime: boolean,
 ): Promise<{ threadId: string; created: boolean; restartedRuntime: boolean }> {
   if (freshRuntime || (!conversation.runtimeId
-    && (conversation.source === 'codex' || conversation.delegatedByConversationId || (conversation.branchSeed && !conversation.contextSeeded)))) {
+    && (isImportedConversationSource(conversation.source) || conversation.delegatedByConversationId || (conversation.branchSeed && !conversation.contextSeeded)))) {
     return { threadId: await startThread(), created: true, restartedRuntime: false }
   }
   const threadId = conversation.runtimeId || conversation.id

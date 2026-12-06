@@ -1616,6 +1616,8 @@
   "请使用已安装的 Astra Desktop 应用检查和安装更新。": "Utilice la aplicación Astra Desktop instalada para comprobar e instalar actualizaciones.",
   "请先为当前会话调用 desktop_activate。": "Por favor, llame primero al período de sesiones en curso.",
   "请先停止 Codex 导入会话中的任务，再清除导入数据。": "Por favor, detenga la sesión de importación de COdex y luego despeje los datos importados.",
+  "导入数据源无效。": "El origen de importación no es válido.",
+  "请先停止导入会话中的任务，再清除导入数据。": "Detén las tareas de las conversaciones importadas antes de borrar la importación.",
   "请先停止当前任务，再从检查点创建分支。": "Por favor, detenga la tarea actual y cree ramas del puesto de control.",
   "请先停止当前任务，再从检查点继续。": "Por favor, detenga la tarea actual y continúe desde el puesto de control.",
   "请先停止当前任务，再保存检查点。": "Por favor, detenga la tarea actual y guarde el puesto de control.",

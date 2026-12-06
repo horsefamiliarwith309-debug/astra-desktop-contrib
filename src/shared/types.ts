@@ -215,8 +215,17 @@ export type BrowserBounds = {
   height: number
 }
 
-export type AgentImportSource = 'workbuddy' | 'pi' | 'qoder'
+export const AGENT_IMPORT_SOURCES = ['workbuddy', 'pi', 'qoder'] as const
+export type AgentImportSource = (typeof AGENT_IMPORT_SOURCES)[number]
 export type ConversationSource = 'astra' | 'codex' | AgentImportSource
+
+export function isAgentImportSource(source: unknown): source is AgentImportSource {
+  return AGENT_IMPORT_SOURCES.some((candidate) => candidate === source)
+}
+
+export function isImportedConversationSource(source: ConversationSource | undefined): boolean {
+  return source === 'codex' || isAgentImportSource(source)
+}
 
 export const WORKSPACE_MEMORY_KINDS = ['preference', 'convention', 'verification', 'decision'] as const
 export type WorkspaceMemoryKind = (typeof WORKSPACE_MEMORY_KINDS)[number]
