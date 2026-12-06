@@ -13,23 +13,50 @@ export interface AstraJournal {
   sourcePath: string
 }
 
+type RunUsage = {
+  prompt: number
+  cacheRead: number
+  cacheCreation: number
+  completion: number
+}
+
 export function extendConversationFromJournal(conversation: Conversation, journal: AstraJournal): boolean {
   const existing = conversation.messages.filter((message) => (
     message.role !== 'system' && message.status !== 'queued' && message.status !== 'streaming'
   ))
-  if (existing.length >= journal.messages.length || !existing.every((message, index) => (
+  if (existing.length > journal.messages.length || !existing.every((message, index) => (
     message.role === journal.messages[index].role && message.text === journal.messages[index].text
   ))) return false
 
   const additions = journal.messages.slice(existing.length)
   const localIds = new Set(conversation.messages.map((message) => message.id))
   if (additions.some((message) => localIds.has(message.id))) return false
+
+  let changed = false
+  for (let index = 0; index < existing.length; index += 1) {
+    const local = existing[index]
+    const recovered = journal.messages[index]
+    if (local.role !== 'assistant') continue
+    if (recovered.usage) {
+      if (local.usage?.input === recovered.usage.input && local.usage.output === recovered.usage.output) continue
+      local.usage = { ...recovered.usage }
+      changed = true
+    } else if (local.usage) {
+      delete local.usage
+      changed = true
+    }
+  }
+
   // Keep the local messages, including checkpoint anchors and drafts, intact.
   let insertAt = conversation.messages.length
   while (conversation.messages[insertAt - 1]?.status === 'queued') insertAt -= 1
   conversation.messages.splice(insertAt, 0, ...additions)
-  if (journal.updatedAt > conversation.updatedAt) conversation.updatedAt = journal.updatedAt
-  return true
+  if (additions.length > 0) changed = true
+  if (journal.updatedAt > conversation.updatedAt) {
+    conversation.updatedAt = journal.updatedAt
+    changed = true
+  }
+  return changed
 }
 
 export function astraSessionsRoot(): string {
@@ -116,6 +143,7 @@ export async function readAstraJournal(
   const id = path.basename(filePath, '.jsonl')
   const messages: ChatMessage[] = []
   const usageByTurn = new Map<number, { input: number; output: number }>()
+  const previousUsageByRun = new Map<string, RunUsage>()
   let createdAt = new Date(0).toISOString()
   let updatedAt = createdAt
   let title = `Astra ${id.slice(0, 8)}`
@@ -149,11 +177,14 @@ export async function readAstraJournal(
       const turn = numberValue(event.turn)
       const metadata = record(event.metadata)
       const runtime = record(metadata?.runtime_feedback)
-      const usage = record(runtime?.run_usage)
-      if (turn !== null && usage) {
+      const snapshot = runUsageSnapshot(runtime?.run_usage)
+      if (turn !== null && snapshot) {
+        const runId = stringValue(record(runtime?.identity)?.run_id) || 'legacy'
+        const delta = runUsageDelta(snapshot, previousUsageByRun.get(runId))
+        previousUsageByRun.set(runId, snapshot)
         const current = usageByTurn.get(turn) || { input: 0, output: 0 }
-        current.input += numberValue(usage.prompt) ?? 0
-        current.output += numberValue(usage.completion) ?? 0
+        current.input += delta.prompt + delta.cacheRead + delta.cacheCreation
+        current.output += delta.completion
         usageByTurn.set(turn, current)
       }
       continue
@@ -211,6 +242,35 @@ export async function readAstraJournal(
 
 function message(id: string, role: 'user' | 'assistant', text: string, createdAt: string, model?: string): ChatMessage {
   return { id, role, text, createdAt, status: 'completed', tools: [], ...(model ? { model } : {}) }
+}
+
+function runUsageSnapshot(value: unknown): RunUsage | null {
+  const usage = record(value)
+  if (!usage) return null
+  const prompt = numberValue(usage.prompt)
+  const completion = numberValue(usage.completion)
+  const cacheRead = numberValue(usage.cache_read)
+  const cacheCreation = numberValue(usage.cache_creation)
+  if (prompt === null || completion === null || prompt < 0 || completion < 0) return null
+  if ((usage.cache_read !== undefined && cacheRead === null) || (cacheRead ?? 0) < 0) return null
+  if ((usage.cache_creation !== undefined && cacheCreation === null) || (cacheCreation ?? 0) < 0) return null
+  return { prompt, completion, cacheRead: cacheRead ?? 0, cacheCreation: cacheCreation ?? 0 }
+}
+
+function runUsageDelta(current: RunUsage, previous?: RunUsage): RunUsage {
+  if (!previous) return current
+  if (
+    current.prompt < previous.prompt
+    || current.cacheRead < previous.cacheRead
+    || current.cacheCreation < previous.cacheCreation
+    || current.completion < previous.completion
+  ) return current
+  return {
+    prompt: current.prompt - previous.prompt,
+    cacheRead: current.cacheRead - previous.cacheRead,
+    cacheCreation: current.cacheCreation - previous.cacheCreation,
+    completion: current.completion - previous.completion,
+  }
 }
 
 function toolDescription(raw: string | null): string {

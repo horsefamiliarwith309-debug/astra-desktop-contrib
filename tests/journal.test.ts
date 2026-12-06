@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { isAstraJournalPath, listAstraJournals, readAstraJournal, resolveAstraJournalSelection } from '../src/main/journal'
+import type { Conversation } from '../src/shared/types'
+import { summarizeUsage } from '../src/shared/usage'
+import { extendConversationFromJournal, isAstraJournalPath, listAstraJournals, readAstraJournal, resolveAstraJournalSelection, type AstraJournal } from '../src/main/journal'
 
 describe('Astra journal import', () => {
   it('reads turns, tools and usage directly from local JSONL', async () => {
@@ -25,11 +27,102 @@ describe('Astra journal import', () => {
       expect(journal?.title).toBe('Run pwd')
       expect(journal?.messages).toHaveLength(2)
       expect(journal?.messages[1].tools[0]).toMatchObject({ id: 'tool-1', name: 'bash', status: 'completed', durationMs: 12 })
-      expect(journal?.messages[1].usage).toEqual({ input: 100, output: 20 })
+      expect(journal?.messages[1].usage).toEqual({ input: 130, output: 20 })
       expect(journal?.messages[1].model).toBe('deepseek-v4.1-flash')
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
+  })
+
+  it('uses cached input and deltas from cumulative run usage', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'astra-desktop-journal-usage-'))
+    const filePath = path.join(directory, 'session-usage.jsonl')
+    let sequence = 0
+    const timestamp = () => new Date(Date.UTC(2026, 10, 26, 7, 0, sequence++)).toISOString()
+    const feedback = (runId: string, turn: number, usage: Record<string, number>) => JSON.stringify({
+      type: 'pipeline_feedback', ts: timestamp(), turn,
+      metadata: { runtime_feedback: { identity: { run_id: runId }, run_usage: usage } },
+    })
+    const turn = (index: number, output: string) => JSON.stringify({
+      type: 'turn', ts: timestamp(), turn: index, assistant_output: output, tool_calls: [],
+    })
+    try {
+      await writeFile(filePath, [
+        JSON.stringify({ type: 'session_start', ts: timestamp(), session_id: 'session-usage' }),
+        feedback('run-1', 1, { prompt: 100, cache_read: 30, cache_creation: 4, completion: 20 }),
+        feedback('run-1', 1, { prompt: 125, cache_read: 35, cache_creation: 5, completion: 25 }),
+        turn(1, 'first'),
+        feedback('run-1', 2, { prompt: 150, cache_read: 40, cache_creation: 7, completion: 30 }),
+        turn(2, 'second'),
+        feedback('run-2', 3, { prompt: 0, cache_read: 80, cache_creation: 2, completion: 3 }),
+        turn(3, 'third'),
+        feedback('run-2', 4, { prompt: 10, cache_read: 90, cache_creation: 4, completion: 8 }),
+        turn(4, 'fourth'),
+        feedback('run-3', 5, { cache_read: 50 }),
+        turn(5, 'missing usage'),
+      ].join('\n'))
+
+      const journal = await readAstraJournal(filePath)
+      expect(journal).not.toBeNull()
+      if (!journal) return
+      expect(journal.messages.map((message) => message.usage)).toEqual([
+        { input: 165, output: 25 },
+        { input: 32, output: 5 },
+        { input: 82, output: 3 },
+        { input: 22, output: 5 },
+        undefined,
+      ])
+
+      const conversation: Conversation = {
+        id: journal.id,
+        workspaceId: 'workspace',
+        title: journal.title,
+        model: journal.model,
+        messages: journal.messages,
+        createdAt: journal.createdAt,
+        updatedAt: journal.updatedAt,
+        source: 'astra',
+      }
+      const summary = summarizeUsage([conversation], { range: 'all', now: new Date('2026-11-26T08:00:00Z') })
+      expect(summary.totals).toEqual({ input: 301, output: 38, total: 339 })
+      expect(summary.recordCount).toBe(4)
+      expect(summary.assistantCount).toBe(5)
+      expect(summary.models[0]).toMatchObject({ input: 301, output: 38, total: 339 })
+      expect(summary.conversations[0]).toMatchObject({ input: 301, output: 38, total: 339 })
+      expect(summary.days.find((day) => day.date === '2026-11-26')).toMatchObject({ input: 301, output: 38, total: 339 })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('repairs persisted usage when refreshing an existing journal conversation', () => {
+    const timestamp = '2026-11-26T07:00:00.000Z'
+    const conversation: Conversation = {
+      id: 'session-usage', workspaceId: 'workspace', title: 'local', model: 'test',
+      createdAt: timestamp, updatedAt: timestamp, source: 'astra',
+      messages: [
+        { id: 'local-user', role: 'user', text: 'question', createdAt: timestamp, status: 'completed', tools: [] },
+        { id: 'local-assistant', role: 'assistant', text: 'answer', createdAt: timestamp, status: 'completed', tools: [], detail: 'keep local detail', usage: { input: 0, output: 20 } },
+      ],
+    }
+    const journal: AstraJournal = {
+      id: conversation.id, title: conversation.title, model: conversation.model,
+      createdAt: timestamp, updatedAt: timestamp, sourcePath: '/source/session-usage.jsonl',
+      messages: [
+        { id: 'journal-user', role: 'user', text: 'question', createdAt: timestamp, status: 'completed', tools: [] },
+        { id: 'journal-assistant', role: 'assistant', text: 'answer', createdAt: timestamp, status: 'completed', tools: [], usage: { input: 130, output: 20 } },
+      ],
+    }
+
+    expect(extendConversationFromJournal(conversation, journal)).toBe(true)
+    expect(conversation.messages[1]).toMatchObject({
+      id: 'local-assistant', detail: 'keep local detail', usage: { input: 130, output: 20 },
+    })
+    expect(extendConversationFromJournal(conversation, journal)).toBe(false)
+
+    journal.messages[1] = { ...journal.messages[1], usage: undefined }
+    expect(extendConversationFromJournal(conversation, journal)).toBe(true)
+    expect(conversation.messages[1].usage).toBeUndefined()
   })
 
   it('lists only direct session journals, not nested runtime artifacts', async () => {
