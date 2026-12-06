@@ -1,7 +1,48 @@
 import type { ChatMessage, RunStep, RunStepKind, ToolStatus } from '@shared/types'
 
 const MAX_DETAIL_CHARS = 2000
+const MAX_STEP_TITLE_CHARS = 72
 const anonymousCompletions = new WeakMap<ChatMessage, Map<string, number>>()
+
+function compactStepTitle(value: string): string {
+  const compact = value.trim().replace(/\s+/g, ' ')
+  if (compact.length <= MAX_STEP_TITLE_CHARS) return compact
+  return `${compact.slice(0, MAX_STEP_TITLE_CHARS - 1)}…`
+}
+
+export function commandStepTitle(command: string, purpose = ''): string {
+  const normalizedCommand = command.trim().replace(/\s+/g, ' ')
+  const explicitPurpose = purpose.trim().replace(/\s+/g, ' ')
+  if (explicitPurpose && explicitPurpose !== normalizedCommand) return compactStepTitle(explicitPurpose)
+  if (!normalizedCommand) return '执行终端命令'
+
+  if (/\bscripts\/check-worktree\.sh\b/.test(normalizedCommand)) return '运行项目检查：check-worktree.sh'
+  if (/\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?typecheck\b|\btsc\b|\bcargo\s+check\b/i.test(normalizedCommand)) return '检查代码类型'
+  if (/\b(?:lint|clippy|eslint)\b/i.test(normalizedCommand)) return '检查代码规范'
+  if (/\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?test\b|\b(?:vitest|jest|pytest)\b|\bcargo\s+test\b|\bgo\s+test\b/i.test(normalizedCommand)) {
+    const packageTest = /(?:^|\s)((?:pnpm|npm|yarn|bun)\s+(?:run\s+)?test)(?:\s|$)/i.exec(normalizedCommand)?.[1]
+    return `运行测试${packageTest ? `：${packageTest}` : ''}`
+  }
+  if (/\b(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?(?:build|dist|pack)\b|\b(?:cargo|go)\s+build\b|\bmake\b/i.test(normalizedCommand)) return '构建项目'
+  if (/\b(?:pnpm|npm|yarn|bun)\s+(?:install|ci)\b/i.test(normalizedCommand)) return '安装项目依赖'
+  if (/(?:^|\s)git\s+status\b/.test(normalizedCommand)) return '检查 Git 工作区状态'
+  if (/(?:^|\s)git\s+diff\b/.test(normalizedCommand)) return '查看代码变更'
+  if (/(?:^|\s)git\s+log\b/.test(normalizedCommand)) return '查看提交记录'
+  if (/(?:^|\s)git\s+commit\b/.test(normalizedCommand)) return '提交代码修改'
+  if (/(?:^|\s)git\s+push\b/.test(normalizedCommand)) return '推送代码到远程'
+  if (/(?:^|\s)git\s+(?:fetch|pull)\b/.test(normalizedCommand)) return '获取远程更新'
+  if (/(?:^|\s)gh\s+issue\s+create\b/.test(normalizedCommand)) return '创建 GitHub Issue'
+  if (/(?:^|\s)gh\s+pr\s+create\b/.test(normalizedCommand)) return '创建 GitHub PR'
+  if (/(?:^|\s)(?:rg|grep|find)\b/.test(normalizedCommand)) return '搜索项目内容'
+  if (/(?:^|\s)(?:cat|sed|head|tail)\b/.test(normalizedCommand)) return '查看文件内容'
+  if (/(?:^|\s)(?:ls|pwd)\b/.test(normalizedCommand)) return '查看工作区目录'
+  if (/(?:^|\s)node\b/.test(normalizedCommand)) return '运行 Node.js 脚本'
+  if (/(?:^|\s)python(?:3)?\b/.test(normalizedCommand)) return '运行 Python 脚本'
+  if (/(?:^|\s)swift\b/.test(normalizedCommand)) return '运行 Swift 代码'
+
+  const executable = normalizedCommand.split(' ')[0]?.split('/').pop()
+  return compactStepTitle(`执行 ${executable || '终端'} 命令`)
+}
 
 export function stepDefinitionForTool(name: string): { kind: RunStepKind; title: string } {
   const normalized = name.toLowerCase()
@@ -35,14 +76,18 @@ export function startToolStep(
   description: string,
   now: string,
   id: string,
+  command?: string,
 ): RunStep {
   closePresentationSteps(steps, now)
   const definition = stepDefinitionForTool(name)
+  const detail = command && description.trim() && description.trim() !== command.trim()
+    ? `${description.trim()}\n${command}`
+    : description || command || ''
   const step: RunStep = {
     id,
     kind: definition.kind,
-    title: definition.title,
-    detail: description.slice(0, MAX_DETAIL_CHARS),
+    title: definition.kind === 'command' ? commandStepTitle(command ?? description, command !== undefined ? description : '') : definition.title,
+    detail: detail.slice(0, MAX_DETAIL_CHARS),
     status: 'running',
     startedAt: now,
     toolName: name,

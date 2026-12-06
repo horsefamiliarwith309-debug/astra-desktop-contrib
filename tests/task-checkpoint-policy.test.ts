@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RunStep, RunStepKind } from '@shared/types'
-import { shouldCreateStepCheckpoint } from '../src/main/task-checkpoint-policy'
+import { shouldCreateStepCheckpoint, stepCheckpointLabel } from '../src/main/task-checkpoint-policy'
 
 function step(kind: RunStepKind, id: string, detail = ''): RunStep {
   return { id, kind, title: kind, detail, status: 'completed', startedAt: '2026-12-04T00:00:00Z', completedAt: '2026-12-04T00:00:01Z' }
@@ -18,10 +18,21 @@ describe('intermediate checkpoint policy', () => {
     expect(shouldCreateStepCheckpoint([step('command', 'verify', 'pnpm test')])).toBe(false)
   })
 
-  it('uses long mixed phases as a fallback', () => {
-    const steps = Array.from({ length: 6 }, (_, index) => step(index % 2 ? 'search' : 'web', `step-${index}`))
+  it('creates a boundary when investigation moves into implementation', () => {
+    const steps = [step('read', 'read'), step('search', 'search'), step('edit', 'edit')]
     expect(shouldCreateStepCheckpoint(steps)).toBe(true)
+  })
+
+  it('does not checkpoint a mixed burst based only on tool count', () => {
+    const steps = Array.from({ length: 6 }, (_, index) => step(index % 2 ? 'search' : 'web', `step-${index}`))
+    expect(shouldCreateStepCheckpoint(steps)).toBe(false)
     expect(shouldCreateStepCheckpoint([])).toBe(false)
+  })
+
+  it('uses the completed phase purpose in the checkpoint label', () => {
+    const verification = { ...step('command', 'verify', 'pnpm test'), title: '运行测试：pnpm test' }
+    expect(stepCheckpointLabel([step('edit', 'edit'), verification])).toBe('阶段完成 · 运行测试：pnpm test')
+    expect(stepCheckpointLabel([])).toBe('阶段完成')
   })
 
   it('checkpoints long read-only investigation after useful progress without checkpointing idle thinking', () => {

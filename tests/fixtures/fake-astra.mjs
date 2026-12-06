@@ -190,7 +190,9 @@ function recordTurn(params) {
   })}\n`)
 }
 function emitToolStep(turnId, name, description, at) {
-  setTimeout(() => send({ jsonrpc: '2.0', method: 'item/started', params: { item: { type: 'dynamicToolCall', name, arguments: { description } } } }), at)
+  const command = name === 'shell' && /^(?:pnpm|npm|yarn|git)\s/.test(description) ? description : ''
+  const input = command ? { command } : { description }
+  setTimeout(() => send({ jsonrpc: '2.0', method: 'item/started', params: { item: { type: 'dynamicToolCall', name, arguments: input } } }), at)
   setTimeout(() => send({ jsonrpc: '2.0', method: 'item/completed', params: { item: { type: 'dynamicToolCall', name, durationMs: 30 } } }), at + 60)
 }
 

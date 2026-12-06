@@ -14,7 +14,7 @@ import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
 import { createTaskWorkspace, releaseTaskWorktree, taskSandbox } from './task-workspace'
 import { interjectionIntent, isAdmittedConversationMessage, settleGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
-import { shouldCreateStepCheckpoint } from './task-checkpoint-policy'
+import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
 import { activeRunRetryPolicy, describeTurnError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
 import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnect } from './turn-reconnect'
@@ -968,7 +968,7 @@ function queueStepCheckpoint(conversation: Conversation, message: ChatMessage, s
       messageSnapshot: snapshot,
       stepId: step.id,
       kind: 'step_completed',
-      label: `阶段完成 · ${step.title}`,
+      label: stepCheckpointLabel(fresh),
       status: 'completed',
       runtimeId: conversation.runtimeId,
     })
@@ -1321,16 +1321,19 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     if (changed || resumedOutput) void broadcast()
     return
   } else if (method === 'item/started') {
-    const item = params.item as { type?: string; name?: string; tool?: string; arguments?: { description?: string }; input?: { description?: string } }
+    const item = params.item as { type?: string; name?: string; tool?: string; arguments?: { description?: string; command?: string }; input?: { description?: string; command?: string } }
     if (item?.type === 'dynamicToolCall') {
       const message = streamingMessage(conversation)
       if (message.role !== 'assistant') return
       const name = item.name || item.tool || 'tool'
-      const description = item.arguments?.description || item.input?.description || ''
+      const input = item.arguments || item.input
+      const description = typeof input?.description === 'string' ? input.description : ''
+      const command = typeof input?.command === 'string' ? input.command : ''
+      const detail = description || command
       const id = crypto.randomUUID()
-      message.tools.push({ id, name, description, status: 'running' })
-      const automationAction = /astra-desktop-automate\s+([a-z_]+)/i.exec(description)?.[1]
-      const step = startToolStep(messageSteps(message), automationAction || name, description, now, id)
+      message.tools.push({ id, name, description: detail, status: 'running' })
+      const automationAction = /astra-desktop-automate\s+([a-z_]+)/i.exec(detail)?.[1]
+      const step = startToolStep(messageSteps(message), automationAction || name, description, now, id, command)
       step.toolName = name
       if (name === 'agent') {
         const controlAction = isSubagentControlAction(description)

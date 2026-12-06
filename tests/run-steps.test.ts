@@ -16,6 +16,38 @@ describe('run steps', () => {
     expect(stepDefinitionForTool('agent')).toEqual({ kind: 'subagent', title: '子智能体' })
   })
 
+  it('describes terminal commands by purpose instead of the tool kind', () => {
+    const steps: RunStep[] = []
+    expect(startToolStep(steps, 'bash', 'pnpm test', startedAt, 'test').title).toBe('运行测试：pnpm test')
+    expect(startToolStep(steps, 'bash', 'git diff -- src/', startedAt, 'diff').title).toBe('查看代码变更')
+    expect(startToolStep(steps, 'bash', './scripts/check-worktree.sh', startedAt, 'check').title).toBe('运行项目检查：check-worktree.sh')
+    expect(steps.every((step) => step.title !== '终端命令')).toBe(true)
+  })
+
+  it('prefers an explicit purpose and keeps the command as detail', () => {
+    const steps: RunStep[] = []
+    const step = startToolStep(steps, 'bash', '运行桌面端测试', startedAt, 'test', 'pnpm test')
+    expect(step.title).toBe('运行桌面端测试')
+    expect(step.detail).toBe('运行桌面端测试\npnpm test')
+  })
+
+  it('preserves a description-only command purpose', () => {
+    const steps: RunStep[] = []
+    const step = startToolStep(steps, 'bash', 'Run local inspection', startedAt, 'inspect', '')
+    expect(step.title).toBe('Run local inspection')
+    expect(step.detail).toBe('Run local inspection')
+  })
+
+  it('keeps titles concise and omits unknown command arguments', () => {
+    const steps: RunStep[] = []
+    const custom = startToolStep(steps, 'bash', 'custom --private-argument value', startedAt, 'custom')
+    expect(custom.title).toBe('执行 custom 命令')
+    expect(custom.title).not.toContain('value')
+    const long = startToolStep(steps, 'bash', `检查${'详细'.repeat(60)}`, startedAt, 'long', 'custom')
+    expect(long.title).toHaveLength(72)
+    expect(long.title.endsWith('…')).toBe(true)
+  })
+
   it('closes the previous running step when a tool starts', () => {
     const steps: RunStep[] = []
     startThinkingStep(steps, startedAt, 'thinking')
