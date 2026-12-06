@@ -1,0 +1,315 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { createServer } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { deflateSync } from 'node:zlib'
+import electron from 'electron'
+
+const appRoot = fileURLToPath(new URL('..', import.meta.url))
+const root = await mkdtemp(path.join(os.tmpdir(), 'astra-artifact-publishing-'))
+const userData = path.join(root, 'user-data')
+const stateRoot = path.join(root, 'local-state')
+const workspace = path.join(root, '工作 区')
+// Test conversations are created through the real Desktop sendMessage path.
+const screenshots = path.join(userData, 'automation', 'screenshots')
+const artifactLog = path.join(root, 'artifacts.jsonl')
+const evidence = path.join(appRoot, 'test-evidence', 'artifact-publishing')
+const unique = `${Date.now()}-${process.pid}`
+const sourceA = path.join(screenshots, `回归 ${unique} A.png`)
+const sourceB = path.join(screenshots, `回归 ${unique} B.png`)
+const outside = path.join(root, 'outside.png')
+const downloaded = path.join(root, path.basename(sourceA))
+const fakeCli = path.join(root, 'fake-artifact-astra.mjs')
+const runner = path.join(root, 'runner')
+
+function crc32(buffer) {
+  let crc = 0xffffffff
+  for (const byte of buffer) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function png(red, green, blue) {
+  const chunk = (type, data) => {
+    const name = Buffer.from(type, 'ascii')
+    const length = Buffer.alloc(4)
+    length.writeUInt32BE(data.length)
+    const checksum = Buffer.alloc(4)
+    checksum.writeUInt32BE(crc32(Buffer.concat([name, data])))
+    return Buffer.concat([length, name, data, checksum])
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(64, 0)
+  header.writeUInt32BE(64, 4)
+  header[8] = 8
+  header[9] = 2
+  const raw = Buffer.alloc(64 * 193)
+  for (let row = 0; row < 64; row += 1) {
+    for (let column = 0; column < 64; column += 1) {
+      const offset = row * 193 + 1 + column * 3
+      raw[offset] = red
+      raw[offset + 1] = green
+      raw[offset + 2] = blue
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+const pixelsA = png(20, 160, 90)
+const pixelsB = png(180, 80, 40)
+await Promise.all([
+  mkdir(runner, { recursive: true }),
+  mkdir(screenshots, { recursive: true }),
+  mkdir(workspace, { recursive: true }),
+  mkdir(evidence, { recursive: true }),
+])
+await Promise.all([
+  copyFile(path.join(appRoot, 'tests', 'fixtures', 'fake-artifact-astra.mjs'), fakeCli),
+  copyFile(path.join(appRoot, 'tests', 'fixtures', 'electron-artifact-loader.mjs'), path.join(runner, 'loader.mjs')),
+  writeFile(path.join(runner, 'package.json'), JSON.stringify({ name: 'astra-artifact-test-runner', private: true, type: 'module', main: 'loader.mjs' })),
+  writeFile(sourceA, pixelsA),
+  writeFile(sourceB, pixelsB),
+  writeFile(outside, pixelsA),
+  writeFile(artifactLog, ''),
+])
+await chmod(fakeCli, 0o755)
+
+await writeFile(path.join(userData, 'workspace.json'), JSON.stringify({
+  workspaces: [{ id: 'workspace', path: workspace, name: 'artifact-workspace', available: true }],
+  conversations: [],
+  collaborationTasks: [],
+  subagents: [],
+  works: [],
+  scheduledTasks: [],
+  scheduledRuns: [],
+  codexImport: null,
+  fileAccessGuideCompleted: true,
+  restrictWorkspaces: false,
+  deletedConversationIds: [],
+  settings: { model: 'test-model', permissionMode: 'prompt', activeWorkspaceId: 'workspace', activeConversationId: null, notificationsEnabled: false },
+}))
+
+const listener = createServer()
+listener.listen(0, '127.0.0.1')
+await once(listener, 'listening')
+const { port } = listener.address()
+await new Promise((resolve) => listener.close(resolve))
+const child = spawn(electron, [runner, `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
+  cwd: appRoot,
+  env: {
+    ...process.env,
+    ASTRA_DESKTOP_BIN: fakeCli,
+    ASTRA_DESKTOP_TEST_APP_ROOT: appRoot,
+    ASTRA_LOCAL_STATE_ROOT: stateRoot,
+    ASTRA_CLI_CREDENTIALS_DIR: path.join(root, 'credentials'),
+    ASTRA_QA_ARTIFACT_LOG: artifactLog,
+    ASTRA_QA_AUTOMATION_WRAPPER: path.join(userData, 'bin', 'astra-desktop-automate'),
+    ASTRA_QA_SAVE_PATH: downloaded,
+    CODEX_HOME: path.join(root, 'codex'),
+    MOI_AUTH_DIR: path.join(root, 'moi'),
+  },
+  stdio: ['ignore', 'ignore', 'pipe'],
+})
+let output = ''
+child.stderr.on('data', (chunk) => { output = `${output}${chunk}`.slice(-12_000) })
+let socket
+
+try {
+  const target = await (async () => {
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline) {
+      try {
+        const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then((response) => response.json())
+        const page = pages.find((item) => item.type === 'page' && item.title === 'Astra Desktop')
+        if (page) return page
+      } catch {}
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    throw new Error(`Timed out waiting for desktop renderer\n${output}`)
+  })()
+  socket = new WebSocket(target.webSocketDebuggerUrl)
+  await once(socket, 'open')
+  let sequence = 0
+  const pending = new Map()
+  socket.addEventListener('message', (event) => {
+    const frame = JSON.parse(String(event.data))
+    const handlers = pending.get(frame.id)
+    if (!handlers) return
+    pending.delete(frame.id)
+    frame.error ? handlers.reject(new Error(JSON.stringify(frame.error))) : handlers.resolve(frame.result)
+  })
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++sequence
+    pending.set(id, { resolve, reject })
+    socket.send(JSON.stringify({ id, method, params }))
+  })
+  const evaluate = async (expression) => {
+    const result = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })
+    if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails))
+    return result.result.value
+  }
+  const waitFor = async (read, description) => {
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline) {
+      const result = typeof read === 'string' ? await evaluate(read) : await read()
+      if (result) return result
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    const logs = existsSync(artifactLog) ? await readFile(artifactLog, 'utf8') : ''
+    assert.fail(`Timed out waiting for ${description}\n${output}\n${logs}`)
+  }
+  const attachments = (id) => evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => {
+    const conversation = snapshot.conversations.find((item) => item.id === ${JSON.stringify(id)});
+    return conversation?.messages.flatMap((message) => message.attachments || []) || [];
+  })`)
+  const messages = (id) => evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => (
+    snapshot.conversations.find((item) => item.id === ${JSON.stringify(id)})?.messages || []
+  ))`)
+  const publish = async (id, sourcePath) => {
+    if (id) await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(id)})`)
+    const result = await evaluate(`window.astraDesktop.sendMessage(${JSON.stringify(`[publish-artifact] ${sourcePath}`)}, [], {
+      workspaceId: 'workspace', conversationId: ${JSON.stringify(id)},
+    }, 'queue').then((value) => ({ value }), (error) => ({ error: String(error) }))`)
+    assert.equal(result.error, undefined, result.error)
+    assert.equal(result.value?.ok, true, JSON.stringify(result))
+    const published = await waitFor(async () => {
+      const lines = (await readFile(artifactLog, 'utf8')).trim().split('\n').filter(Boolean)
+      return lines.map((line) => JSON.parse(line)).find((entry) => entry.sourcePath === sourcePath)
+    }, `${sourcePath} publish result`)
+    assert.equal(published.ok, true, `${JSON.stringify(published)}\n${output}`)
+    const conversationId = published.result.conversationId
+    await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(conversationId)})`)
+    await waitFor(async () => {
+      const reply = (await messages(conversationId)).findLast((message) => message.role === 'assistant' && !message.attachments?.length)
+      return reply?.status === 'completed' && reply.text === '图片已发布。'
+    }, `${sourcePath} assistant reply separate from the attachment`)
+    return conversationId
+  }
+
+  await waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => snapshot.auth.state === 'signed_in')`, 'fake CLI authentication')
+  const conversationA = await publish(null, sourceA)
+  const conversationB = await publish(null, sourceB)
+  await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(conversationA)})`)
+  const attachmentsA = await attachments(conversationA)
+  await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(conversationB)})`)
+  const attachmentsB = await attachments(conversationB)
+  assert.equal(attachmentsA.length, 1)
+  assert.equal(attachmentsB.length, 1)
+  assert.equal(attachmentsA[0].name, path.basename(sourceA))
+  assert.equal(attachmentsB[0].name, path.basename(sourceB))
+  const postedArtifact = (await messages(conversationB)).find((message) => message.attachments?.length)
+  assert.equal(postedArtifact.text, `已发布图片附件：${path.basename(sourceB)}`)
+  assert.notEqual(attachmentsA[0].id, attachmentsB[0].id)
+  assert.equal(await readFile(attachmentsA[0].path, 'base64'), pixelsA.toString('base64'))
+  assert.equal(await readFile(attachmentsB[0].path, 'base64'), pixelsB.toString('base64'))
+
+  await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(conversationA)})`)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await waitFor(`(() => {
+    const image = document.querySelector('.assistant-message .message-image-preview img');
+    return image && image.complete && image.naturalWidth === 64 && image.src.startsWith('astra-attachment:');
+  })()`, 'desktop attachment image decode')
+  const desktopImage = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  await writeFile(path.join(evidence, 'desktop-1440.png'), Buffer.from(desktopImage.data, 'base64'))
+
+  await evaluate(`document.querySelector('.assistant-message .message-image-preview img').click()`)
+  await waitFor(`(() => {
+    const preview = document.querySelector('.ant-image-preview');
+    const image = preview && preview.querySelector('img');
+    return preview && image && image.complete && image.naturalWidth === 64;
+  })()`, 'native image preview')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' })
+  await waitFor(`!document.querySelector('.ant-image-preview')`, 'preview close')
+
+  await evaluate(`document.querySelector('.assistant-message button[aria-label^="下载附件"]').click()`)
+  await waitFor(async () => {
+    if (!existsSync(downloaded)) return false
+    return (await readFile(downloaded)).equals(pixelsA)
+  }, 'downloaded attachment bytes')
+  assert.equal(await readFile(downloaded, 'base64'), pixelsA.toString('base64'))
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  await waitFor(`(() => {
+    const image = document.querySelector('.assistant-message .message-image-preview img');
+    return image && image.complete && image.naturalWidth === 64 && document.documentElement.scrollWidth <= 390;
+  })()`, 'mobile attachment layout')
+  const mobileImage = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  await writeFile(path.join(evidence, 'mobile-390.png'), Buffer.from(mobileImage.data, 'base64'))
+
+  await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(conversationB)})`)
+  await evaluate(`window.astraDesktop.sendMessage(${JSON.stringify(`[publish-artifact] ${outside}`)}, [], {
+    workspaceId: 'workspace', conversationId: ${JSON.stringify(conversationB)},
+  }, 'queue')`)
+  await waitFor(async () => (await readFile(artifactLog, 'utf8')).trim().split('\n').length >= 3, 'outside path rejection')
+  const logs = (await readFile(artifactLog, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
+  assert.deepEqual(logs.slice(0, 2).map((entry) => entry.result.conversationId), [conversationA, conversationB])
+  assert.equal(logs[2].ok, false)
+  assert.match(logs[2].error, /只能发布当前工作区或 Astra Desktop 自动化目录中的图片/)
+  assert.equal((await attachments(conversationB)).length, 1)
+  const rawPathError = await evaluate(`window.astraDesktop.readDocument(${JSON.stringify(outside)}).then(() => '', (error) => String(error))`)
+  assert.match(rawPathError, /只能预览当前工作区内的文档/)
+
+  const browserImages = await evaluate(`(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 2;
+    const context = canvas.getContext('2d');
+    context.fillRect(0, 0, 2, 2);
+    return Object.fromEntries(['jpeg', 'webp'].map((format) => [format, canvas.toDataURL('image/' + format)]));
+  })()`)
+  const images = {
+    ...browserImages,
+    gif: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+  }
+  for (const [format, dataUrl] of Object.entries(images)) {
+    assert(dataUrl.startsWith(`data:image/${format};base64,`))
+    const file = path.join(screenshots, `格式样本.${format}`)
+    const bytes = Buffer.from(dataUrl.split(',')[1], 'base64')
+    await writeFile(file, bytes)
+    const id = await publish(null, file)
+    const [attachment] = await attachments(id)
+    assert.equal(attachment.mimeType, `image/${format}`)
+    assert((await readFile(attachment.path)).equals(bytes))
+    await waitFor(`(() => [...document.querySelectorAll('.assistant-message .message-image-preview img')]
+      .some((image) => image.src === ${JSON.stringify(attachment.url)} && image.complete && image.naturalWidth > 0))()`,
+    `real ${format} preview`)
+  }
+
+  await writeFile(path.join(evidence, 'result.json'), JSON.stringify({
+    ok: true,
+    checks: [
+      'real automation-cli publish through active Astra processes',
+      'two conversations receive only their own attachments',
+      'real Electron image protocol decode and preview',
+      'PNG, JPEG, WebP and GIF publish and preview with original bytes',
+      'assistant reply streams to its own message after publishing',
+      'real saveDocumentAs IPC downloads byte-identical PNG',
+      '1440x900 and 390x844 layouts have no root horizontal overflow',
+      'outside paths are rejected without adding attachments',
+      'raw readDocument outside paths return an actionable error',
+    ],
+    conversations: logs.slice(0, 2).map((entry) => entry.result.conversationId),
+  }, null, 2))
+  console.log('PASS: real Electron IPC and automation-cli artifact publishing')
+  console.log(`Evidence: ${evidence}`)
+} finally {
+  socket?.close()
+  if (child.exitCode === null) {
+    child.kill('SIGTERM')
+    await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5_000))])
+    if (child.exitCode === null) child.kill('SIGKILL')
+  }
+  await rm(root, { recursive: true, force: true })
+}
