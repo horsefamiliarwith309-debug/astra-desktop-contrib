@@ -9,6 +9,7 @@ import {
   CloseCircleFilled,
   CodeOutlined,
   CopyOutlined,
+  DownloadOutlined,
   DownOutlined,
   EditOutlined,
   FileTextOutlined,
@@ -523,6 +524,30 @@ export function MessageView({
             <span /><span /><span /><em>{ui("正在思考")}</em>
           </div>
         ) : null}
+        {message.attachments && message.attachments.length > 0 && (
+          <div className="message-attachments" aria-label={ui("消息附件")}>
+            {message.attachments.map((attachment) => (
+              <div key={attachment.id}>
+                {attachment.url && (attachment.kind === 'image' || !attachment.kind) ? (
+                  <Image rootClassName="message-image-preview" src={attachment.url} alt={attachment.name} preview={{ destroyOnClose: true }} />
+                ) : null}
+                <div className="message-file">
+                  <FileTextOutlined />
+                  <div><strong>{attachment.name}</strong><small>{formatFileSize(attachment.size)} · {ui("消息附件")}</small></div>
+                  <Tooltip title={ui("下载附件")}>
+                    <Button
+                      type="text"
+                      size="small"
+                      icon={<DownloadOutlined />}
+                      aria-label={ui`下载附件 ${attachment.name}`}
+                      onClick={() => void window.astraDesktop.saveDocumentAs(attachment.path).catch((error: unknown) => antMessage.error(error instanceof Error ? error.message : String(error)))}
+                    />
+                  </Tooltip>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         {(message.text || message.tools.length > 0) && message.status !== 'streaming' && (
           <MessageActions text={message.text} message={message} handlers={{ onRegenerateMessage, onBranchMessage, canRetry }} />
         )}

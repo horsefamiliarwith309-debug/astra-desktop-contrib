@@ -6,12 +6,18 @@ export class AutomationService {
   constructor(
     private readonly browserForConversation: (id: string) => BrowserManager,
     private readonly desktop: DesktopAutomationDriver,
+    private readonly publishArtifact: (conversationId: string, sourcePath: string) => Promise<unknown> = async () => {
+      throw new Error('当前运行环境不支持发布会话附件。')
+    },
   ) {}
 
   async execute(action: string, input: Record<string, unknown>, signal?: AbortSignal, conversationId = ''): Promise<unknown> {
     const args = objectArgs(input)
     throwIfAborted(signal)
     switch (action) {
+      case 'publish_artifact':
+        if (!conversationId) throw new Error('发布图片必须关联当前会话。')
+        return this.publishArtifact(conversationId, requiredString(args.path, '图片路径', 4096, false))
       case 'browser_open':
         return this.browserForConversation(conversationId).open(optionalUrl(args.url), signal, { visible: false })
       case 'browser_navigate':
