@@ -1,0 +1,16 @@
+{
+  "ok": true,
+  "checks": [
+    "real automation-cli publish through active Astra processes",
+    "two conversations receive only their own attachments",
+    "real Electron image protocol decode and preview",
+    "real saveDocumentAs IPC downloads byte-identical PNG",
+    "1440x900 and 390x844 layouts have no root horizontal overflow",
+    "outside paths are rejected without adding attachments",
+    "raw readDocument outside paths return an actionable error"
+  ],
+  "conversations": [
+    "artifact-thread-38b3c763-f420-4c9c-bfc3-c7bac4b9801c",
+    "artifact-thread-9f5a8cd2-828a-4a76-9a55-951ac80184ca"
+  ]
+}
