@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatMessage, RunStep } from '@shared/types'
-import { completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startToolStep, startThinkingStep, stepDefinitionForTool } from '../src/main/run-steps'
+import { appendThinkingDetail, completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startToolStep, startThinkingStep, stepDefinitionForTool } from '../src/main/run-steps'
 
 const startedAt = '2026-11-27T00:00:00.000Z'
 const completedAt = '2026-11-27T00:00:01.500Z'
@@ -59,14 +59,26 @@ describe('run steps', () => {
 
   it('records thinking lifecycle and duration without a text detail', () => {
     const steps: RunStep[] = []
-    expect(startThinkingStep(steps, startedAt, 'thinking')).toBe(true)
-    expect(startThinkingStep(steps, startedAt, 'duplicate')).toBe(false)
+    const step = startThinkingStep(steps, startedAt, 'thinking')
+    expect(startThinkingStep(steps, startedAt, 'duplicate')).toBe(step)
     expect(completeThinkingStep(steps, completedAt)).toBe(true)
     expect(completeThinkingStep(steps, completedAt)).toBe(false)
     expect(steps).toEqual([{
       id: 'thinking', kind: 'thinking', title: '思考', startedAt,
       completedAt, status: 'completed', durationMs: 1500,
     }])
+  })
+
+  it('preserves whitespace across streamed thinking chunks and respects the detail limit', () => {
+    const steps: RunStep[] = []
+    const step = startThinkingStep(steps, startedAt, 'thinking')
+    expect(appendThinkingDetail(step, 'Check the output. ')).toBe('Check the output. ')
+    expect(appendThinkingDetail(step, '\nThen verify the result.')).toBe('\nThen verify the result.')
+    expect(step.detail).toBe('Check the output. \nThen verify the result.')
+    const remaining = 2000 - (step.detail?.length ?? 0)
+    expect(appendThinkingDetail(step, 'x'.repeat(2000))).toHaveLength(remaining)
+    expect(step.detail).toHaveLength(2000)
+    expect(appendThinkingDetail(step, 'extra')).toBe('')
   })
 
   it('marks message and remaining steps complete', () => {

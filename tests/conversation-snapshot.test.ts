@@ -32,12 +32,12 @@ describe('conversation snapshot summaries', () => {
     expect(subagents[1].messages).toHaveLength(0)
   })
 
-  it('projects thinking stages without their historical text in both direct and nested chats', () => {
+  it('preserves historical thinking detail separately from the answer in both direct and nested chats', () => {
     const message = {
       id: 'answer', role: 'assistant' as const, text: 'A normal English answer.', tools: [],
       createdAt: '2026-01-01T00:00:00.000Z',
       steps: [
-        { id: 'thinking', kind: 'thinking' as const, title: '思考', detail: 'private test marker', status: 'completed' as const, durationMs: 6000, startedAt: '2026-01-01T00:00:00.000Z' },
+        { id: 'thinking', kind: 'thinking' as const, title: '思考', detail: 'Review the saved result.', status: 'completed' as const, durationMs: 6000, startedAt: '2026-01-01T00:00:00.000Z' },
         { id: 'tool', kind: 'command' as const, title: 'Shell', detail: 'pnpm test', status: 'completed' as const, startedAt: '2026-01-01T00:00:06.000Z' },
       ],
     }
@@ -47,10 +47,9 @@ describe('conversation snapshot summaries', () => {
     for (const summary of visible) {
       expect(summary.messages[0].text).toBe('A normal English answer.')
       expect(summary.messages[0].steps?.[0]).toMatchObject({ kind: 'thinking', durationMs: 6000 })
-      expect(summary.messages[0].steps?.[0].detail).toBeUndefined()
+      expect(summary.messages[0].steps?.[0].detail).toBe('Review the saved result.')
       expect(summary.messages[0].steps?.[1].detail).toBe('pnpm test')
     }
-    expect(message.steps[0].detail).toBe('private test marker')
   })
 
   it('retains collaboration notice identifiers without retaining every message', () => {

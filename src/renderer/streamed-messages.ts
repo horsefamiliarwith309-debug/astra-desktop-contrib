@@ -16,7 +16,7 @@ export function applyMessageDelta(current: DesktopSnapshot | null, event: AstraE
   let steps = delta.steps ?? message.steps
   if (delta.stepId) {
     const step = steps?.find((item) => item.id === delta.stepId)
-    if (!step || step.kind === 'thinking' || (step.detail || '').length < delta.offset) return current
+    if (!step || (step.detail || '').length < delta.offset) return current
     steps = steps?.map((item) => item === step
       ? { ...item, detail: appendAt(step.detail || '', delta.offset, delta.text) }
       : item)

@@ -82,9 +82,10 @@ input.on('line', (line) => {
     activeTurn = { turnId, threadId: frame.params.threadId, delayedStop: /验证实时补充|验证明确停止/.test(prompt) }
     send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
     if (prompt.includes('验证实时补充')) {
-      send({ method: 'item/started', params: { turnId, item: { type: 'reasoning', text: 'synthetic-private-reasoning-start' } } })
-      send({ method: 'item/reasoning/textDelta', params: { turnId, delta: 'synthetic-private-reasoning-delta' } })
-      send({ method: 'item/completed', params: { turnId, item: { type: 'reasoning', text: 'synthetic-private-reasoning-completed' } } })
+      send({ method: 'item/started', params: { turnId, item: { type: 'reasoning' } } })
+      send({ method: 'item/reasoning/textDelta', params: { turnId, delta: 'Check the sample output. ' } })
+      send({ method: 'item/reasoning/textDelta', params: { turnId, delta: 'Then verify the result.' } })
+      send({ method: 'item/completed', params: { turnId, item: { type: 'reasoning' } } })
     }
     const longToolGate = process.env.ASTRA_QA_LONG_TOOL_GATE
     if (longToolGate && prompt === '等待长工具完成') {
