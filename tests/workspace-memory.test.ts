@@ -90,6 +90,36 @@ describe('WorkspaceMemoryStore', () => {
     expect(store.searchConversations('', null, [])).toEqual([])
   })
 
+  it('clears only candidates created by the selected agent import', () => {
+    const local = store.createMemory('workspace-a', 'decision', 'Shared text', { candidate: true })
+    const imported = store.createMemory('workspace-a', 'decision', 'Shared text', { candidate: true, importSource: 'workbuddy' })
+    const otherSource = store.createMemory('workspace-b', 'decision', 'Shared text', { candidate: true, importSource: 'qoder' })
+    const confirmed = store.createMemory('workspace-a', 'decision', 'Reviewed text', { candidate: true, importSource: 'workbuddy' })
+    store.confirmMemory(confirmed.id)
+
+    store.deleteImportedMemoryCandidates('workbuddy')
+    expect(store.listMemories('workspace-a').map((item) => item.id)).toEqual([local.id, confirmed.id])
+    expect(store.listMemories('workspace-b').map((item) => item.id)).toEqual([otherSource.id])
+    expect(() => store.getMemory(imported.id)).toThrow('记忆不存在')
+  })
+
+  it('upgrades a pre-import memory database without reclassifying existing memories', () => {
+    const existing = store.createMemory('workspace-a', 'decision', 'Existing candidate', { candidate: true })
+    store.close()
+    const databasePath = path.join(root, 'context.sqlite')
+    const legacy = new DatabaseSync(databasePath)
+    try {
+      legacy.exec('ALTER TABLE workspace_memories DROP COLUMN import_source')
+    } finally {
+      legacy.close()
+    }
+    store = new WorkspaceMemoryStore(databasePath)
+    const fresh = store.createMemory('workspace-a', 'decision', 'New candidate', { candidate: true, importSource: 'pi' })
+    store.deleteImportedMemoryCandidates('pi')
+    expect(store.getMemory(existing.id)).toEqual(existing)
+    expect(() => store.getMemory(fresh.id)).toThrow('记忆不存在')
+  })
+
   it('refreshes changed chunks and removes deleted conversations from the index', () => {
     const original = conversation('changing', 'workspace-a', '旧关键词 alpha-only')
     store.syncConversations([original], workspaces)

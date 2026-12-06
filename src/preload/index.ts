@@ -72,6 +72,9 @@ const api: DesktopApi = {
   resetCodexImport: () => ipcRenderer.invoke('astra:resetCodexImport'),
   detectCodex: (options) => ipcRenderer.invoke('astra:detectCodex', options),
   openCodexImport: () => ipcRenderer.invoke('astra:openCodexImport'),
+  importAgent: (source, options) => ipcRenderer.invoke('astra:importAgent', source, options),
+  resetAgentImport: (source) => ipcRenderer.invoke('astra:resetAgentImport', source),
+  detectAgentImport: (source, options) => ipcRenderer.invoke('astra:detectAgentImport', source, options),
   selectConversation: (id) => ipcRenderer.invoke('astra:selectConversation', id),
   openNotification: (id) => ipcRenderer.invoke('astra:openNotification', id),
   markAllNotificationsRead: () => ipcRenderer.invoke('astra:markAllNotificationsRead'),
@@ -133,6 +136,7 @@ const api: DesktopApi = {
   onUpdateState: (listener) => subscribe('astra:updateState', listener),
   onVoiceState: (listener) => subscribe('astra:voiceState', listener),
   onCodexImportProgress: (listener) => subscribe('astra:codexImportProgress', listener),
+  onAgentImportProgress: (listener) => subscribe('astra:agentImportProgress', listener),
 }
 
 function subscribe<T>(channel: string, listener: (value: T) => void): () => void {

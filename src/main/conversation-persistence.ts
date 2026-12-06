@@ -1,6 +1,7 @@
 import type { Conversation } from '@shared/types'
 import { astraConversationPath, conversationRecoveryHint, isAstraConversationPath, readAstraConversationSnapshot, saveAstraConversationSnapshot } from './astra-conversations'
 import { migrateCodexWorkspacePaths, readCodexConversationSnapshot, recoverCodexImportMetadata } from './codex-import'
+import { readAgentConversationSnapshot } from './agent-import'
 import { extendConversationFromJournal, findAstraJournal, isAstraJournalPath, readAstraJournal } from './journal'
 import { markMissingCheckpointAnchors, restoreCheckpointMessageIds } from './task-checkpoints'
 import { updateGuidance } from './interjection'
@@ -45,7 +46,7 @@ export class ConversationPersistence {
     const data = await this.store.load()
     for (const conversation of [...data.conversations, ...data.subagents]) {
       if (this.isBusy(conversation.id)) continue
-      if (conversation.source === 'codex') {
+      if (conversation.source === 'codex' || conversation.source === 'workbuddy' || conversation.source === 'pi' || conversation.source === 'qoder') {
         if (this.hydratedCodex.has(conversation.id)) continue
         const local = await readAstraConversationSnapshot(conversation.astraSnapshotPath || astraConversationPath(conversation.id))
         if (local.kind === 'unreadable' || (local.kind === 'found' && local.snapshot.id !== conversation.id)) {
@@ -61,7 +62,9 @@ export class ConversationPersistence {
           continue
         }
         if (!conversation.sourcePath) continue
-        const snapshot = await readCodexConversationSnapshot(conversation.sourcePath)
+        const snapshot = conversation.source === 'codex'
+          ? await readCodexConversationSnapshot(conversation.sourcePath)
+          : await readAgentConversationSnapshot(conversation.source, conversation.sourcePath)
         if (!snapshot) {
           conversation.snapshotReadError = conversationRecoveryHint
           continue

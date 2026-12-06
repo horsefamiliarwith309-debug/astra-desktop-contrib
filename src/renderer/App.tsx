@@ -89,6 +89,7 @@ import { WorkspaceBriefingPanel } from './WorkspaceBriefingPanel'
 import { ConversationReferenceModal } from './ConversationReferenceModal'
 import { AstraImportModal } from './AstraImportModal'
 import { CodexImportSelectionModal, type CodexImportSelection } from './CodexImportSelectionModal'
+import { AgentImportSettings } from './AgentImportSettings'
 import { codexImportItems, codexImportPercent, codexImportRemainingMs, codexSelectionLabel, formatCodexImportRemaining } from './codex-import-view'
 import { ConversationDispatchModal } from './ConversationDispatchModal'
 import { CollaborationCenter } from './CollaborationCenter'
@@ -884,6 +885,7 @@ function DataImportView({
             </div>
           </div>
         </section>
+        <AgentImportSettings />
         <section className="import-section">
           <div className="import-section-heading"><h3>{ui("从 SSH 实例导入")}</h3><span>{ui("当前版本暂未支持")}</span></div>
           <div className="ssh-empty"><strong>{ui("尚未添加 SSH 实例")}</strong><span>{ui("后续可在设置 → 连接中添加 SSH 实例并检测。")}</span></div>

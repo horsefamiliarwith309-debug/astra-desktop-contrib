@@ -284,4 +284,49 @@ describe('conversation persistence', () => {
     expect(await readFile(journal, 'utf8')).toBe(header)
   })
 
+  it.each(['workbuddy', 'pi', 'qoder'] as const)('hydrates %s snapshots with imported messages', async (source) => {
+    const sourceId = `${source}-one`
+    const conversationId = `${source}:${sourceId}`
+    const sourcePath = path.join(state.userData, 'imports', source, 'conversations', `${sourceId}.json`)
+    const now = '2026-12-01T00:00:00.000Z'
+    await mkdir(path.dirname(sourcePath), { recursive: true })
+    await writeFile(sourcePath, JSON.stringify({
+      source,
+      sourceId,
+      workspacePath: root,
+      title: `Recovered ${source}`,
+      model: `${source}-model`,
+      createdAt: now,
+      updatedAt: now,
+      messages: [
+        { id: 'user', role: 'user', text: `${source} question`, createdAt: now, status: 'completed', tools: [] },
+        { id: 'assistant', role: 'assistant', text: `${source} answer`, createdAt: now, status: 'completed', tools: [] },
+      ],
+    }))
+    const conversation: Conversation = {
+      id: conversationId,
+      workspaceId: 'workspace',
+      title: `Recovered ${source}`,
+      model: `${source}-model`,
+      mode: 'code',
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      unread: false,
+      source,
+      sourcePath,
+    }
+    await writeFile(path.join(state.userData, 'workspace.json'), JSON.stringify({
+      workspaces: [{ id: 'workspace', path: root, name: 'project' }],
+      conversations: [conversation],
+      settings: { model: 'test', permissionMode: 'prompt', activeWorkspaceId: 'workspace', activeConversationId: conversationId },
+    }))
+    const store = new DesktopStore()
+    await new ConversationPersistence(store, () => false).hydrate()
+    const saved = store.getCurrent().conversations[0]
+    expect(saved.snapshotReadError).toBeUndefined()
+    expect(saved.title).toBe(`Recovered ${source}`)
+    expect(saved.messages.map((message) => message.text)).toEqual([`${source} question`, `${source} answer`])
+  })
+
 })

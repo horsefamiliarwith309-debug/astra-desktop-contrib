@@ -215,7 +215,17 @@ export type BrowserBounds = {
   height: number
 }
 
-export type ConversationSource = 'astra' | 'codex'
+export const AGENT_IMPORT_SOURCES = ['workbuddy', 'pi', 'qoder'] as const
+export type AgentImportSource = (typeof AGENT_IMPORT_SOURCES)[number]
+export type ConversationSource = 'astra' | 'codex' | AgentImportSource
+
+export function isAgentImportSource(source: unknown): source is AgentImportSource {
+  return AGENT_IMPORT_SOURCES.some((candidate) => candidate === source)
+}
+
+export function isImportedConversationSource(source: ConversationSource | undefined): boolean {
+  return source === 'codex' || isAgentImportSource(source)
+}
 
 export const WORKSPACE_MEMORY_KINDS = ['preference', 'convention', 'verification', 'decision'] as const
 export type WorkspaceMemoryKind = (typeof WORKSPACE_MEMORY_KINDS)[number]
@@ -832,6 +842,7 @@ export interface CodexDetection {
   workspaceItems: Array<{ path: string; name: string; conversations: number; available: boolean }>
   conversationItems?: Array<CodexImportItem & { workspacePath: string }>
   resourceItems?: Record<CodexResourceKey, CodexImportItem[]>
+  warnings?: string[]
 }
 
 export interface CodexImportSummary {
@@ -883,6 +894,8 @@ export interface CodexImportProgress {
   phaseTotal?: number
   startedAt: string
 }
+
+export type AgentImportProgress = CodexImportProgress & { source: AgentImportSource }
 
 export interface Approval {
   id: string
@@ -1088,6 +1101,9 @@ export type DesktopApi = {
   resetCodexImport(): Promise<CodexImportResetResult>
   detectCodex(options?: CodexImportOptions): Promise<CodexDetection>
   openCodexImport(): Promise<void>
+  importAgent(source: AgentImportSource, options?: CodexImportOptions): Promise<CodexImportResult>
+  resetAgentImport(source: AgentImportSource): Promise<CodexImportResetResult>
+  detectAgentImport(source: AgentImportSource, options?: CodexImportOptions): Promise<CodexDetection>
   selectConversation(id: string): Promise<void>
   openNotification(id: string): Promise<void>
   markAllNotificationsRead(): Promise<void>
@@ -1149,4 +1165,5 @@ export type DesktopApi = {
   onUpdateState(listener: (state: UpdateSnapshot) => void): () => void
   onVoiceState(listener: (state: VoiceInputState) => void): () => void
   onCodexImportProgress(listener: (progress: CodexImportProgress) => void): () => void
+  onAgentImportProgress(listener: (progress: AgentImportProgress) => void): () => void
 }

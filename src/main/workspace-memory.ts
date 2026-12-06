@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type {
+  AgentImportSource,
   ChatMessage,
   Conversation,
   ConversationSearchResult,
@@ -203,6 +204,7 @@ export class WorkspaceMemoryStore {
         enabled INTEGER NOT NULL DEFAULT 0,
         source_conversation_id TEXT,
         source_message_id TEXT,
+        import_source TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -236,6 +238,10 @@ export class WorkspaceMemoryStore {
         tokenize='unicode61 remove_diacritics 2'
       );
     `)
+    const memoryColumns = this.database.prepare('PRAGMA table_info(workspace_memories)').all()
+    if (!memoryColumns.some((column) => column.name === 'import_source')) {
+      this.database.exec('ALTER TABLE workspace_memories ADD COLUMN import_source TEXT')
+    }
   }
 
   close(): void {
@@ -256,7 +262,7 @@ export class WorkspaceMemoryStore {
     workspaceId: string,
     kind: WorkspaceMemoryKind,
     content: string,
-    source?: { conversationId?: string; messageId?: string; candidate?: boolean },
+    source?: { conversationId?: string; messageId?: string; candidate?: boolean; importSource?: AgentImportSource },
   ): WorkspaceMemory {
     const now = new Date().toISOString()
     const id = crypto.randomUUID()
@@ -264,8 +270,8 @@ export class WorkspaceMemoryStore {
     this.database.prepare(`
       INSERT INTO workspace_memories (
         id, workspace_id, kind, content, status, enabled,
-        source_conversation_id, source_message_id, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        source_conversation_id, source_message_id, import_source, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       workspaceId,
@@ -275,6 +281,7 @@ export class WorkspaceMemoryStore {
       status === 'confirmed' ? 1 : 0,
       source?.conversationId || null,
       source?.messageId || null,
+      source?.importSource || null,
       now,
       now,
     )
@@ -328,6 +335,10 @@ export class WorkspaceMemoryStore {
 
   deleteMemory(id: string): void {
     this.database.prepare('DELETE FROM workspace_memories WHERE id = ?').run(id)
+  }
+
+  deleteImportedMemoryCandidates(source: AgentImportSource): void {
+    this.database.prepare("DELETE FROM workspace_memories WHERE import_source = ? AND status = 'candidate'").run(source)
   }
 
   clearMemories(workspaceId: string): number {

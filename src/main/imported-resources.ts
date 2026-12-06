@@ -134,7 +134,7 @@ function normalizeSkillCompatibility(text: string): string {
 }
 
 async function activateSkills(
-  snapshotRoot: string, codexHome: string, stateRoot: string, include?: (name: string, plugin: string) => boolean,
+  snapshotRoot: string, codexHome: string, stateRoot: string, namespace: string, include?: (name: string, plugin: string) => boolean,
 ): Promise<CodexResourceActivation['skills']> {
   const sourceRoot = path.join(snapshotRoot, 'skills')
   const targetRoot = path.join(stateRoot, 'skills')
@@ -144,7 +144,7 @@ async function activateSkills(
       .map((entry) => ({ plugin: '', name: entry.name, path: path.join(sourceRoot, entry.name) })),
     ...(await Promise.all((await readPluginManifests(snapshotRoot)).map(async (manifest) => pluginSkillSources(manifest)))).flat(),
   ]
-  const manifestPath = path.join(stateRoot, 'codex-imported-skills.json')
+  const manifestPath = path.join(stateRoot, `${namespace}-imported-skills.json`)
   const stored = await readJson(manifestPath)
   const managed: ManagedSkills = isRecord(stored) && stored.version === 1 && isRecord(stored.targets)
     ? { version: 1, targets: Object.fromEntries(Object.entries(stored.targets).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) }
@@ -187,12 +187,12 @@ async function activateSkills(
 }
 
 async function activateMcpServers(
-  snapshotRoot: string, stateRoot: string, include?: (name: string, plugin: string) => boolean,
+  snapshotRoot: string, stateRoot: string, namespace: string, include?: (name: string, plugin: string) => boolean,
 ): Promise<CodexResourceActivation['mcpServers']> {
   const snapshot = await readJson(path.join(snapshotRoot, 'mcp-servers.json'))
   const servers = isRecord(snapshot) && isRecord(snapshot.servers) ? snapshot.servers : {}
   const configPath = path.join(stateRoot, 'mcp.json')
-  const manifestPath = path.join(stateRoot, 'codex-imported-mcp.json')
+  const manifestPath = path.join(stateRoot, `${namespace}-imported-mcp.json`)
   const storedConfig = await readJson(configPath)
   const config: JsonRecord = isRecord(storedConfig) ? storedConfig : {}
   const currentServers = isRecord(config.mcpServers) ? config.mcpServers : {}
@@ -245,6 +245,8 @@ export async function activateImportedResources(
   codexHome: string,
   selection: CodexImportOptions['resources'] = {},
   selectedItems?: CodexImportOptions['selectedResources'],
+  namespace = 'codex',
+  sourceLabel = 'Codex',
 ): Promise<CodexResourceActivation> {
   const stateRoot = astraUserStateRoot()
   const emptySkills: CodexResourceActivation['skills'] = { total: 0, activated: 0, conflicts: [] }
@@ -263,8 +265,8 @@ export async function activateImportedResources(
       : selection.mcpServers !== false && (!selectedItems?.mcpServers || selectedItems.mcpServers.includes(name))
     : undefined
   const [skills, mcpServers] = await Promise.all([
-    selection.skills === false && selection.plugins === false ? Promise.resolve(emptySkills) : activateSkills(snapshotRoot, codexHome, stateRoot, skillFilter),
-    selection.mcpServers === false && selection.plugins === false ? Promise.resolve(emptyMcp) : activateMcpServers(snapshotRoot, stateRoot, mcpFilter),
+    selection.skills === false && selection.plugins === false ? Promise.resolve(emptySkills) : activateSkills(snapshotRoot, codexHome, stateRoot, namespace, skillFilter),
+    selection.mcpServers === false && selection.plugins === false ? Promise.resolve(emptyMcp) : activateMcpServers(snapshotRoot, stateRoot, namespace, mcpFilter),
   ])
   if (selection.plugins === false) inventory.plugins = []
   else if (selectedItems?.plugins) inventory.plugins = inventory.plugins.filter((plugin) => selectedItems.plugins?.includes(plugin.id))
@@ -278,8 +280,8 @@ export async function activateImportedResources(
     ...skills.conflicts.map((name) => `Skill ${name} 已存在，保留原版本。`),
     ...mcpServers.conflicts.map((name) => `MCP ${name} 已存在，保留原配置。`),
     ...mcpServers.pending.map((name) => `MCP ${name} 需要补充凭据或改用 Astra 可用的启动命令。`),
-    ...(inventory.plugins.some((plugin) => plugin.status === 'unsupported') ? ['部分 Codex 内置插件依赖专有运行时，无法迁移。'] : []),
-    ...(inventory.automations.length > 0 ? ['Codex 定时任务依赖其调度器，Astra Desktop 当前仅保留提示词与计划。'] : []),
+    ...(inventory.plugins.some((plugin) => plugin.status === 'unsupported') ? [`部分 ${sourceLabel} 内置插件依赖专有运行时，无法迁移。`] : []),
+    ...(inventory.automations.length > 0 ? [`${sourceLabel} 定时任务依赖其调度器，Astra Desktop 当前仅保留提示词与计划。`] : []),
   ]
   const activation: CodexResourceActivation = {
     skills,
@@ -305,13 +307,13 @@ export async function ensureImportedResourcesActivated(snapshotRoot: string, cod
   await activateImportedResources(snapshotRoot, codexHome)
 }
 
-export async function resetImportedCodexResources(): Promise<void> {
+export async function resetImportedCodexResources(namespace = 'codex'): Promise<void> {
   const stateRoot = astraUserStateRoot()
-  const skillsManifest = await readJson(path.join(stateRoot, 'codex-imported-skills.json'))
+  const skillsManifest = await readJson(path.join(stateRoot, `${namespace}-imported-skills.json`))
   const skillTargets = isRecord(skillsManifest) && isRecord(skillsManifest.targets) ? Object.keys(skillsManifest.targets) : []
   await Promise.all(skillTargets.map((name) => rm(path.join(stateRoot, 'skills', name), { recursive: true, force: true })))
 
-  const mcpManifest = await readJson(path.join(stateRoot, 'codex-imported-mcp.json'))
+  const mcpManifest = await readJson(path.join(stateRoot, `${namespace}-imported-mcp.json`))
   const managedNames = new Set(isRecord(mcpManifest) && Array.isArray(mcpManifest.names)
     ? mcpManifest.names.filter((name): name is string => typeof name === 'string')
     : [])
@@ -326,9 +328,13 @@ export async function resetImportedCodexResources(): Promise<void> {
     }
   }
   await Promise.all([
-    rm(path.join(stateRoot, 'codex-imported-skills.json'), { force: true }),
-    rm(path.join(stateRoot, 'codex-imported-mcp.json'), { force: true }),
+    rm(path.join(stateRoot, `${namespace}-imported-skills.json`), { force: true }),
+    rm(path.join(stateRoot, `${namespace}-imported-mcp.json`), { force: true }),
   ])
+}
+
+export async function resetImportedAgentResources(source: string): Promise<void> {
+  await resetImportedCodexResources(source)
 }
 
 export async function importCodexWorkspaceSkills(sourcePath: string, destinationPath: string, snapshotRoot: string): Promise<void> {
