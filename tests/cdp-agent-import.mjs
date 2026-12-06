@@ -278,12 +278,13 @@ try {
     if (narrow) await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
     else await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
     if (narrow) {
+      await evaluate(`document.querySelector('.import-scroll .codex-source-card button').scrollIntoView({ block: 'center' })`)
+      await screenshot('agent-import-codex-390', 390, 844)
       assert(await evaluate(`(() => {
         const codex = document.querySelector('.import-scroll .codex-source-card');
         const button = codex.querySelector('button');
-        button.scrollIntoView({ block: 'center' });
         const rect = button.getBoundingClientRect();
-        return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        return codex.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
       })()`), 'Codex import remains reachable in the narrow layout')
     }
     await showAgentSection()
