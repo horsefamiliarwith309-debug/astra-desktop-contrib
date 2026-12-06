@@ -30,10 +30,60 @@ export async function createTaskWorkspace(
   await runCli('git', ['-c', 'core.hooksPath=/dev/null', 'worktree', 'add', '-b', branch, '--', checkout, commit], repositoryRoot, 60_000)
   const relative = path.relative(repositoryRoot, sourcePath)
   const workingPath = path.join(checkout, relative)
-  if (!await lstat(workingPath).then((entry) => entry.isDirectory(), () => false)) {
-    return { mode, path: checkout, checkout, repositoryRoot, branch, baseCommit: commit }
+  const workspace: DelegatedTaskWorkspace = { mode, path: workingPath, checkout, repositoryRoot, branch, baseCommit: commit }
+  try {
+    let directory = checkout
+    for (const part of relative.split(path.sep).filter(Boolean)) {
+      directory = path.join(directory, part)
+      const entry = await optionalEntry(directory)
+      if (!entry) await mkdir(directory)
+      else if (!entry.isDirectory()) throw new Error('源目录在基线提交中不是目录，无法创建隔离工作区。')
+    }
+    return workspace
+  } catch (error) {
+    await releaseTaskWorktree(root, id, workspace).catch(() => undefined)
+    throw error
   }
-  return { mode, path: workingPath, checkout, repositoryRoot, branch, baseCommit: commit }
+}
+
+async function optionalEntry(file: string) {
+  return lstat(file).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error
+    return undefined
+  })
+}
+
+export async function releaseTaskWorktree(root: string, id: string, workspace: DelegatedTaskWorkspace): Promise<void> {
+  if (workspace.mode !== 'worktree' || workspace.branch !== `astra/task-${id}` || !workspace.repositoryRoot || !workspace.baseCommit) {
+    throw new Error('此工作区不属于该协作任务。')
+  }
+  const taskRoot = await prepareRoot(root, id)
+  const checkout = path.join(taskRoot, 'checkout')
+  const codexRoot = path.resolve(process.env.CODEX_HOME || path.join(homedir(), '.codex'), 'worktrees')
+  const canonicalCodexRoot = await realpath(codexRoot).catch(() => codexRoot)
+  const isInside = (parent: string, child: string) => child === parent || child.startsWith(parent + path.sep)
+  if (workspace.checkout !== checkout || !isInside(checkout, workspace.path) || isInside(canonicalCodexRoot, checkout)) {
+    throw new Error('此工作区不属于该协作任务。')
+  }
+  const repo = await realpath(workspace.repositoryRoot)
+  if (repo !== workspace.repositoryRoot || isInside(checkout, repo)) throw new Error('源 Git 仓库已移动。')
+  const ownedRef = `refs/heads/${workspace.branch}`
+  const registered = (await runCli('git', ['worktree', 'list', '--porcelain', '-z'], repo)).stdout
+    .split('\0\0').map((record) => record.split('\0'))
+    .find((record) => record[0] === `worktree ${checkout}`)
+  const entry = await optionalEntry(checkout)
+  if (entry || registered) {
+    if (!entry?.isDirectory() || await realpath(checkout) !== checkout || !registered?.includes(`branch ${ownedRef}`)) {
+      throw new Error('协作 worktree 已移动、被替换或已切换分支。')
+    }
+    const { stdout } = await runCli('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '-z',
+      '--untracked-files=all', '--ignored=matching', '--ignore-submodules=none'], checkout)
+    if (stdout) throw new Error('worktree 含未提交或本地文件，请先保留这些文件。')
+    await runCli('git', ['worktree', 'remove', '--', checkout], repo, 60_000)
+  }
+  // Keep branches with task commits. Git also refuses to delete checked-out or unmerged branches.
+  const commit = await runCli('git', ['rev-parse', '--verify', ownedRef], repo).then(({ stdout }) => stdout.trim(), () => undefined)
+  if (commit === workspace.baseCommit) await runCli('git', ['branch', '-d', '--', workspace.branch], repo).catch(() => undefined)
 }
 
 async function prepareRoot(root: string, id: string): Promise<string> {
@@ -51,6 +101,7 @@ async function prepareRoot(root: string, id: string): Promise<string> {
 export async function taskSandbox(
   root: string, id: string, workspace: DelegatedTaskWorkspace, executable?: string,
 ): Promise<{ profile: string; environment: Record<string, string>; executable?: string }> {
+  if (workspace.releasedAt) throw new Error('此协作 worktree 已释放，历史记录仍可查看。')
   await requireTaskSandbox()
   const taskRoot = await prepareRoot(root, id)
   const scratch = path.join(taskRoot, 'scratch')

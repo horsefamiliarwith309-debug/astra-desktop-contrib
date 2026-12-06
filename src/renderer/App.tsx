@@ -1100,7 +1100,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
 
   const conversation = snapshot?.conversations.find((item) => item.id === snapshot.settings.activeConversationId) || null
   const codexHistoryOnly = conversation?.source === 'codex' && conversation.resumeUnavailable
-  const conversationReadOnly = codexHistoryOnly || Boolean(conversation?.snapshotReadError)
+  const worktreeReleased = Boolean(conversation?.delegatedWorkspace?.releasedAt)
+  const conversationReadOnly = codexHistoryOnly || worktreeReleased || Boolean(conversation?.snapshotReadError)
   const missingCheckpoint = conversation?.checkpoints?.find((checkpoint) => (
     checkpoint.unavailableReason && !conversation.messages.some((item) => item.id === checkpoint.messageId)
   ))
@@ -2482,6 +2483,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           <Alert className="readonly-alert" type="info" showIcon title={ui("Codex 历史可查看，工作目录不可用")}
             description={ui("工作目录恢复后，可在数据导入中重新选择该工作区续聊。")} />
         )}
+        {worktreeReleased && <Alert className="connection-alert" type="info" showIcon title={ui("协作 worktree 已释放，此会话仅可查看。")} />}
         {conversation && conversation.source !== 'codex' && conversation.resumeUnavailable && (
           <Alert
             className="readonly-alert"

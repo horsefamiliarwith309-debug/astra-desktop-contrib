@@ -1,6 +1,6 @@
 import { getUiLanguage, ui } from '@shared/ui-language'
 import { useMemo, useState } from 'react'
-import { App as AntApp, Alert, Button, Drawer, Empty, Tabs, Tag, Tooltip } from 'antd'
+import { App as AntApp, Alert, Button, Drawer, Empty, Popconfirm, Tabs, Tag, Tooltip } from 'antd'
 import { ArrowLeftOutlined, MessageOutlined, PlayCircleOutlined, ReadOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons'
 import { DelegatedAgentEditor } from './DelegatedAgentEditor'
 import type { CollaborationTask, DesktopSnapshot } from '@shared/types'
@@ -35,6 +35,9 @@ export function CollaborationCenter({
   const tasks = useMemo(() => [...(snapshot.collaborationTasks || [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [snapshot.collaborationTasks])
   const visibleTasks = useMemo(() => filterCollaborationTasks(tasks, filter), [filter, tasks])
   const selected = selectedId ? tasks.find((task) => task.id === selectedId) || null : null
+  const canReleaseWorktree = selected?.executionWorkspace?.mode === 'worktree' && !selected.executionWorkspace.releasedAt
+    && !snapshot.runningConversationIds.includes(selected.targetConversationId)
+    && !tasks.some((task) => task.targetConversationId === selected.targetConversationId && canCancelCollaborationTask(task))
   const count = (status: CollaborationTask['status']) => tasks.filter((task) => task.status === status).length
   const failedCount = count('failed') + count('interrupted')
   const titleFor = (id: string) => snapshot.conversations.find((conversation) => conversation.id === id)?.title || ui("已删除对话")
@@ -51,7 +54,7 @@ export function CollaborationCenter({
     }
   }
 
-  const run = async (task: CollaborationTask, action: 'cancel' | 'retry' | 'continue') => {
+  const run = async (task: CollaborationTask, action: 'cancel' | 'retry' | 'continue' | 'release') => {
     if (busyId) return
     setBusyId(task.id)
     setError('')
@@ -62,6 +65,9 @@ export function CollaborationCenter({
       } else if (action === 'retry') {
         await window.astraDesktop.retryCollaborationTask(task.id)
         message.success(ui("已重新派发任务"))
+      } else if (action === 'release') {
+        await window.astraDesktop.releaseCollaborationWorkspace(task.id)
+        message.success(ui("已释放协作 worktree"))
       } else {
         await window.astraDesktop.continueCollaborationTask(task.id)
         setSelectedId('')
@@ -96,7 +102,7 @@ export function CollaborationCenter({
             <div><span>{ui("已完成")}</span><strong>{count('completed')}</strong></div>
             <div><span>{ui("失败与停止")}</span><strong>{failedCount}</strong></div>
           </section>
-          {error && <Alert className="collaboration-alert" type="error" showIcon title={ui("协作操作失败")} description={error} />}
+          {!selected && error && <Alert className="collaboration-alert" type="error" showIcon title={ui("协作操作失败")} description={error} />}
           <Tabs
             activeKey={filter}
             onChange={(key) => setFilter(key as CollaborationFilter)}
@@ -163,11 +169,22 @@ export function CollaborationCenter({
               <section>
                 <h3>{ui("本地执行范围")}</h3>
                 <div className="collaboration-result-text">
-                  {selected.executionWorkspace.mode === 'read-only' ? ui("只读 · 共享工作目录") : ui("可写 · 独立 Git worktree")}
+                  {selected.executionWorkspace.releasedAt ? ui("worktree 已释放") : selected.executionWorkspace.mode === 'read-only'
+                    ? ui("只读 · 共享工作目录") : ui("可写 · 独立 Git worktree")}
                   <br />{selected.executionWorkspace.path}
                   {selected.executionWorkspace.branch && <><br />{selected.executionWorkspace.branch}</>}
                   {selected.agent && <><br />{selected.agent.name} · {selected.agent.scope === 'project' ? ui("项目级") : ui("用户级")}</>}
                 </div>
+                {canReleaseWorktree && (
+                  <Popconfirm
+                    title={ui("释放此协作 worktree？")}
+                    description={ui("仅移除干净的任务工作目录。历史记录和带有任务提交的分支会保留。")}
+                    okText={ui("释放 worktree")}
+                    onConfirm={() => run(selected, 'release')}
+                  >
+                    <Button loading={busyId === selected.id}>{ui("释放 worktree")}</Button>
+                  </Popconfirm>
+                )}
               </section>
             )}
             <section>
@@ -182,6 +199,7 @@ export function CollaborationCenter({
             </section>
             {canRetryCollaborationTask(selected) && <Button icon={<ReloadOutlined />} loading={busyId === selected.id} onClick={() => void run(selected, 'retry')}>{ui("重试任务")}</Button>}
             {canContinueCollaborationTask(selected) && <Button type="primary" icon={<PlayCircleOutlined />} loading={busyId === selected.id} onClick={() => void run(selected, 'continue')}>{ui("让 A 读取结果并继续")}</Button>}
+            {error && <Alert type="error" showIcon title={ui("协作操作失败")} description={error} />}
           </div>
         )}
       </Drawer>

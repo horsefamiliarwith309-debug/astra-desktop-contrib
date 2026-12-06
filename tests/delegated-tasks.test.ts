@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../src/main/cli'
 import { parseDelegatedAgents, readDelegatedAgents, saveDelegatedAgents } from '../src/main/delegated-agents'
 import { interjectionIntent } from '../src/main/interjection'
-import { createTaskWorkspace, seatbeltExecutable, taskSandbox } from '../src/main/task-workspace'
+import { createTaskWorkspace, releaseTaskWorktree, seatbeltExecutable, taskSandbox } from '../src/main/task-workspace'
 
 const execute = promisify(execFile)
 const scratch: string[] = []
@@ -116,6 +116,78 @@ describe.skipIf(process.platform !== 'darwin')('isolated task workspaces with ma
     expect(await readFile(path.join(repo, 'file.txt'), 'utf8')).toBe('working')
     expect(await readFile(path.join(repo, 'untracked.txt'), 'utf8')).toBe('user data')
     expect((await runCli('git', ['show', ':file.txt'], repo)).stdout).toBe('staged')
+  })
+
+  it('releases only the owned clean worktree and preserves its task commits and other checkouts', async () => {
+    const root = await fixture()
+    const repo = path.join(root, 'source')
+    const taskRoot = path.join(root, 'tasks')
+    await mkdir(repo)
+    await runCli('git', ['init', '-q'], repo)
+    await writeFile(path.join(repo, 'file.txt'), 'base')
+    await writeFile(path.join(repo, '.gitignore'), 'cache/\n')
+    await runCli('git', ['add', '.'], repo)
+    const commit = (cwd: string) => runCli('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'fixture'], cwd)
+    await commit(repo)
+
+    const first = randomUUID()
+    const second = randomUUID()
+    const [a, b] = await Promise.all([
+      createTaskWorkspace(taskRoot, first, repo, 'worktree'),
+      createTaskWorkspace(taskRoot, second, repo, 'worktree'),
+    ])
+    await writeFile(path.join(a.path, 'file.txt'), 'task commit')
+    await runCli('git', ['add', 'file.txt'], a.path)
+    await commit(a.path)
+    await mkdir(path.join(a.path, 'cache'))
+    await writeFile(path.join(a.path, 'cache', 'artifact'), 'local result')
+    await expect(releaseTaskWorktree(taskRoot, first, a)).rejects.toThrow('未提交或本地文件')
+    await expect(releaseTaskWorktree(taskRoot, second, a)).rejects.toThrow('不属于该协作任务')
+    expect(await readFile(path.join(a.path, 'cache', 'artifact'), 'utf8')).toBe('local result')
+    await rm(path.join(a.path, 'cache'), { recursive: true })
+
+    await releaseTaskWorktree(taskRoot, first, a)
+    await releaseTaskWorktree(taskRoot, first, a)
+    await expect(readFile(path.join(a.path, 'file.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await runCli('git', ['show', `${a.branch}:file.txt`], repo)).stdout).toBe('task commit')
+    expect(await readFile(path.join(b.path, 'file.txt'), 'utf8')).toBe('base')
+    expect(await readFile(path.join(repo, 'file.txt'), 'utf8')).toBe('base')
+    await releaseTaskWorktree(taskRoot, second, b)
+    expect((await runCli('git', ['branch', '--list', b.branch!], repo)).stdout.trim()).toBe('')
+  })
+
+  it('keeps the selected source subdirectory even if it exists only in the working copy', async () => {
+    const root = await fixture()
+    const repo = path.join(root, 'source')
+    const taskRoot = path.join(root, 'tasks')
+    const subdir = path.join(repo, 'untracked', 'module')
+    await mkdir(subdir, { recursive: true })
+    await runCli('git', ['init', '-q'], repo)
+    await writeFile(path.join(repo, 'file.txt'), 'base')
+    await runCli('git', ['add', '.'], repo)
+    await runCli('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '-qm', 'base'], repo)
+    await writeFile(path.join(subdir, 'private.txt'), 'user work')
+    const id = randomUUID()
+    const isolated = await createTaskWorkspace(taskRoot, id, subdir, 'worktree')
+    expect(isolated.path).toBe(path.join(isolated.checkout!, 'untracked', 'module'))
+    await expect(readFile(path.join(isolated.path, 'private.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(path.join(subdir, 'private.txt'), 'utf8')).toBe('user work')
+    await expect(createTaskWorkspace(taskRoot, randomUUID(), root, 'worktree')).rejects.toThrow('需要 Git 工作区')
+  })
+
+  it('refuses to release a checkout under the configured Codex worktree directory', async () => {
+    const root = await fixture()
+    const repo = path.join(root, 'source')
+    const codex = path.join(root, 'codex')
+    const tasks = path.join(codex, 'worktrees', 'active', 'tasks')
+    await mkdir(repo)
+    await runCli('git', ['init', '-q'], repo)
+    await runCli('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.invalid', 'commit', '--allow-empty', '-qm', 'base'], repo)
+    vi.stubEnv('CODEX_HOME', codex)
+    const id = randomUUID()
+    const isolated = await createTaskWorkspace(tasks, id, repo, 'worktree')
+    await expect(releaseTaskWorktree(tasks, id, isolated)).rejects.toThrow('不属于该协作任务')
+    expect((await runCli('git', ['worktree', 'list', '--porcelain'], repo)).stdout).toContain(isolated.checkout)
   })
 })
 
