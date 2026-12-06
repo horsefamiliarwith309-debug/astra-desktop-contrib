@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { describeTurnError, isActiveRunError, isIntentionalInterruption, withActiveRunRetry } from '../src/main/turn-recovery'
+import { activeRunRetryPolicy, describeTurnError, isActiveRunError, isIntentionalInterruption, withActiveRunRetry } from '../src/main/turn-recovery'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -32,6 +32,42 @@ describe('turn recovery', () => {
 
     await expect(result).resolves.toBe('started')
     expect(operation).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps interactive retries short and gives scheduled turns a bounded recovery window', () => {
+    expect(activeRunRetryPolicy()).toEqual({ attempts: 3, delayMs: 300 })
+    expect(activeRunRetryPolicy(true)).toEqual({ attempts: 8, delayMs: 1_000 })
+  })
+
+  it('recovers a scheduled turn when teardown outlasts the interactive retry window', async () => {
+    vi.useFakeTimers()
+    const operation = vi.fn()
+      .mockRejectedValueOnce(new Error('session already has an active run'))
+      .mockRejectedValueOnce(new Error('session already has an active run'))
+      .mockRejectedValueOnce(new Error('session already has an active run'))
+      .mockResolvedValueOnce('started')
+    const policy = activeRunRetryPolicy(true)
+
+    const result = withActiveRunRetry(operation, policy.attempts, policy.delayMs)
+    await vi.advanceTimersByTimeAsync(6_000)
+
+    await expect(result).resolves.toBe('started')
+    expect(operation).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(28_000)
+    expect(operation).toHaveBeenCalledTimes(4)
+  })
+
+  it('stops retrying a persistent scheduled active-run conflict after eight attempts', async () => {
+    vi.useFakeTimers()
+    const operation = vi.fn().mockRejectedValue(new Error('session already has an active run'))
+    const policy = activeRunRetryPolicy(true)
+
+    const result = withActiveRunRetry(operation, policy.attempts, policy.delayMs)
+    const rejection = expect(result).rejects.toThrow('session already has an active run')
+    await vi.advanceTimersByTimeAsync(28_000)
+
+    await rejection
+    expect(operation).toHaveBeenCalledTimes(8)
   })
 
   it('does not retry unrelated failures', async () => {

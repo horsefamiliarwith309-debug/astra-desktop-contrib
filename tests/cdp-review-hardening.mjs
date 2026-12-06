@@ -20,6 +20,7 @@ const turnLog = path.join(root, 'turns.jsonl')
 const threadGate = path.join(root, 'thread-gate')
 const scheduledGate = path.join(root, 'scheduled-gate')
 const sendRoutingOnly = process.argv.includes('--send-routing-only')
+const scheduledRecoveryOnly = process.argv.includes('--scheduled-recovery-only')
 const executable = path.join(root, 'fake-review-astra.mjs')
 await copyFile(path.join(appRoot, 'tests', 'fixtures', 'fake-review-astra.mjs'), executable)
 const evidence = path.join(appRoot, 'test-evidence')
@@ -61,7 +62,7 @@ const { port } = listener.address()
 await new Promise((resolve) => listener.close(resolve))
 const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
   cwd: appRoot,
-  env: { ...process.env, ASTRA_DESKTOP_BIN: executable, ASTRA_LOCAL_STATE_ROOT: stateRoot, ASTRA_QA_TURN_LOG: turnLog, ASTRA_QA_THREAD_GATE: threadGate, ASTRA_QA_SCHEDULE_GATE: scheduledGate, CODEX_HOME: path.join(root, 'codex') },
+  env: { ...process.env, ASTRA_DESKTOP_BIN: executable, ASTRA_LOCAL_STATE_ROOT: stateRoot, ASTRA_CLI_CREDENTIALS_DIR: path.join(root, 'credentials'), ASTRA_QA_TURN_LOG: turnLog, ASTRA_QA_THREAD_GATE: threadGate, ASTRA_QA_SCHEDULE_GATE: scheduledGate, CODEX_HOME: path.join(root, 'codex'), MOI_AUTH_DIR: path.join(root, 'moi') },
   stdio: ['ignore', 'ignore', 'pipe'],
 })
 let output = ''
@@ -196,8 +197,26 @@ try {
   }
 
   await waitFor(async () => (await snapshot()).auth.state === 'not_configured', 'local CLI fixture')
-  await testSendRouting()
   if (!sendRoutingOnly) {
+    const prompt = '[scheduled-active-run] Verify one accepted scheduled turn'
+    const task = await call('createScheduledTask', {
+      name: 'Scheduled greeting', workspaceId: 'workspace', prompt, model: 'test-model', permissionMode: 'prompt',
+      schedule: { kind: 'daily', time: '12:00' }, enabled: false,
+    })
+    const run = await call('runScheduledTaskNow', task.id)
+    const completed = await waitFor(async () => (await snapshot()).scheduledRuns.find((entry) => entry.id === run.id && entry.status === 'completed'), 'scheduled run recovers after three active-run rejections')
+    assert.deepEqual(await logs(`${scheduledGate}.log`), [false, false, false, true].map((accepted) => ({ method: 'turn/start', accepted })))
+    await call('selectConversation', completed.conversationId)
+    const chat = (await snapshot()).conversations.find((entry) => entry.id === completed.conversationId)
+    assert.equal(chat.messages.filter((message) => message.role === 'user' && message.text === prompt).length, 1)
+    assert.equal(chat.messages.filter((message) => message.role === 'assistant' && message.status === 'completed').length, 1)
+    await rm(`${scheduledGate}.log`)
+    await call('deleteScheduledTask', task.id)
+    await call('deleteConversations', [completed.conversationId])
+    console.log(JSON.stringify({ scheduledAdmissionAttempts: 4, accepted: 1, recordedPrompts: 1 }))
+  }
+  if (!scheduledRecoveryOnly) await testSendRouting()
+  if (!sendRoutingOnly && !scheduledRecoveryOnly) {
     await call('selectConversation', archived.id)
     await sendSelectedMessage(evaluate, '继续归档会话')
     await idle(archived.id)
