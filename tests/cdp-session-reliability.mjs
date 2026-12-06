@@ -50,6 +50,7 @@ async function launch() {
     cwd: repo, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env,
       ASTRA_DESKTOP_BIN: path.join(repo, 'tests/fixtures/fake-reliability-astra.mjs'), ASTRA_QA_RECOVERY_STATE: recoveryState,
       ASTRA_LOCAL_STATE_ROOT: path.join(root, 'local'), CODEX_HOME: path.join(root, 'codex'), MOI_AUTH_DIR: path.join(root, 'moi'),
+      ASTRA_CLI_CREDENTIALS_DIR: path.join(root, 'credentials'),
       ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment },
   })
   child.stderr.on('data', (data) => { output = (output + data).slice(-5000) })
@@ -72,6 +73,7 @@ async function launch() {
   }
   await waitFor(() => evaluate('window.astraDesktop?.getSnapshot().then(s => s.auth.signedIn && s.models.length > 0)'), 'authenticated fixture')
   await waitFor(() => evaluate('Boolean(document.querySelector(".desktop-shell"))'), 'shell')
+  await send('Page.bringToFront')
 }
 async function stop() {
   socket?.close()
@@ -92,6 +94,7 @@ const click = async (selector) => {
 const clickText = (selector, text) => evaluate(String.raw`(() => {const el=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e=>e.textContent.replace(/\s/g,'')===${JSON.stringify(text.replaceAll(' ', ''))}); if(!el)throw new Error('Missing text ${text}');el.click()})()`)
 const idle = (id) => waitFor(async () => !(await snapshot()).runningConversationIds.includes(id), `idle ${id}`, 40_000)
 const rows = () => evaluate('document.querySelectorAll(".desktop-sidebar .workspace-group [data-conversation-id]").length')
+const workspaceToggle = '.desktop-sidebar .workspace-group-toggle'
 const logs = async () => (await readFile(`${recoveryState}.log`, 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line))
 const shoot = async (name, width = 1440, height = 900) => {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
@@ -115,9 +118,94 @@ const menu = async (id, recent = false) => {
 }
 const target = (id) => ({ workspaceId: 'w', conversationId: id })
 async function prompt(id, text) { const result = await call('sendMessage', text, [], target(id), 'queue'); assert(result.ok, JSON.stringify(result)) }
+
+async function pointerClick(selector) {
+  await evaluate(`document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'nearest' })`)
+  const position = await waitFor(() => evaluate(`(() => {
+    const button = document.querySelector(${JSON.stringify(selector)});
+    const rect = button?.getBoundingClientRect();
+    if (!rect?.width || !rect.height) return null;
+    const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+    return button.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+  })()`), `pointer can reach ${selector}`, 5_000)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position })
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...position })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...position })
+}
+
+const composerIsFocused = () => evaluate('document.activeElement === document.querySelector(".composer-input")')
+const composerText = () => evaluate('document.querySelector(".composer-input").value')
+const expectFocused = (label) => waitFor(composerIsFocused, label, 5_000)
+const typeIntoComposer = (text) => send('Input.insertText', { text })
+const collapsedAtStartup = () => evaluate(`(() => {
+  const groups = [...document.querySelectorAll('.desktop-sidebar .workspace-group-toggle')];
+  return groups.length > 0 && groups.every((button) => button.getAttribute('aria-expanded') === 'false');
+})()`)
+
+async function checkSidebarNavigation() {
+  const existingId = 'chat-1'
+  const existingDraft = '会话一的未发送草稿'
+  const newDraft = '新会话的未发送草稿'
+  const startupCollapsed = await collapsedAtStartup()
+  console.log(JSON.stringify({ startupCollapsed }))
+  await pointerClick(`.desktop-sidebar .recent-conversation-group [data-conversation-id="${existingId}"] .conversation-select`)
+  await waitFor(async () => (await snapshot()).settings.activeConversationId === existingId, 'clicked conversation becomes active')
+  await expectFocused('clicking a conversation focuses the composer')
+  await typeIntoComposer(existingDraft)
+  assert.equal(await composerText(), existingDraft)
+
+  await pointerClick('.desktop-sidebar .new-chat-button')
+  const newId = await waitFor(async () => {
+    const { activeConversationId } = (await snapshot()).settings
+    return activeConversationId !== existingId && activeConversationId
+  }, 'new conversation becomes active')
+  await expectFocused('new conversation focuses the composer')
+  assert.equal(await composerText(), '')
+  await typeIntoComposer(newDraft)
+  assert.equal(await composerText(), newDraft)
+  await shoot('125-new-conversation-focus-1440')
+
+  assert.equal(startupCollapsed, true, 'workspaces start collapsed')
+  assert.equal(await rows(), 0)
+  await pointerClick(workspaceToggle)
+  await waitFor(async () => await rows() > 0, 'manual workspace expansion shows its conversations')
+  await pointerClick(`.desktop-sidebar .workspace-group [data-conversation-id="${existingId}"] .conversation-select`)
+  await waitFor(async () => (await snapshot()).settings.activeConversationId === existingId, 'select the workspace conversation')
+  await expectFocused('workspace conversation focuses its own draft')
+  assert.equal(await composerText(), existingDraft)
+  await typeIntoComposer('，继续输入')
+  assert.equal(await composerText(), existingDraft + '，继续输入')
+  await pointerClick('.desktop-sidebar .new-chat-button')
+  await waitFor(async () => (await snapshot()).settings.activeConversationId === newId, 'reuse the empty conversation')
+  await expectFocused('reused empty conversation focuses its own draft')
+  assert.equal(await composerText(), newDraft)
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+  await pointerClick('.mobile-menu')
+  await pointerClick(`.navigation-drawer .workspace-group [data-conversation-id="${existingId}"] .conversation-select`)
+  await waitFor(async () => (await snapshot()).settings.activeConversationId === existingId, 'mobile drawer selects the conversation')
+  await expectFocused('composer takes focus after the mobile drawer closes')
+  assert.equal(await composerText(), existingDraft + '，继续输入')
+  await typeIntoComposer('，窄窗口')
+  assert.equal(await composerText(), existingDraft + '，继续输入，窄窗口')
+  await shoot('125-switched-conversation-focus-390', 390, 844)
+  assert.equal((await logs()).filter((item) => item.kind === 'turn/start').length, 0)
+
+  await stop()
+  await launch()
+  assert.equal(await collapsedAtStartup(), true, 'reopened app collapses previously expanded workspaces')
+  assert.equal(await rows(), 0)
+  await shoot('129-workspace-collapsed-after-restart-1440')
+  console.log(JSON.stringify({ desktopFocus: true, mobileFocus: true, isolatedUnsentDrafts: true, collapsedAfterRestart: true }))
+}
+
 try {
   await launch()
-  if (process.argv.includes('--theme-only')) {
+  const sidebarNavigationOnly = process.argv.includes('--sidebar-navigation-only')
+  if (!sidebarNavigationOnly && await collapsedAtStartup()) await click(workspaceToggle)
+  if (sidebarNavigationOnly) {
+    await checkSidebarNavigation()
+  } else if (process.argv.includes('--theme-only')) {
     await call('updateSettings', { themeMode: 'dark' })
     await menu('chat-0')
     await shoot('57-dark-menu')
