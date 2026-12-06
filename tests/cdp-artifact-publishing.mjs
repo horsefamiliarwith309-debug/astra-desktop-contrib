@@ -23,7 +23,7 @@ const unique = `${Date.now()}-${process.pid}`
 const sourceA = path.join(screenshots, `回归 ${unique} A.png`)
 const sourceB = path.join(screenshots, `回归 ${unique} B.png`)
 const outside = path.join(root, 'outside.png')
-const downloaded = path.join(os.homedir(), 'Downloads', path.basename(sourceA))
+const downloaded = path.join(root, path.basename(sourceA))
 const fakeCli = path.join(root, 'fake-artifact-astra.mjs')
 const runner = path.join(root, 'runner')
 
@@ -125,7 +125,6 @@ const child = spawn(electron, [runner, `--remote-debugging-port=${port}`, `--use
 let output = ''
 child.stderr.on('data', (chunk) => { output = `${output}${chunk}`.slice(-12_000) })
 let socket
-let downloadedByTest = false
 
 try {
   const target = await (async () => {
@@ -175,6 +174,9 @@ try {
     const conversation = snapshot.conversations.find((item) => item.id === ${JSON.stringify(id)});
     return conversation?.messages.flatMap((message) => message.attachments || []) || [];
   })`)
+  const messages = (id) => evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => (
+    snapshot.conversations.find((item) => item.id === ${JSON.stringify(id)})?.messages || []
+  ))`)
   const publish = async (id, sourcePath) => {
     if (id) await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(id)})`)
     const result = await evaluate(`window.astraDesktop.sendMessage(${JSON.stringify(`[publish-artifact] ${sourcePath}`)}, [], {
@@ -186,10 +188,13 @@ try {
       const lines = (await readFile(artifactLog, 'utf8')).trim().split('\n').filter(Boolean)
       return lines.map((line) => JSON.parse(line)).find((entry) => entry.sourcePath === sourcePath)
     }, `${sourcePath} publish result`)
-    assert.equal(published.ok, true, JSON.stringify(published))
+    assert.equal(published.ok, true, `${JSON.stringify(published)}\n${output}`)
     const conversationId = published.result.conversationId
     await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(conversationId)})`)
-    await waitFor(async () => (await attachments(conversationId)).length > 0, `${conversationId} attachment`)
+    await waitFor(async () => {
+      const reply = (await messages(conversationId)).findLast((message) => message.role === 'assistant' && !message.attachments?.length)
+      return reply?.status === 'completed' && reply.text === '图片已发布。'
+    }, `${sourcePath} assistant reply separate from the attachment`)
     return conversationId
   }
 
@@ -204,6 +209,8 @@ try {
   assert.equal(attachmentsB.length, 1)
   assert.equal(attachmentsA[0].name, path.basename(sourceA))
   assert.equal(attachmentsB[0].name, path.basename(sourceB))
+  const postedArtifact = (await messages(conversationB)).find((message) => message.attachments?.length)
+  assert.equal(postedArtifact.text, `已发布图片附件：${path.basename(sourceB)}`)
   assert.notEqual(attachmentsA[0].id, attachmentsB[0].id)
   assert.equal(await readFile(attachmentsA[0].path, 'base64'), pixelsA.toString('base64'))
   assert.equal(await readFile(attachmentsB[0].path, 'base64'), pixelsB.toString('base64'))
@@ -230,7 +237,6 @@ try {
   await evaluate(`document.querySelector('.assistant-message button[aria-label^="下载附件"]').click()`)
   await waitFor(async () => {
     if (!existsSync(downloaded)) return false
-    downloadedByTest = true
     return (await readFile(downloaded)).equals(pixelsA)
   }, 'downloaded attachment bytes')
   assert.equal(await readFile(downloaded, 'base64'), pixelsA.toString('base64'))
@@ -256,12 +262,39 @@ try {
   const rawPathError = await evaluate(`window.astraDesktop.readDocument(${JSON.stringify(outside)}).then(() => '', (error) => String(error))`)
   assert.match(rawPathError, /只能预览当前工作区内的文档/)
 
+  const browserImages = await evaluate(`(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 2;
+    const context = canvas.getContext('2d');
+    context.fillRect(0, 0, 2, 2);
+    return Object.fromEntries(['jpeg', 'webp'].map((format) => [format, canvas.toDataURL('image/' + format)]));
+  })()`)
+  const images = {
+    ...browserImages,
+    gif: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+  }
+  for (const [format, dataUrl] of Object.entries(images)) {
+    assert(dataUrl.startsWith(`data:image/${format};base64,`))
+    const file = path.join(screenshots, `格式样本.${format}`)
+    const bytes = Buffer.from(dataUrl.split(',')[1], 'base64')
+    await writeFile(file, bytes)
+    const id = await publish(null, file)
+    const [attachment] = await attachments(id)
+    assert.equal(attachment.mimeType, `image/${format}`)
+    assert((await readFile(attachment.path)).equals(bytes))
+    await waitFor(`(() => [...document.querySelectorAll('.assistant-message .message-image-preview img')]
+      .some((image) => image.src === ${JSON.stringify(attachment.url)} && image.complete && image.naturalWidth > 0))()`,
+    `real ${format} preview`)
+  }
+
   await writeFile(path.join(evidence, 'result.json'), JSON.stringify({
     ok: true,
     checks: [
       'real automation-cli publish through active Astra processes',
       'two conversations receive only their own attachments',
       'real Electron image protocol decode and preview',
+      'PNG, JPEG, WebP and GIF publish and preview with original bytes',
+      'assistant reply streams to its own message after publishing',
       'real saveDocumentAs IPC downloads byte-identical PNG',
       '1440x900 and 390x844 layouts have no root horizontal overflow',
       'outside paths are rejected without adding attachments',
@@ -278,6 +311,5 @@ try {
     await Promise.race([once(child, 'exit'), new Promise((resolve) => setTimeout(resolve, 5_000))])
     if (child.exitCode === null) child.kill('SIGKILL')
   }
-  if (downloadedByTest) await rm(downloaded, { force: true })
   await rm(root, { recursive: true, force: true })
 }

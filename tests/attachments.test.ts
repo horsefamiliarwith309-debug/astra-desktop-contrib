@@ -6,15 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const state = vi.hoisted(() => ({
   userData: '',
   decodeEmpty: false,
+  closeDecoder: vi.fn(),
   handler: (request: Request) => Promise.resolve(new Response()),
 }))
 vi.mock('electron', () => ({
   app: { getPath: () => state.userData },
-  nativeImage: {
-    createFromBuffer: () => ({
-      isEmpty: () => state.decodeEmpty,
-      getSize: () => ({ width: 1, height: 1 }),
-    }),
+  WebContentsView: class {
+    webContents = {
+      loadURL: async () => undefined,
+      executeJavaScript: async () => !state.decodeEmpty,
+      isDestroyed: () => false,
+      close: state.closeDecoder,
+    }
   },
   protocol: { handle: (_scheme: string, handler: (request: Request) => Promise<Response>) => { state.handler = handler } },
 }))
@@ -34,6 +37,7 @@ async function temporaryRoot() {
 beforeEach(() => {
   state.userData = ''
   state.decodeEmpty = false
+  state.closeDecoder.mockClear()
 })
 
 afterEach(async () => {
@@ -95,6 +99,7 @@ describe('publishImageAttachment', () => {
     await writeFile(path.join(workspace, 'undecodable.png'), PNG)
     state.decodeEmpty = true
     await expect(publishImageAttachment(workspace, 'undecodable.png')).rejects.toThrow('图片无法解码')
+    expect(state.closeDecoder).toHaveBeenCalledTimes(2)
     state.decodeEmpty = false
 
     await writeFile(path.join(outside, 'outside.png'), PNG)

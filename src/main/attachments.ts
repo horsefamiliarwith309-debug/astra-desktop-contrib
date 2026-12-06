@@ -1,4 +1,4 @@
-import { app, nativeImage, protocol } from 'electron'
+import { app, protocol, WebContentsView } from 'electron'
 import { mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { MAX_FILE_ATTACHMENTS, MAX_IMAGE_BYTES } from '@shared/constants'
@@ -92,6 +92,29 @@ export async function saveFileAttachments(files: FileAttachmentInput[]): Promise
   }
 }
 
+async function canDecodeImage(dataUrl: string): Promise<boolean> {
+  // Use the same Chromium codecs as the preview. nativeImage is limited to PNG and JPEG.
+  const { webContents } = new WebContentsView({
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  })
+  try {
+    await webContents.loadURL('about:blank')
+    return await webContents.executeJavaScript(`(async () => {
+      try {
+        const data = await (await fetch(${JSON.stringify(dataUrl)})).blob();
+        const bitmap = await createImageBitmap(data);
+        const valid = bitmap.width > 0 && bitmap.height > 0;
+        bitmap.close();
+        return valid;
+      } catch {
+        return false;
+      }
+    })()`)
+  } finally {
+    if (!webContents.isDestroyed()) webContents.close()
+  }
+}
+
 /** Copy an existing local image into the attachment store after enforcing path and decode boundaries. */
 export async function publishImageAttachment(workspacePath: string, sourcePath: string): Promise<FileAttachment> {
   if (!sourcePath.trim()) throw new Error('请提供要发布的图片路径。')
@@ -121,8 +144,7 @@ export async function publishImageAttachment(workspacePath: string, sourcePath: 
   const buffer = await readFile(resolved)
   const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`
   parseImageDataUrl(dataUrl)
-  const decoded = nativeImage.createFromBuffer(buffer)
-  if (decoded.isEmpty() || decoded.getSize().width <= 0 || decoded.getSize().height <= 0) {
+  if (!await canDecodeImage(dataUrl)) {
     throw new Error('图片无法解码，请提供有效的 PNG、JPEG、WebP 或 GIF 文件。')
   }
   const [attachment] = await saveFileAttachments([{

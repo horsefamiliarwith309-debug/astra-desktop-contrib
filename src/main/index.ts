@@ -1051,7 +1051,10 @@ async function bindConversation(
 }
 
 function streamingMessage(conversation: Conversation): ChatMessage {
-  return [...conversation.messages].reverse().find((message) => message.role === 'assistant') || conversation.messages.at(-1)!
+  const messages = [...conversation.messages].reverse()
+  return messages.find((message) => message.role === 'assistant' && message.status === 'streaming')
+    || messages.find((message) => message.role === 'assistant')
+    || messages[0]!
 }
 
 function messageSteps(message: ChatMessage): NonNullable<ChatMessage['steps']> {
