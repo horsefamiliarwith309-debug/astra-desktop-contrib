@@ -222,6 +222,8 @@ function Sidebar({
   snapshot,
   activeWorkspace,
   conversations,
+  expandedWorkspaceIds,
+  onToggleWorkspaceGroup,
   batchMode,
   selectedIds,
   onSelect,
@@ -260,6 +262,8 @@ function Sidebar({
   snapshot: DesktopSnapshot
   activeWorkspace?: Workspace
   conversations: Conversation[]
+  expandedWorkspaceIds: ReadonlySet<string>
+  onToggleWorkspaceGroup: (id: string) => void
   batchMode: boolean
   selectedIds: string[]
   onSelect: (id: string) => void
@@ -299,7 +303,6 @@ function Sidebar({
   const [archivedView, setArchivedView] = useState(false)
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [openWorkspaceMenuId, setOpenWorkspaceMenuId] = useState<string | null>(null)
-  const [collapsedWorkspaceIds, setCollapsedWorkspaceIds] = useState<Set<string>>(new Set())
   const [workspacePageSizes, setWorkspacePageSizes] = useState<Record<string, number>>({})
   const [recentCollapsed, setRecentCollapsed] = useState(false)
   const [recentVisibleCount, setRecentVisibleCount] = useState(RECENT_CONVERSATION_PAGE_SIZE)
@@ -345,7 +348,7 @@ function Sidebar({
     ? [
       ...snapshot.workspaces.map((workspace) => {
         const allItems = buildWorkspaceConversationItems(conversations, workspace.id)
-        const collapsed = !batchMode && collapsedWorkspaceIds.has(workspace.id)
+        const collapsed = !batchMode && !expandedWorkspaceIds.has(workspace.id)
         const visibleCount = workspacePageSizes[workspace.id] || WORKSPACE_CONVERSATION_PREVIEW_COUNT
         const showAll = batchMode || visibleCount >= allItems.length
         return {
@@ -371,14 +374,6 @@ function Sidebar({
   }
   const toggleSelection = (id: string) => {
     onSelectionChange(selected.has(id) ? selectedIds.filter((item) => item !== id) : [...selectedIds, id])
-  }
-  const toggleWorkspaceSet = (setter: typeof setCollapsedWorkspaceIds, id: string) => {
-    setter((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
   }
   const navigationItems: MenuProps['items'] = [
     { key: 'work', label: ui("目标与任务"), icon: <FlagOutlined /> },
@@ -461,7 +456,7 @@ function Sidebar({
             aria-label={ui`${collapsed ? ui("展开") : ui("收起")}工作区 ${workspace.name}`}
             aria-expanded={!collapsed}
             className="workspace-group-toggle"
-            onClick={() => { toggleWorkspaceSet(setCollapsedWorkspaceIds, workspace.id); setWorkspacePageSizes((current) => ({ ...current, [workspace.id]: WORKSPACE_CONVERSATION_PREVIEW_COUNT })) }}
+            onClick={() => { onToggleWorkspaceGroup(workspace.id); setWorkspacePageSizes((current) => ({ ...current, [workspace.id]: WORKSPACE_CONVERSATION_PREVIEW_COUNT })) }}
           />
         </div>
     )
@@ -942,6 +937,14 @@ type ComposerMentionOption = {
   attach?: true
 }
 type ComposerDraft = { text: string; files: FileAttachmentInput[]; references: DraftReference[] }
+type ComposerFocusRequest = {
+  conversationId: string
+  navigation: number
+  authRevision: number
+  trigger: Element | null
+  fromDrawer: boolean
+  fromPalette: boolean
+}
 
 const EMPTY_COMPOSER: ComposerDraft = { text: '', files: [], references: [] }
 const MENTION_LIST_ID = 'composer-conversation-mentions'
@@ -987,7 +990,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [mcpBusy, setMcpBusy] = useState('')
   const [mcpTestResult, setMcpTestResult] = useState<McpTestResult | null>(null)
   const [navigationOpen, setNavigationOpen] = useState(false)
+  const [navigationClosingForFocus, setNavigationClosingForFocus] = useState(false)
   const [conversationPanelOpen, setConversationPanelOpen] = useState(true)
+  const [expandedWorkspaceIds, setExpandedWorkspaceIds] = useState(() => new Set<string>())
   const [batchMode, setBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null)
@@ -1032,6 +1037,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const documentRequestRef = useRef(0)
   const accountRevisionRef = useRef(0)
   const inputRef = useRef<ComponentRef<typeof Input.TextArea>>(null)
+  const composerNavigationRef = useRef(0)
+  const [composerFocusRequest, setComposerFocusRequest] = useState<ComposerFocusRequest | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const logoClickTimes = useRef<number[]>([])
   const versionClickTimes = useRef<number[]>([])
@@ -1104,6 +1111,29 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const codexHistoryOnly = conversation?.source === 'codex' && conversation.resumeUnavailable
   const worktreeReleased = Boolean(conversation?.delegatedWorkspace?.releasedAt)
   const conversationReadOnly = codexHistoryOnly || worktreeReleased || Boolean(conversation?.snapshotReadError)
+  useEffect(() => {
+    const request = composerFocusRequest
+    if (!request || request.navigation !== composerNavigationRef.current) return
+    if (view !== 'chat' || request.authRevision !== snapshot?.authRevision || settingsOpen || workspaceCreatorOpen || paletteOpen) {
+      setComposerFocusRequest(null)
+      return
+    }
+    if (navigationOpen || navigationClosingForFocus || conversation?.id !== request.conversationId) return
+    const frame = window.requestAnimationFrame(() => {
+      if (request.navigation !== composerNavigationRef.current) return
+      setComposerFocusRequest(null)
+      const focused = document.activeElement
+      const input = inputRef.current
+      if (!input || conversationReadOnly) return
+      // Allow the navigation overlay to restore its opener, while respecting other focus moves.
+      if (focused === request.trigger || focused === document.body || focused === input.resizableTextArea?.textArea
+        || (request.fromDrawer && focused?.matches('.mobile-menu'))
+        || (request.fromPalette && focused?.matches('.header-command-button'))) {
+        input.focus({ cursor: 'end', preventScroll: true })
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [composerFocusRequest, conversation?.id, conversationReadOnly, navigationClosingForFocus, navigationOpen, paletteOpen, settingsOpen, snapshot?.authRevision, view, workspaceCreatorOpen])
   const missingCheckpoint = conversation?.checkpoints?.find((checkpoint) => (
     checkpoint.unavailableReason && !conversation.messages.some((item) => item.id === checkpoint.messageId)
   ))
@@ -1609,11 +1639,27 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     inputRef.current?.focus()
   }, [setDraft])
 
-  const selectConversationById = useCallback((id: string) => {
+  const navigateToComposer = useCallback((activate: () => Promise<string>) => {
+    const navigation = ++composerNavigationRef.current
+    const authRevision = accountRevisionRef.current
+    const trigger = document.activeElement
+    if (navigationOpen) setNavigationClosingForFocus(true)
     setView('chat')
     setNavigationOpen(false)
-    void execute(() => window.astraDesktop.selectConversation(id))
-  }, [execute])
+    void execute(async () => {
+      const conversationId = await activate()
+      if (navigation === composerNavigationRef.current && authRevision === accountRevisionRef.current) {
+        setComposerFocusRequest({ conversationId, navigation, authRevision, trigger, fromDrawer: navigationOpen, fromPalette: paletteOpen })
+      }
+    })
+  }, [execute, navigationOpen, paletteOpen])
+
+  const selectConversationById = useCallback((id: string) => {
+    navigateToComposer(async () => {
+      await window.astraDesktop.selectConversation(id)
+      return id
+    })
+  }, [navigateToComposer])
 
   const copyConversationId = useCallback((id: string) => {
     void execute(() => navigator.clipboard.writeText(id), ui("会话 ID 已复制"))
@@ -1750,12 +1796,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }, [settingsOpen, refreshExternalCapabilities])
 
   const newConversation = useCallback(() => {
-    setNavigationOpen(false)
     setBatchMode(false)
     setSelectedIds([])
-    setView('chat')
-    void execute(() => window.astraDesktop.newConversation())
-  }, [execute])
+    navigateToComposer(async () => (await window.astraDesktop.newConversation()).id)
+  }, [navigateToComposer])
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -2110,6 +2154,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }
 
   const selectWorkspace = (id: string) => {
+    composerNavigationRef.current += 1
     const workspace = snapshot?.workspaces.find((item) => item.id === id)
     if (workspace) secrets.ignite(workspace)
     setConversationPanelOpen(true)
@@ -2237,15 +2282,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     snapshot,
     activeWorkspace,
     conversations,
+    expandedWorkspaceIds,
+    onToggleWorkspaceGroup: (id: string) => setExpandedWorkspaceIds((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    }),
     batchMode,
     selectedIds,
     onSelect: (id: string) => {
-      setNavigationOpen(false)
       setConversationPanelOpen(true)
       setBatchMode(false)
       setSelectedIds([])
-      setView('chat')
-      void execute(() => window.astraDesktop.selectConversation(id))
+      selectConversationById(id)
     },
     onWorkspace: selectWorkspace,
     onAdd: () => setWorkspaceCreatorOpen(true),
@@ -3175,7 +3225,15 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         {update?.releaseNotes && <div className="update-confirm-notes">{update.releaseNotes}</div>}
       </Modal>
 
-      <Drawer open={navigationOpen} onClose={() => setNavigationOpen(false)} placement="left" size={360} closable={false} className="navigation-drawer">
+      <Drawer
+        open={navigationOpen}
+        onClose={() => setNavigationOpen(false)}
+        afterOpenChange={(open) => { if (!open) setNavigationClosingForFocus(false) }}
+        placement="left"
+        size={360}
+        closable={false}
+        className="navigation-drawer"
+      >
         <div className="drawer-navigation">
           <Sidebar {...sidebarProps} onClose={() => setNavigationOpen(false)} />
         </div>
