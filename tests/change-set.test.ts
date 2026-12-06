@@ -10,7 +10,7 @@ vi.mock('electron', () => ({
   app: { getPath: (name: string) => name === 'userData' ? state.userData : '/tmp' },
 }))
 
-import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, readWorkspaceChangeSetPatch, type WorkspaceTreeSnapshot } from '../src/main/change-set'
+import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from '../src/main/change-set'
 
 const execute = promisify(execFile)
 const git = (cwd: string, args: string[]) => execute('git', ['-C', cwd, ...args])
@@ -87,17 +87,68 @@ describe('workspace change sets', () => {
     expect(await readFile(path.join(workspace, 'file.txt'), 'utf8')).toBe('after\n')
   })
 
-  it('preserves file and line totals when Git patch output exceeds the byte limit', async () => {
+  it('reviews a multi-file Diff over 10 MiB in bounded chunks from the saved snapshot', async () => {
     const baseline = (await capture(repo))!
-    const largeText = `${'x'.repeat(512)}\n`.repeat(22_000)
-    await writeFile(path.join(repo, 'huge.txt'), largeText)
+    const largeText = `${'文'.repeat(171)}\n`.repeat(11_000)
+    for (const name of ['one.txt', 'two.txt']) await writeFile(path.join(repo, name), largeText)
     const changes = (await createWorkspaceChangeSet('workspace', 'large-patch', repo, baseline))!
     expect(changes).toMatchObject({
-      fileCount: 1, additions: 22_000, deletions: 0, patchPath: '',
-      files: [{ path: 'huge.txt', status: 'added', additions: 22_000, deletions: 0 }],
-      unavailableReason: expect.stringContaining('超过 10 MB'),
+      fileCount: 2, additions: 22_000, deletions: 0, patchPath: '', fileReview: { unavailable: 0 },
     })
-    await expect(readWorkspaceChangeSetPatch(changes)).rejects.toThrow('请在工作区查看文件改动')
+    await writeFile(path.join(repo, 'one.txt'), 'live change after the checkpoint\n')
+    await disposeWorkspaceTree(baseline)
+    const files = (await listWorkspaceReviewFiles(changes, 1)).files
+    expect(files.map((file) => file.path)).toEqual(['one.txt', 'two.txt'])
+    for (const file of files) {
+      const chunks: string[] = []
+      for (let i = 1; i <= file.chunks; i += 1) {
+        const chunk = await readWorkspaceReviewChunk(changes, file.index, i)
+        expect(Buffer.byteLength(chunk)).toBeLessThanOrEqual(32 * 1024)
+        chunks.push(chunk)
+      }
+      expect(chunks.join('').split('\n').filter((line) => line.startsWith('+文')).join('\n') + '\n')
+        .toBe(largeText.split('\n').filter(Boolean).map((line) => `+${line}`).join('\n') + '\n')
+    }
+    await expect(readWorkspaceReviewChunk(changes, 0, files[0].chunks + 1)).rejects.toThrow('分段超出范围')
+    await expect(listWorkspaceReviewFiles(changes, 2)).rejects.toThrow('文件页码超出范围')
+    await rm(path.join(state.userData, 'change-sets', changes.fileReview!.id, '0.patch'))
+    await expect(readWorkspaceReviewChunk(changes, 0, 1)).rejects.toThrow('无法读取保存的 Diff 分段')
+    expect(await readWorkspaceReviewChunk(changes, files[1].index, 1)).toContain('diff --git a/two.txt')
+  }, 15_000)
+
+  it('paginates beyond 200 files and explains binary, encoding and file-size limits', async () => {
+    const baseline = (await capture(repo))!
+    await Promise.all(Array.from({ length: 205 }, (_, i) =>
+      writeFile(path.join(repo, `file-${String(i).padStart(3, '0')}.txt`), `line ${i}\n`)))
+    await writeFile(path.join(repo, 'binary.dat'), Buffer.from([0, 128, 255]))
+    await writeFile(path.join(repo, 'encoding.txt'), Buffer.from([65, 255, 10]))
+    await writeFile(path.join(repo, 'oversized.txt'), `${'x'.repeat(1024)}\n`.repeat(17_000))
+    await writeFile(path.join(repo, 'special\tline\n[name].txt'), 'valid literal path\n')
+    const changes = (await createWorkspaceChangeSet('workspace', 'many-files', repo, baseline))!
+    expect(changes.fileCount).toBe(209)
+    expect(changes.files).toHaveLength(200)
+    expect(changes.fileReview?.unavailable).toBe(3)
+    const first = await listWorkspaceReviewFiles(changes, 1)
+    const last = await listWorkspaceReviewFiles(changes, Math.ceil(first.total / first.pageSize))
+    expect(first.files[0]).toMatchObject({ path: 'binary.dat', unavailable: 'binary', chunks: 0 })
+    expect(first.files[1]).toMatchObject({ path: 'encoding.txt', unavailable: 'encoding', chunks: 0 })
+    expect(last.files.find((file) => file.path === 'oversized.txt')?.unavailable).toBe('file-limit')
+    const literal = last.files.at(-1)!
+    expect(literal.path).toBe('special\tline\n[name].txt')
+    expect(await readWorkspaceReviewChunk(changes, literal.index, 1)).toContain('+valid literal path')
+    await expect(readWorkspaceReviewChunk(changes, first.files[0].index, 1)).rejects.toThrow('分段超出范围')
+  }, 15_000)
+
+  it('keeps UTF-8 code points whole when a single line spans several chunks', async () => {
+    const baseline = (await capture(repo))!
+    const longLine = '😀'.repeat(9_000)
+    await writeFile(path.join(repo, 'unbroken.txt'), longLine)
+    await writeFile(path.join(repo, 'binary.dat'), Buffer.from([0, 1, 255]))
+    const changes = (await createWorkspaceChangeSet('workspace', 'long-line', repo, baseline))!
+    const file = (await listWorkspaceReviewFiles(changes, 1)).files.at(-1)!
+    const pieces = await Promise.all(Array.from({ length: file.chunks }, (_, i) => readWorkspaceReviewChunk(changes, file.index, i + 1)))
+    expect(pieces.length).toBeGreaterThan(1)
+    expect(pieces.join('')).toContain(`+${longLine}`)
   })
 
   it('allows patches at the read limit and rejects one byte above it', async () => {

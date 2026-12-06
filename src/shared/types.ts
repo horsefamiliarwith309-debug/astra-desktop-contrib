@@ -350,8 +350,21 @@ export interface WorkspaceChangeSet {
   additions: number
   deletions: number
   patchPath: string
+  fileReview?: { id: string; unavailable: number }
   unavailableReason?: string
   undoneAt?: string
+}
+
+export interface WorkspaceReviewFile extends WorkspaceFileChange {
+  index: number
+  chunks: number
+  unavailable?: 'binary' | 'encoding' | 'file-limit' | 'snapshot-limit' | 'unreadable'
+}
+
+export interface WorkspaceReviewPage {
+  files: WorkspaceReviewFile[]
+  total: number
+  pageSize: number
 }
 
 export type TaskCheckpointKind = 'turn_started' | 'step_completed' | 'turn_completed' | 'turn_failed' | 'turn_interrupted' | 'manual'
@@ -1102,6 +1115,8 @@ export type DesktopApi = {
   writeClipboard(text: string): Promise<void>
   exportConversation(id: string, format: 'markdown' | 'json'): Promise<string | null>
   reviewConversationChanges(conversationId: string, messageId: string): Promise<{ patch: string }>
+  listConversationChangeFiles(conversationId: string, messageId: string, page: number): Promise<WorkspaceReviewPage>
+  readConversationChangeChunk(conversationId: string, messageId: string, file: number, chunk: number): Promise<string>
   interrupt(conversationId?: string): Promise<void>
   respondApproval(id: string, decision: 'allow_once' | 'always' | 'deny'): Promise<void>
   getAutomationState(): Promise<AutomationState>
