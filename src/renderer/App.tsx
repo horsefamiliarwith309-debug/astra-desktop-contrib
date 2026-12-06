@@ -89,6 +89,7 @@ import { WorkspaceBriefingPanel } from './WorkspaceBriefingPanel'
 import { ConversationReferenceModal } from './ConversationReferenceModal'
 import { AstraImportModal } from './AstraImportModal'
 import { CodexImportSelectionModal, type CodexImportSelection } from './CodexImportSelectionModal'
+import { AgentImportSettings } from './AgentImportSettings'
 import { codexImportItems, codexImportPercent, codexImportRemainingMs, codexSelectionLabel, formatCodexImportRemaining } from './codex-import-view'
 import { ConversationDispatchModal } from './ConversationDispatchModal'
 import { CollaborationCenter } from './CollaborationCenter'
@@ -919,6 +920,7 @@ function DataImportView({
           }}
         />
       )}
+      <AgentImportSettings />
     </div>
   )
 }

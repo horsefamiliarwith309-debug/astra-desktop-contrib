@@ -11,9 +11,11 @@ const groups: Group[] = ['workspaces', 'conversations', 'skills', 'mcpServers', 
 const resourceGroups: CodexResourceKey[] = ['skills', 'mcpServers', 'plugins', 'memories', 'automations']
 const PAGE_SIZE = 80
 
-export function CodexImportSelectionModal({ open, detection, initialSelection, onCancel, onConfirm }: {
+export function CodexImportSelectionModal({ open, detection, sourceLabel = 'Codex', supportsWorkspaceSkills = true, initialSelection, onCancel, onConfirm }: {
   open: boolean
   detection: CodexDetection
+  sourceLabel?: string
+  supportsWorkspaceSkills?: boolean
   initialSelection: CodexImportSelection | null
   onCancel: () => void
   onConfirm: (selection: CodexImportSelection) => void
@@ -91,7 +93,7 @@ export function CodexImportSelectionModal({ open, detection, initialSelection, o
   return (
     <Modal
       wrapClassName="codex-import-selection-modal"
-      title={ui("选择 Codex 导入内容")}
+      title={ui`选择 ${sourceLabel} 导入内容`}
       open={open}
       width={720}
       okText={ui`确认选择（${total}）`}
@@ -137,10 +139,12 @@ export function CodexImportSelectionModal({ open, detection, initialSelection, o
               {key === 'conversations' && <p className="codex-selection-hint">{ui("对话沿用轻量导入。会话所需的工作区会按需建立。")}</p>}
               {key === 'skills' && <>
                 <p className="codex-selection-hint">{ui("导入选中的全局 Skill 及随附文件。同名的 Astra Skill 保留原版本。")}</p>
-                <Checkbox checked={includeWorkspaceSkills && selected('workspaces').length > 0} disabled={!selected('workspaces').length}
-                  onChange={(event) => setIncludeWorkspaceSkills(event.target.checked)}>
-                  {ui("同时导入所选独立工作区的项目 Skill")}
-                </Checkbox>
+                {supportsWorkspaceSkills && (
+                  <Checkbox checked={includeWorkspaceSkills && selected('workspaces').length > 0} disabled={!selected('workspaces').length}
+                    onChange={(event) => setIncludeWorkspaceSkills(event.target.checked)}>
+                    {ui("同时导入所选独立工作区的项目 Skill")}
+                  </Checkbox>
+                )}
               </>}
             </section>
           ) : null,

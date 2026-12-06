@@ -25,7 +25,9 @@ import { DesktopIpc, type DesktopCommands } from './desktop-ipc'
 import { ConversationPersistence } from './conversation-persistence'
 import { extendConversationFromJournal, listAstraJournals, readAstraJournal, resolveAstraJournalSelection } from './journal'
 import { codexImportRoot, detectCodexResources, importCodexSnapshot, isCodexImportConversationPath, resetCodexImportFiles } from './codex-import'
-import { ensureImportedResourcesActivated, resetImportedCodexResources } from './imported-resources'
+import { agentImportRoot, detectAgentImport as detectAgentSource, importAgentSnapshot, resetAgentImportFiles } from './agent-import'
+import type { AgentImportProgress, AgentImportSource } from '@shared/types'
+import { ensureImportedResourcesActivated, resetImportedAgentResources, resetImportedCodexResources } from './imported-resources'
 import { canUseImportedWorkspace, isCodexWorkspace } from './codex-workspace'
 import { isAstraConversationPath, saveAstraConversationSnapshot } from './astra-conversations'
 import { codexContinuationPrompt, findEmptyConversation, normalizeEmptyConversations, sideTaskContinuationPrompt } from './conversation-context'
@@ -1749,6 +1751,123 @@ async function withCodexImportMutation<T>(run: () => Promise<T>): Promise<T> {
   } finally {
     codexImportMutation = false
   }
+}
+
+type AgentMemoryRecord = { threadId?: unknown; workspacePath?: unknown; memory?: unknown }
+type AgentMemoryData = {
+  workspaces: Array<{ id: string; path: string }>
+  conversations: Array<{ id: string; workspaceId: string }>
+}
+
+async function readAgentMemoryRecords(source: AgentImportSource): Promise<AgentMemoryRecord[]> {
+  try {
+    const parsed = JSON.parse(await readFile(path.join(agentImportRoot(source), 'memories.json'), 'utf8')) as { memories?: AgentMemoryRecord[] }
+    return Array.isArray(parsed.memories) ? parsed.memories : []
+  } catch {
+    return []
+  }
+}
+
+function agentMemoryTarget(source: AgentImportSource, data: AgentMemoryData, memory: AgentMemoryRecord, selectedWorkspaces?: string[]) {
+  const hasThread = typeof memory.threadId === 'string'
+  const conversation = hasThread
+    ? data.conversations.find((item) => item.id === `${source}:${memory.threadId}`)
+    : undefined
+  if (hasThread && !conversation) return { conversation: undefined, workspace: undefined }
+  const selectedPath = selectedWorkspaces?.[0]
+  const memoryPath = typeof memory.workspacePath === 'string' ? memory.workspacePath : selectedPath
+  const workspace = conversation
+    ? data.workspaces.find((item) => item.id === conversation.workspaceId)
+    : memoryPath
+      ? data.workspaces.find((item) => path.resolve(item.path) === path.resolve(memoryPath))
+      : data.workspaces.find((item) => item.id.startsWith(`${source}:workspace:`))
+  return { conversation, workspace }
+}
+
+async function importAgentMemoryRecords(source: AgentImportSource, data: AgentMemoryData, options: CodexImportOptions): Promise<number> {
+  const existingByWorkspace = new Map<string, Set<string>>()
+  let failed = 0
+  for (const memory of await readAgentMemoryRecords(source)) {
+    if (typeof memory.memory !== 'string' || !memory.memory.trim()) continue
+    const { conversation, workspace } = agentMemoryTarget(source, data, memory, options.selectedWorkspaces)
+    if (!workspace) {
+      failed += 1
+      continue
+    }
+    let existing = existingByWorkspace.get(workspace.id)
+    if (!existing) {
+      existing = new Set(workspaceMemories().listMemories(workspace.id).map((item) => item.content.trim()))
+      existingByWorkspace.set(workspace.id, existing)
+    }
+    const content = memory.memory.trim()
+    if (existing.has(content)) continue
+    workspaceMemories().createMemory(workspace.id, 'decision', content, {
+      conversationId: conversation?.id,
+      candidate: true,
+    })
+    existing.add(content)
+  }
+  return failed
+}
+
+async function removeAgentMemoryRecords(source: AgentImportSource, data: AgentMemoryData): Promise<void> {
+  for (const memory of await readAgentMemoryRecords(source)) {
+    if (typeof memory.memory !== 'string' || !memory.memory.trim()) continue
+    const { conversation, workspace } = agentMemoryTarget(source, data, memory)
+    if (!workspace) continue
+    const content = memory.memory.trim()
+    for (const item of workspaceMemories().listMemories(workspace.id)) {
+      if (item.status !== 'candidate' || item.content.trim() !== content) continue
+      if (conversation && item.sourceConversationId !== conversation.id) continue
+      workspaceMemories().deleteMemory(item.id)
+    }
+  }
+}
+
+async function importAgentData(source: AgentImportSource, options: CodexImportOptions = {}): Promise<CodexImportResult> {
+  const data = await store.load()
+  let latestProgress: CodexImportProgress = { phase: 'preparing', current: 0, startedAt: new Date().toISOString() }
+  const reportProgress = (progress: CodexImportProgress) => {
+    latestProgress = progress
+    const event: AgentImportProgress = { ...progress, source }
+    if (window && !window.isDestroyed()) window.webContents.send('astra:agentImportProgress', event)
+  }
+  const result = await importAgentSnapshot(source, data, () => store.save(), options, reportProgress)
+  reportProgress({ ...latestProgress, phase: 'finalizing' })
+  await rebuildConversationSearch()
+  const failedMemories = await importAgentMemoryRecords(source, data, options)
+  if (failedMemories > 0) {
+    result.failed += failedMemories
+    result.memories = Math.max(0, result.memories - failedMemories)
+    result.resources?.warnings.push(`${failedMemories} 条记忆未找到目标工作区。`)
+  }
+  await broadcast()
+  return result
+}
+
+async function resetAgentData(source: AgentImportSource) {
+  const data = await store.load()
+  await removeAgentMemoryRecords(source, data)
+  const removedConversationIds = new Set(data.conversations.filter((conversation) => conversation.source === source).map((conversation) => conversation.id))
+  const removedConversations = removedConversationIds.size
+  data.conversations = data.conversations.filter((conversation) => !removedConversationIds.has(conversation.id))
+  const removedWorkspaceIds = new Set(data.workspaces.filter((workspace) => (
+    workspace.id.startsWith(`${source}:workspace:`)
+    && !data.conversations.some((conversation) => conversation.workspaceId === workspace.id)
+  )).map((workspace) => workspace.id))
+  data.workspaces = data.workspaces.filter((workspace) => !removedWorkspaceIds.has(workspace.id))
+  if (data.settings.activeConversationId && removedConversationIds.has(data.settings.activeConversationId)) {
+    data.settings.activeConversationId = null
+  }
+  if (removedWorkspaceIds.has(data.settings.activeWorkspaceId)) {
+    data.settings.activeWorkspaceId = data.workspaces[0]?.id || ''
+  }
+  await store.save()
+  await resetAgentImportFiles(source)
+  await resetImportedAgentResources(source)
+  await rebuildConversationSearch()
+  await broadcast()
+  return { removedWorkspaces: removedWorkspaceIds.size, removedConversations, worktreeWarnings: [] }
 }
 
 async function importCodex(options: CodexImportOptions = {}): Promise<CodexImportResult> {
@@ -4012,6 +4131,9 @@ function desktopCommands(): DesktopCommands {
     importCodex: (options) => withCodexImportMutation(() => importCodex(options)),
     resetCodexImport: () => withCodexImportMutation(resetCodexImport),
     detectCodex: async (options) => detectCodexResources((await store.load()).restrictWorkspaces, options?.includeArchived),
+    importAgent: (source, options) => withCodexImportMutation(() => importAgentData(source, options)),
+    resetAgentImport: (source) => withCodexImportMutation(() => resetAgentData(source)),
+    detectAgentImport: async (source, options) => detectAgentSource(source, (await store.load()).restrictWorkspaces, options?.includeArchived),
     openCodexImport: async () => {
       await shell.openPath(codexImportRoot())
     },
