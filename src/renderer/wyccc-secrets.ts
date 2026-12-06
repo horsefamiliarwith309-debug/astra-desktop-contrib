@@ -83,6 +83,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 
 export function useWycccSecrets() {
   const [discovered, setDiscovered] = useState<Set<DiscoveryId>>(readDiscoveries)
+  const discoveriesRef = useRef(discovered)
   const [observatoryOpen, setObservatoryOpen] = useState(false)
   const [moment, setMoment] = useState<WycccMomentState | null>(null)
   const [fossilOpen, setFossilOpen] = useState(false)
@@ -95,12 +96,12 @@ export function useWycccSecrets() {
   }, [])
 
   const discover = useCallback((id: DiscoveryId) => {
-    setDiscovered((current) => {
-      if (current.has(id)) return current
-      const next = new Set(current).add(id)
-      if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify([...next]))
-      return next
-    })
+    if (discoveriesRef.current.has(id)) return false
+    const next = new Set(discoveriesRef.current).add(id)
+    discoveriesRef.current = next
+    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_KEY, JSON.stringify([...next]))
+    setDiscovered(next)
+    return true
   }, [])
 
   const clearMomentTimer = useCallback(() => {
@@ -129,8 +130,7 @@ export function useWycccSecrets() {
   }, [discover, showMoment])
 
   const celebrateHandshake = useCallback(() => {
-    discover('handshake')
-    showMoment({ type: 'handshake' }, 1_400)
+    if (discover('handshake')) showMoment({ type: 'handshake' }, 1_400)
   }, [discover, showMoment])
 
   const showAuthorNote = useCallback(() => {
