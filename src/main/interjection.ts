@@ -27,6 +27,33 @@ export function settleGuidance(conversation: Conversation, turnId: string): void
   }
 }
 
+export function releaseReturnedGuidance(
+  conversation: Pick<Conversation, 'messages'>,
+  message: ChatMessage,
+  turnId: string,
+  outcome: 'completed' | 'failed' | 'interrupted',
+): boolean {
+  if (outcome === 'interrupted' || message.role !== 'user' || message.guidance?.turnId !== turnId
+    || message.guidance.status !== 'returned' || message.status !== 'interrupted'
+    || message.queuedFollowUpToTurnId === turnId) return false
+  const index = conversation.messages.indexOf(message)
+  if (index < 0) return false
+  message.status = 'queued'
+  message.queuedFollowUpToTurnId = turnId
+  // Live guidance appears beside the source turn. Append to the queue when it becomes eligible.
+  conversation.messages.splice(index, 1)
+  conversation.messages.push(message)
+  return true
+}
+
+export function isReturnedGuidanceFollowUp(message: ChatMessage): boolean {
+  return message.role === 'user' && message.guidance?.status === 'returned'
+    && message.queuedFollowUpToTurnId === message.guidance.turnId
+}
+
 export function isAdmittedConversationMessage(message: ChatMessage): boolean {
-  return message.status !== 'queued' && (!message.guidance || message.guidance.status === 'applied')
+  if (message.status === 'queued') return false
+  if (!message.guidance) return true
+  if (message.guidance.status === 'applied') return true
+  return isReturnedGuidanceFollowUp(message) && message.status === 'completed'
 }

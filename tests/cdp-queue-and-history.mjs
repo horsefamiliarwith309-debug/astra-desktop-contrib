@@ -20,6 +20,7 @@ const gate = path.join(root, 'bind-gate')
 const turnLog = path.join(root, 'turns.jsonl')
 const rpcLog = path.join(root, 'rpc.jsonl')
 const terminalGate = path.join(root, 'terminal-gate')
+const returnedAdmissionGate = path.join(root, 'returned-admission-gate')
 const authGate = path.join(root, 'auth-gate')
 const longToolGate = path.join(root, 'long-tool-release')
 const astraSnapshots = path.join(userData, 'conversations', 'astra')
@@ -85,6 +86,7 @@ const child = spawn(electron, ['.', '--no-sandbox', '--disable-gpu', `--remote-d
     ASTRA_LOCAL_STATE_ROOT: stateRoot, ASTRA_CLI_CREDENTIALS_DIR: path.join(root, 'credentials'), CODEX_HOME: path.join(root, 'codex'),
     MOI_AUTH_DIR: path.join(root, 'moi'), ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
     ASTRA_QA_TURN_LOG: turnLog, ASTRA_QA_BIND_GATE: gate, ASTRA_QA_RPC_LOG: rpcLog, ASTRA_QA_TERMINAL_GATE: terminalGate,
+    ASTRA_QA_RETURNED_ADMISSION_GATE: returnedAdmissionGate,
     ASTRA_QA_AUTH_GATE: authGate, ASTRA_QA_LONG_TOOL_GATE: longToolGate,
   },
   stdio: ['ignore', 'ignore', 'pipe'],
@@ -457,6 +459,48 @@ try {
   assert.deepEqual((await frames()).slice(beforeStop).map(({ method }) => method), ['turn/start', 'turn/interrupt'])
   assert.equal((await frames()).at(-1).params.turnId, stopApproval.turnId)
   await seeReceipt('当前任务已停止')
+
+  if (liveGuidance) {
+    const beforeReturnedFollowUp = (await frames()).length
+    await call('sendMessage', '保持审批，验证 returned 后续执行', [], scopeA)
+    const returnedApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'returned source approval')
+    await call('sendMessage', '先排队的请求', [], scopeA, 'queue')
+    await waitFor(async () => (await conversation(chatA.id)).messages.some((item) => item.text === '先排队的请求' && item.status === 'queued'), 'earlier draft stays queued')
+    await call('sendMessage', '拒绝投递的测试输入', [], scopeA)
+    await waitFor(async () => (await conversation(chatA.id)).messages.find((item) => item.text === '拒绝投递的测试输入')?.guidance?.status === 'returned', 'returned guidance waits for source settlement')
+    await call('respondApproval', returnedApproval.id, 'allow_once')
+    await waitFor(async () => {
+      const followUp = (await conversation(chatA.id)).messages.findLast((item) => item.text === '拒绝投递的测试输入')
+      return followUp?.status === 'completed' && !(await snapshot()).runningConversationIds.includes(chatA.id)
+    }, 'returned guidance completed as exactly one follow-up')
+    const returnedFrames = (await frames()).slice(beforeReturnedFollowUp)
+    assert.deepEqual(returnedFrames.map(({ method }) => method), ['turn/start', 'turn/guide', 'turn/start', 'turn/start'])
+    assert.deepEqual(returnedFrames.slice(2).map(({ params }) => params.input[0].text), ['先排队的请求', '拒绝投递的测试输入'])
+    const followUp = (await conversation(chatA.id)).messages.findLast((item) => item.text === '拒绝投递的测试输入')
+    assert.equal(followUp.queuedFollowUpToTurnId, returnedApproval.turnId)
+    assert.equal(followUp.guidance.status, 'returned')
+
+    const beforeRejectedFollowUp = (await frames()).length
+    const rejectedText = '拒绝投递且回退启动失败的测试输入'
+    await call('sendMessage', '保持审批，验证回退启动被拒', [], scopeA)
+    const rejectedApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'rejected follow-up source approval')
+    await call('sendMessage', rejectedText, [], scopeA)
+    await waitFor(async () => (await conversation(chatA.id)).messages.find((item) => item.text === rejectedText)?.guidance?.status === 'returned', 'guidance returned before admission failure')
+    await call('respondApproval', rejectedApproval.id, 'allow_once')
+    await waitFor(async () => (await frames()).slice(beforeRejectedFollowUp)
+      .some(({ method, params }) => method === 'turn/start' && params.input[0].text === rejectedText), 'follow-up dispatched before the rejection')
+    assert.equal((await conversation(chatA.id)).messages.find((item) => item.text === rejectedText)?.status, 'interrupted')
+    await writeFile(returnedAdmissionGate, 'reject')
+    await waitFor(async () => {
+      const chat = await conversation(chatA.id)
+      return chat.messages.some((item) => item.role === 'system' && item.text.includes('Synthetic follow-up admission denied.'))
+        && chat.messages.find((item) => item.text === rejectedText)?.status === 'failed'
+        && !(await snapshot()).runningConversationIds.includes(chatA.id)
+    }, 'rejected follow-up stays failed')
+    const rejectedFrames = (await frames()).slice(beforeRejectedFollowUp)
+    assert.deepEqual(rejectedFrames.map(({ method }) => method), ['turn/start', 'turn/guide', 'turn/start'])
+    console.log(JSON.stringify({ returnedGuidanceFifo: true, rejectedFollowUpNotAdmitted: true }))
+  }
 
   const beforeTool = (await frames()).length
   await call('sendMessage', '等待长工具完成', [], scopeA)
