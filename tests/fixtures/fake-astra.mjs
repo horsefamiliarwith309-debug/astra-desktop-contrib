@@ -196,11 +196,12 @@ function emitToolStep(turnId, name, description, at) {
   setTimeout(() => send({ jsonrpc: '2.0', method: 'item/completed', params: { item: { ...item, durationMs: 30 } } }), at + 60)
 }
 
-function emitStepScenario(turnId, checkpointOnly) {
+function emitStepScenario(turnId, checkpointOnly, includeInvestigation = false) {
   const steps = checkpointOnly
     ? [['write', 'Edit src/checkpoint.ts'], ['bash', '$ pnpm test'], ['read', 'Read src/checkpoint.ts'], ['search', 'Search checkpoint coverage']]
     : [['write', 'Edit src/feature.ts'], ['read', 'Read src/feature.ts'], ['grep', 'Search feature references'], ['shell', 'Run local inspection'], ['browser', 'Open preview'], ['desktop', 'Inspect desktop result']]
-  const boundary = checkpointOnly ? 2 : 4
+  if (includeInvestigation) steps.unshift(['read', 'Read src/checkpoint.ts'], ['search', 'Find verification targets'])
+  const boundary = checkpointOnly && !includeInvestigation ? 2 : 4
   steps.slice(0, boundary).forEach(([name, description], index) => emitToolStep(turnId, name, description, 30 + index * 120))
   setTimeout(() => {
     steps.slice(boundary).forEach(([name, description], index) => emitToolStep(turnId, name, description, index * 120))
@@ -305,8 +306,9 @@ input.on('line', (line) => {
       emitSubagentCheckpointScenario(turnId, process.env.ASTRA_FAKE_SUBAGENT_STATE)
       return
     }
-    if (prompt.includes('[steps]') || prompt.includes('[checkpoint]')) {
-      emitStepScenario(turnId, prompt.includes('[checkpoint]'))
+    const phaseCheckpoints = prompt.includes('[phase-checkpoints]')
+    if (prompt.includes('[steps]') || prompt.includes('[checkpoint]') || phaseCheckpoints) {
+      emitStepScenario(turnId, phaseCheckpoints || prompt.includes('[checkpoint]'), phaseCheckpoints)
       return
     }
     const release = prompt.includes('[hold-recent]') ? process.env.ASTRA_FAKE_RECENT_REPLY_RELEASE

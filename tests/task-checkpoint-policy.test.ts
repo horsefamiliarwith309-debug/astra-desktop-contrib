@@ -23,6 +23,12 @@ describe('intermediate checkpoint policy', () => {
     expect(shouldCreateStepCheckpoint(steps)).toBe(true)
   })
 
+  it('still checkpoints verification after a recorded edit phase', () => {
+    const verification = step('command', 'verify', 'pnpm test')
+    expect(shouldCreateStepCheckpoint([verification], 'edit')).toBe(true)
+    expect(shouldCreateStepCheckpoint([verification], 'command')).toBe(false)
+  })
+
   it('does not checkpoint a mixed burst based only on tool count', () => {
     const steps = Array.from({ length: 6 }, (_, index) => step(index % 2 ? 'search' : 'web', `step-${index}`))
     expect(shouldCreateStepCheckpoint(steps)).toBe(false)

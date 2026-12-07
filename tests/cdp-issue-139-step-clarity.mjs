@@ -118,7 +118,7 @@ try {
   await evaluate(`(() => {
     const input = document.querySelector('.composer-input')
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
-    setter.call(input, '[checkpoint]')
+    setter.call(input, '[phase-checkpoints]')
     input.dispatchEvent(new Event('input', { bubbles: true }))
     document.querySelector('.composer-send').click()
   })()`)
@@ -128,11 +128,15 @@ try {
   const current = (await snapshot()).conversations.find((item) => item.id === conversation.id)
   const message = current.messages.find((item) => item.role === 'assistant' && item.steps?.some((step) => step.kind === 'command'))
   const command = message?.steps.find((step) => step.kind === 'command' && step.detail === '$ pnpm test')
-  const checkpoint = current.checkpoints?.find((item) => item.kind === 'step_completed')
+  const phaseCheckpoints = current.checkpoints?.filter((item) => item.kind === 'step_completed') || []
   assert(command, 'Synthetic terminal step is missing.')
   assert.equal(command.title, '运行测试：pnpm test')
-  assert(checkpoint, 'Synthetic phase checkpoint is missing.')
-  assert.equal(checkpoint.label, '阶段完成 · 运行测试：pnpm test')
+  assert.equal(phaseCheckpoints.length, 2, 'Expected distinct edit and verification phases.')
+  const edit = message.steps.find((step) => step.kind === 'edit')
+  const editCheckpoint = phaseCheckpoints.find((item) => item.stepId === edit?.id)
+  const checkpoint = phaseCheckpoints.find((item) => item.stepId === command.id)
+  assert.equal(editCheckpoint?.label, '阶段完成 · 修改文件')
+  assert.equal(checkpoint?.label, '阶段完成 · 运行测试：pnpm test')
   assert(!current.checkpoints.some((item) => item.label === '阶段完成 · 终端命令'), 'Generic checkpoint label remains.')
 
   await evaluate(`(() => {
@@ -164,6 +168,7 @@ try {
   const result = {
     version: (await snapshot()).astraVersion,
     commandTitle: command.title,
+    editCheckpointLabel: editCheckpoint.label,
     checkpointLabel: checkpoint.label,
     layouts: layouts.map(({ width, scrollWidth }) => ({ width, scrollWidth })),
     errors,

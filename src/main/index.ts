@@ -961,8 +961,12 @@ function queueStepCheckpoint(conversation: Conversation, message: ChatMessage, s
   const previous = stepCheckpointQueues.get(conversation.id) || Promise.resolve()
   const operation = previous.catch(() => undefined).then(async () => {
     const recorded = checkpointedSteps.get(message) || new Set<string>()
-    const fresh = (snapshot.steps || []).filter((item) => item.status === 'completed' && !recorded.has(item.id))
-    if (!shouldCreateStepCheckpoint(fresh)) return
+    const completedSteps = (snapshot.steps || []).filter((item) => item.status === 'completed')
+    const fresh = completedSteps.filter((item) => !recorded.has(item.id))
+    const previousPhase = completedSteps.filter((item) => (
+      recorded.has(item.id) && item.kind !== 'thinking' && item.kind !== 'message'
+    )).at(-1)
+    if (!shouldCreateStepCheckpoint(fresh, previousPhase?.kind)) return
     await createTaskCheckpoint(conversation, {
       messageId: message.id,
       messageSnapshot: snapshot,

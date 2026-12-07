@@ -1,10 +1,10 @@
-import type { RunStep } from '@shared/types'
+import type { RunStep, RunStepKind } from '@shared/types'
 
 const VERIFICATION_COMMAND = /\b(?:tests?|check|lint|typecheck|build|pytest|vitest|jest|cargo\s+(?:test|check|clippy)|go\s+test|pnpm|npm|yarn|bun)\b/i
 
-export function shouldCreateStepCheckpoint(completedSteps: RunStep[]): boolean {
+export function shouldCreateStepCheckpoint(completedSteps: RunStep[], previousPhase?: RunStepKind): boolean {
   // A completed edit followed by a verification command is a recoverable phase.
-  let edited = false
+  let edited = previousPhase === 'edit'
   for (const step of completedSteps) {
     if (step.kind === 'edit') edited = true
     if (edited && step.kind === 'command' && VERIFICATION_COMMAND.test(`${step.title} ${step.detail}`)) return true
