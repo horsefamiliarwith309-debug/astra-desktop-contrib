@@ -1449,11 +1449,12 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       conversation.messages.push(outcomeMessage)
     }
     const outcome = status === 'completed' ? 'completed' : interrupted ? 'interrupted' : 'failed'
-    active.terminalOutcome = interruptedTurns.has(conversationId) ? 'interrupted' : outcome
+    const terminalOutcome = interruptedTurns.has(conversationId) ? 'interrupted' : outcome
+    active.terminalOutcome = terminalOutcome
     let returnedGuidanceQueued = false
     for (const pending of conversation.messages) {
       if (guidanceOwners.get(pending) !== active) continue
-      returnedGuidanceQueued = releaseReturnedGuidance(pending, active.turnId, outcome) || returnedGuidanceQueued
+      returnedGuidanceQueued = releaseReturnedGuidance(pending, active.turnId, terminalOutcome) || returnedGuidanceQueued
     }
     const collaborationError = outcome === 'completed'
       ? undefined

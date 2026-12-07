@@ -79,7 +79,7 @@ input.on('line', (line) => {
     turnSequence += 1
     const turnId = `fake-turn-${turnSequence}`
     const prompt = promptText(frame.params || {})
-    activeTurn = { turnId, threadId: frame.params.threadId, delayedStop: /验证实时补充|验证明确停止/.test(prompt) }
+    activeTurn = { turnId, threadId: frame.params.threadId, delayedStop: /验证实时补充|验证明确停止/.test(prompt), completeOnStop: liveGuidance && /验证实时补充/.test(prompt) }
     send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
     if (prompt.includes('验证实时补充')) {
       send({ method: 'item/started', params: { turnId, item: { type: 'reasoning' } } })
@@ -184,10 +184,11 @@ input.on('line', (line) => {
       return
     }
     const delay = activeTurn.delayedStop ? 450 : 0
+    const status = activeTurn.completeOnStop ? 'completed' : 'interrupted'
     activeTurn = undefined
     pendingApprovals.delete(`approval-${turnId}`)
     send({ jsonrpc: '2.0', id: frame.id, result: {} })
-    setTimeout(() => send({ jsonrpc: '2.0', method: 'turn/completed', params: { status: 'interrupted', turn: { id: turnId } } }), delay)
+    setTimeout(() => send({ jsonrpc: '2.0', method: 'turn/completed', params: { status, turn: { id: turnId } } }), delay)
     return
   }
   if (frame.method === 'approval/respond') {
