@@ -79,6 +79,15 @@ input.on('line', (line) => {
     turnSequence += 1
     const turnId = `fake-turn-${turnSequence}`
     const prompt = promptText(frame.params || {})
+    const rejectReturnedAdmissionGate = process.env.ASTRA_QA_RETURNED_ADMISSION_GATE
+    if (rejectReturnedAdmissionGate && prompt === '拒绝投递且回退启动失败的测试输入') {
+      const timer = setInterval(() => {
+        if (!existsSync(rejectReturnedAdmissionGate)) return
+        clearInterval(timer)
+        send({ jsonrpc: '2.0', id: frame.id, error: { code: -32001, message: 'Synthetic follow-up admission denied.' } })
+      }, 20)
+      return
+    }
     activeTurn = { turnId, threadId: frame.params.threadId, delayedStop: /验证实时补充|验证明确停止/.test(prompt), completeOnStop: liveGuidance && /验证实时补充/.test(prompt) }
     send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
     if (prompt.includes('验证实时补充')) {

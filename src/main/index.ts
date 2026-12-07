@@ -12,7 +12,7 @@ import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
 import { createTaskWorkspace, releaseTaskWorktree, taskSandbox } from './task-workspace'
-import { interjectionIntent, isAdmittedConversationMessage, releaseReturnedGuidance, settleGuidance, updateGuidance } from './interjection'
+import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, releaseReturnedGuidance, settleGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
@@ -1452,9 +1452,9 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     const terminalOutcome = interruptedTurns.has(conversationId) ? 'interrupted' : outcome
     active.terminalOutcome = terminalOutcome
     let returnedGuidanceQueued = false
-    for (const pending of conversation.messages) {
-      if (guidanceOwners.get(pending) !== active) continue
-      returnedGuidanceQueued = releaseReturnedGuidance(pending, active.turnId, terminalOutcome) || returnedGuidanceQueued
+    const activeGuidance = conversation.messages.filter((message) => guidanceOwners.get(message) === active)
+    for (const pending of activeGuidance) {
+      returnedGuidanceQueued = releaseReturnedGuidance(conversation, pending, active.turnId, terminalOutcome) || returnedGuidanceQueued
     }
     const collaborationError = outcome === 'completed'
       ? undefined
@@ -2675,7 +2675,8 @@ async function startTurn(
         prompt = queuedMessage.text
         attachments = queuedMessage.attachments || []
         pendingUserMessageId = queuedMessage.id
-        queuedMessage.status = 'completed'
+        // Claim the draft without adding returned guidance to history before the CLI admits it.
+        queuedMessage.status = isReturnedGuidanceFollowUp(queuedMessage) ? 'interrupted' : 'completed'
       } else {
         const userMessage: ChatMessage = {
           id: crypto.randomUUID(),
@@ -2810,8 +2811,8 @@ async function startTurn(
       // Finish the draft write before retrying or recording an admission failure.
       const [result, persistence] = await Promise.allSettled([admission, queuedPersistence])
       if (result.status === 'rejected') throw result.reason
-      const id = (result.value.turn as { id?: string })?.id
-      if (!id) throw new Error('Astra did not return a task ID.')
+      const id = (result.value.turn as { id?: unknown })?.id
+      if (typeof id !== 'string' || !id) throw new Error('Astra did not return a task ID.')
       return {
         ...bound,
         turnId: id,
@@ -2819,6 +2820,8 @@ async function startTurn(
       }
     }, retryPolicy.attempts, retryPolicy.delayMs)
     if (!dispatched) return
+    const acceptedFollowUp = queuedMessage && isReturnedGuidanceFollowUp(queuedMessage) ? queuedMessage : undefined
+    if (acceptedFollowUp) acceptedFollowUp.status = 'completed'
     scheduleConversationTitle(conversation, observed.session, revision)
     const { turnId, notifications, current: acceptedProcess, threadId, localSaveError } = dispatched
     if (localSaveError !== undefined) {
@@ -2870,6 +2873,7 @@ async function startTurn(
       void interruptForInterjection(conversation)
     }
     void broadcast()
+    if (acceptedFollowUp) await conversationPersistence.save(conversation).catch(console.error)
     if (importedHistorySeed || branchSeed || sideTaskParent || historyReseeded || referenceSeed) {
       await store.save().catch((error) => console.error('Could not save active turn metadata:', error))
     }
@@ -2880,6 +2884,9 @@ async function startTurn(
       interruptedTurns.add(conversationId)
     }
     if (pendingUserMessageId) {
+      if (queuedMessage && isReturnedGuidanceFollowUp(queuedMessage) && queuedMessage.status === 'interrupted') {
+        queuedMessage.status = 'failed'
+      }
       await failTurn(conversationId, describeTurnError(error), { assistantMessageId: assistantMessage?.id })
       await finishCollaborationTask(queuedMessage?.collaborationTaskId, 'failed', undefined, describeTurnError(error))
     } else if (conversation.delegatedWorkspace && queuedMessage?.status === 'queued') {
@@ -3017,7 +3024,7 @@ async function deliverLiveGuidance(conversation: Conversation, message: ChatMess
     }
   }
   const queuedFollowUp = active.terminalOutcome
-    ? releaseReturnedGuidance(message, active.turnId, active.terminalOutcome)
+    ? releaseReturnedGuidance(conversation, message, active.turnId, active.terminalOutcome)
     : false
   await conversationPersistence.save(conversation).catch(console.error)
   await broadcast().catch(console.error)

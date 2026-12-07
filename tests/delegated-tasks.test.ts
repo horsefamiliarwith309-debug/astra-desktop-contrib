@@ -48,48 +48,57 @@ describe('interjection intent', () => {
     const message = liveMessage('accepted')
     expect(updateGuidance(message, 'applied')).toBe(true)
     expect(message.status).toBe('completed')
-    expect(releaseReturnedGuidance(message, 'turn-1', 'completed')).toBe(false)
+    expect(releaseReturnedGuidance({ messages: [message] }, message, 'turn-1', 'completed')).toBe(false)
     expect(isAdmittedConversationMessage(message)).toBe(true)
   })
 
   it('releases conclusively returned guidance as one admissible follow-up', () => {
     const message = liveMessage('accepted')
+    const queued: ChatMessage = { ...message, id: 'earlier-queued', guidance: undefined, status: 'queued' }
+    const conversation = { messages: [message, queued] }
     updateGuidance(message, 'returned')
     expect(message.status).toBe('interrupted')
     expect(isAdmittedConversationMessage(message)).toBe(false)
 
-    expect(releaseReturnedGuidance(message, 'turn-1', 'completed')).toBe(true)
+    expect(releaseReturnedGuidance(conversation, message, 'turn-1', 'completed')).toBe(true)
+    expect(conversation.messages).toEqual([queued, message])
     expect(message).toMatchObject({
       status: 'queued',
       queuedFollowUpToTurnId: 'turn-1',
       guidance: { turnId: 'turn-1', status: 'returned' },
     })
     expect(isAdmittedConversationMessage(message)).toBe(false)
+    message.status = 'interrupted'
+    expect(isAdmittedConversationMessage(message)).toBe(false)
+    expect(releaseReturnedGuidance(conversation, message, 'turn-1', 'completed')).toBe(false)
+    message.status = 'failed'
+    expect(isAdmittedConversationMessage(message)).toBe(false)
 
     message.status = 'completed'
     expect(isAdmittedConversationMessage(message)).toBe(true)
-    expect(releaseReturnedGuidance(message, 'turn-1', 'completed')).toBe(false)
+    expect(releaseReturnedGuidance(conversation, message, 'turn-1', 'completed')).toBe(false)
     expect(message.status).toBe('completed')
   })
 
   it('allows a failed source turn to release returned guidance exactly once', () => {
     const message = liveMessage('accepted')
+    const conversation = { messages: [message] }
     updateGuidance(message, 'returned')
-    expect(releaseReturnedGuidance(message, 'turn-1', 'failed')).toBe(true)
+    expect(releaseReturnedGuidance(conversation, message, 'turn-1', 'failed')).toBe(true)
     expect(message.status).toBe('queued')
-    expect(releaseReturnedGuidance(message, 'turn-1', 'failed')).toBe(true)
+    expect(releaseReturnedGuidance(conversation, message, 'turn-1', 'failed')).toBe(false)
     expect(message.status).toBe('queued')
   })
 
   it('does not restart returned or uncertain guidance after an explicit stop', () => {
     const returned = liveMessage('accepted')
     updateGuidance(returned, 'returned')
-    expect(releaseReturnedGuidance(returned, 'turn-1', 'interrupted')).toBe(false)
+    expect(releaseReturnedGuidance({ messages: [returned] }, returned, 'turn-1', 'interrupted')).toBe(false)
     expect(returned.status).toBe('interrupted')
 
     const unconfirmed = liveMessage('unconfirmed')
-    expect(releaseReturnedGuidance(unconfirmed, 'turn-1', 'completed')).toBe(false)
-    expect(releaseReturnedGuidance(unconfirmed, 'turn-2', 'completed')).toBe(false)
+    expect(releaseReturnedGuidance({ messages: [unconfirmed] }, unconfirmed, 'turn-1', 'completed')).toBe(false)
+    expect(releaseReturnedGuidance({ messages: [unconfirmed] }, unconfirmed, 'turn-2', 'completed')).toBe(false)
   })
 })
 
