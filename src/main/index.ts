@@ -14,7 +14,7 @@ import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
 import { createTaskWorkspace, releaseTaskWorktree, taskSandbox } from './task-workspace'
 import { interjectionIntent, isAdmittedConversationMessage, settleGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
-import { shouldCreateStepCheckpoint } from './task-checkpoint-policy'
+import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
 import { activeRunRetryPolicy, describeTurnError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
 import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnect } from './turn-reconnect'
@@ -961,14 +961,18 @@ function queueStepCheckpoint(conversation: Conversation, message: ChatMessage, s
   const previous = stepCheckpointQueues.get(conversation.id) || Promise.resolve()
   const operation = previous.catch(() => undefined).then(async () => {
     const recorded = checkpointedSteps.get(message) || new Set<string>()
-    const fresh = (snapshot.steps || []).filter((item) => item.status === 'completed' && !recorded.has(item.id))
-    if (!shouldCreateStepCheckpoint(fresh)) return
+    const completedSteps = (snapshot.steps || []).filter((item) => item.status === 'completed')
+    const fresh = completedSteps.filter((item) => !recorded.has(item.id))
+    const previousPhase = completedSteps.filter((item) => (
+      recorded.has(item.id) && item.kind !== 'thinking' && item.kind !== 'message'
+    )).at(-1)
+    if (!shouldCreateStepCheckpoint(fresh, previousPhase?.kind)) return
     await createTaskCheckpoint(conversation, {
       messageId: message.id,
       messageSnapshot: snapshot,
       stepId: step.id,
       kind: 'step_completed',
-      label: `阶段完成 · ${step.title}`,
+      label: stepCheckpointLabel(fresh),
       status: 'completed',
       runtimeId: conversation.runtimeId,
     })
@@ -1321,16 +1325,20 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     if (changed || resumedOutput) void broadcast()
     return
   } else if (method === 'item/started') {
-    const item = params.item as { type?: string; name?: string; tool?: string; arguments?: { description?: string }; input?: { description?: string } }
+    const item = params.item as { type?: string; name?: string; tool?: string; arguments?: { description?: string; command?: string }; input?: { description?: string; command?: string } }
     if (item?.type === 'dynamicToolCall') {
       const message = streamingMessage(conversation)
       if (message.role !== 'assistant') return
       const name = item.name || item.tool || 'tool'
-      const description = item.arguments?.description || item.input?.description || ''
+      const description = [item.arguments?.description, item.input?.description]
+        .find((value) => typeof value === 'string' && value.trim()) || ''
+      const command = [item.arguments?.command, item.input?.command]
+        .find((value) => typeof value === 'string' && value.trim()) || ''
+      const detail = description || command
       const id = crypto.randomUUID()
-      message.tools.push({ id, name, description, status: 'running' })
-      const automationAction = /astra-desktop-automate\s+([a-z_]+)/i.exec(description)?.[1]
-      const step = startToolStep(messageSteps(message), automationAction || name, description, now, id)
+      message.tools.push({ id, name, description: detail, status: 'running' })
+      const automationAction = /astra-desktop-automate\s+([a-z_]+)/i.exec(detail)?.[1]
+      const step = startToolStep(messageSteps(message), automationAction || name, description, now, id, command)
       step.toolName = name
       if (name === 'agent') {
         const controlAction = isSubagentControlAction(description)
