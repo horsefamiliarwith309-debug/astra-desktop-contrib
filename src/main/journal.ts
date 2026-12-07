@@ -35,16 +35,12 @@ export function extendConversationFromJournal(conversation: Conversation, journa
   let changed = false
   for (let index = 0; index < existing.length; index += 1) {
     const local = existing[index]
-    const recovered = journal.messages[index]
-    if (local.role !== 'assistant') continue
-    if (recovered.usage) {
-      if (local.usage?.input === recovered.usage.input && local.usage.output === recovered.usage.output) continue
-      local.usage = { ...recovered.usage }
-      changed = true
-    } else if (local.usage) {
-      delete local.usage
-      changed = true
-    }
+    const usage = journal.messages[index].usage
+    // An older or partial journal can lack usage even when the live turn recorded it.
+    if (local.role !== 'assistant' || !usage) continue
+    if (local.usage?.input === usage.input && local.usage.output === usage.output) continue
+    local.usage = { ...usage }
+    changed = true
   }
 
   // Keep the local messages, including checkpoint anchors and drafts, intact.
@@ -193,7 +189,8 @@ export async function readAstraJournal(
     if (event.type === 'turn') {
       sawCompleteTurn = true
       const turn = numberValue(event.turn)
-      const usage = turn === null ? undefined : usageByTurn.get(turn)
+      const feedbackUsage = turn === null ? undefined : usageByTurn.get(turn)
+      const usage = feedbackUsage ?? completedTurnUsage(event)
       if (turn !== null) usageByTurn.delete(turn)
       const userInput = stringValue(event.user_input)
       const assistantOutput = stringValue(event.assistant_output)
@@ -255,6 +252,16 @@ function runUsageSnapshot(value: unknown): RunUsage | null {
   if ((usage.cache_read !== undefined && cacheRead === null) || (cacheRead ?? 0) < 0) return null
   if ((usage.cache_creation !== undefined && cacheCreation === null) || (cacheCreation ?? 0) < 0) return null
   return { prompt, completion, cacheRead: cacheRead ?? 0, cacheCreation: cacheCreation ?? 0 }
+}
+
+function completedTurnUsage(event: Record<string, unknown>): ChatMessage['usage'] {
+  const usage = runUsageSnapshot({
+    prompt: event.tokens_in,
+    completion: event.tokens_out,
+    cache_read: event.cache_read_tokens,
+    cache_creation: event.cache_creation_tokens,
+  })
+  return usage ? { input: usage.prompt + usage.cacheRead + usage.cacheCreation, output: usage.completion } : undefined
 }
 
 function runUsageDelta(current: RunUsage, previous?: RunUsage): RunUsage {

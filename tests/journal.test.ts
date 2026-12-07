@@ -51,7 +51,10 @@ describe('Astra journal import', () => {
         JSON.stringify({ type: 'session_start', ts: timestamp(), session_id: 'session-usage' }),
         feedback('run-1', 1, { prompt: 100, cache_read: 30, cache_creation: 4, completion: 20 }),
         feedback('run-1', 1, { prompt: 125, cache_read: 35, cache_creation: 5, completion: 25 }),
-        turn(1, 'first'),
+        JSON.stringify({
+          type: 'turn', ts: timestamp(), turn: 1, assistant_output: 'first',
+          tokens_in: 125, tokens_out: 25, cache_read_tokens: 35, cache_creation_tokens: 5,
+        }),
         feedback('run-1', 2, { prompt: 150, cache_read: 40, cache_creation: 7, completion: 30 }),
         turn(2, 'second'),
         feedback('run-2', 3, { prompt: 0, cache_read: 80, cache_creation: 2, completion: 3 }),
@@ -95,6 +98,34 @@ describe('Astra journal import', () => {
     }
   })
 
+  it('uses terminal turn counts when the journal has no valid feedback for that turn', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'astra-desktop-terminal-usage-'))
+    const filePath = path.join(directory, 'session-terminal.jsonl')
+    const ts = '2026-11-26T07:00:00.000Z'
+    const turns = [
+      { tokens_in: 100, tokens_out: 20, cache_read_tokens: 30, cache_creation_tokens: 5 },
+      { tokens_in: 0, tokens_out: 3, cache_read_tokens: 80 },
+      { tokens_in: 0, tokens_out: 0 },
+      { tokens_in: 8 },
+      { tokens_in: 10, tokens_out: 5, cache_read_tokens: -1 },
+    ]
+    try {
+      await writeFile(filePath, turns.map((usage, index) => JSON.stringify({
+        type: 'turn', ts, turn: index + 1, assistant_output: `answer ${index + 1}`, ...usage,
+      })).join('\n'))
+      const journal = await readAstraJournal(filePath)
+      expect(journal?.messages.map((message) => message.usage)).toEqual([
+        { input: 135, output: 20 },
+        { input: 80, output: 3 },
+        { input: 0, output: 0 },
+        undefined,
+        undefined,
+      ])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it('repairs persisted usage when refreshing an existing journal conversation', () => {
     const timestamp = '2026-11-26T07:00:00.000Z'
     const conversation: Conversation = {
@@ -121,8 +152,8 @@ describe('Astra journal import', () => {
     expect(extendConversationFromJournal(conversation, journal)).toBe(false)
 
     journal.messages[1] = { ...journal.messages[1], usage: undefined }
-    expect(extendConversationFromJournal(conversation, journal)).toBe(true)
-    expect(conversation.messages[1].usage).toBeUndefined()
+    expect(extendConversationFromJournal(conversation, journal)).toBe(false)
+    expect(conversation.messages[1].usage).toEqual({ input: 130, output: 20 })
   })
 
   it('lists only direct session journals, not nested runtime artifacts', async () => {
