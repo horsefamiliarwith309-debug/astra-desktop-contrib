@@ -190,15 +190,15 @@ function recordTurn(params) {
   })}\n`)
 }
 function emitToolStep(turnId, name, description, at) {
-  const command = name === 'shell' && /^(?:pnpm|npm|yarn|git)\s/.test(description) ? description : ''
-  const input = command ? { command } : { description }
-  setTimeout(() => send({ jsonrpc: '2.0', method: 'item/started', params: { item: { type: 'dynamicToolCall', name, arguments: input } } }), at)
-  setTimeout(() => send({ jsonrpc: '2.0', method: 'item/completed', params: { item: { type: 'dynamicToolCall', name, durationMs: 30 } } }), at + 60)
+  const item = { type: 'dynamicToolCall', id: `${turnId}-${name}-${at}`, name, tool: name }
+  const input = { description }
+  setTimeout(() => send({ jsonrpc: '2.0', method: 'item/started', params: { item: { ...item, arguments: input, input } } }), at)
+  setTimeout(() => send({ jsonrpc: '2.0', method: 'item/completed', params: { item: { ...item, durationMs: 30 } } }), at + 60)
 }
 
 function emitStepScenario(turnId, checkpointOnly) {
   const steps = checkpointOnly
-    ? [['write', 'Edit src/checkpoint.ts'], ['shell', 'pnpm test'], ['read', 'Read src/checkpoint.ts'], ['search', 'Search checkpoint coverage']]
+    ? [['write', 'Edit src/checkpoint.ts'], ['bash', '$ pnpm test'], ['read', 'Read src/checkpoint.ts'], ['search', 'Search checkpoint coverage']]
     : [['write', 'Edit src/feature.ts'], ['read', 'Read src/feature.ts'], ['grep', 'Search feature references'], ['shell', 'Run local inspection'], ['browser', 'Open preview'], ['desktop', 'Inspect desktop result']]
   const boundary = checkpointOnly ? 2 : 4
   steps.slice(0, boundary).forEach(([name, description], index) => emitToolStep(turnId, name, description, 30 + index * 120))
@@ -219,7 +219,7 @@ function emitSubagentCheckpointScenario(turnId, statePath) {
   send({ jsonrpc: '2.0', method: 'turn/runtimeFeedback', params: { runtimeFeedback: { identity: { run_id: 'parent-run' } } } })
   emitToolStep(turnId, 'agent', 'Spawn agent: Inspect layout', 30)
   emitToolStep(turnId, 'write', 'Edit synthetic-preview.ts', 200)
-  emitToolStep(turnId, 'shell', 'pnpm test', 400)
+  emitToolStep(turnId, 'bash', '$ pnpm test', 400)
   setTimeout(() => {
     runs[1].status = 'completed'
     saveState()

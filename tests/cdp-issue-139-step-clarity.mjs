@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -38,6 +38,7 @@ const child = spawn(electron, ['.', '--no-sandbox', '--disable-gpu', `--remote-d
     TMPDIR: root,
     ASTRA_DESKTOP_BIN: path.join(appRoot, 'tests', 'fixtures', 'fake-astra.mjs'),
     ASTRA_LOCAL_STATE_ROOT: path.join(root, 'state'),
+    ASTRA_CLI_CREDENTIALS_DIR: path.join(root, 'credentials'),
     CODEX_HOME: path.join(root, 'codex'),
     MOI_AUTH_DIR: path.join(root, 'moi'),
     ASTRA_FAKE_MOI_STATE: moiState,
@@ -126,7 +127,7 @@ try {
 
   const current = (await snapshot()).conversations.find((item) => item.id === conversation.id)
   const message = current.messages.find((item) => item.role === 'assistant' && item.steps?.some((step) => step.kind === 'command'))
-  const command = message?.steps.find((step) => step.kind === 'command' && step.detail === 'pnpm test')
+  const command = message?.steps.find((step) => step.kind === 'command' && step.detail === '$ pnpm test')
   const checkpoint = current.checkpoints?.find((item) => item.kind === 'step_completed')
   assert(command, 'Synthetic terminal step is missing.')
   assert.equal(command.title, '运行测试：pnpm test')
@@ -174,8 +175,14 @@ try {
   throw error
 } finally {
   socket?.close()
-  if (child.exitCode === null) {
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, 'exit')
     child.kill()
-    await Promise.race([once(child, 'exit'), delay(5_000)])
+    await Promise.race([exited, delay(5_000)])
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL')
+      await exited
+    }
   }
+  await rm(root, { recursive: true, force: true })
 }

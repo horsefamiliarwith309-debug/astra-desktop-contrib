@@ -40,8 +40,9 @@ export function commandStepTitle(command: string, purpose = ''): string {
   if (/(?:^|\s)python(?:3)?\b/.test(normalizedCommand)) return '运行 Python 脚本'
   if (/(?:^|\s)swift\b/.test(normalizedCommand)) return '运行 Swift 代码'
 
-  const executable = normalizedCommand.split(' ')[0]?.split('/').pop()
-  return compactStepTitle(`执行 ${executable || '终端'} 命令`)
+  const firstWord = normalizedCommand.split(' ', 1)[0]
+  const executable = /^[\w./\\:-]+$/.test(firstWord) ? firstWord.split(/[\\/]/).pop() : undefined
+  return executable ? compactStepTitle(`执行 ${executable} 命令`) : '执行终端命令'
 }
 
 export function stepDefinitionForTool(name: string): { kind: RunStepKind; title: string } {
@@ -80,13 +81,19 @@ export function startToolStep(
 ): RunStep {
   closePresentationSteps(steps, now)
   const definition = stepDefinitionForTool(name)
-  const detail = command && description.trim() && description.trim() !== command.trim()
+  // The CLI app server sends shell previews as descriptions, without a command field.
+  const previewCommand = definition.kind === 'command'
+    ? /^(?:\$|PS>)\s+(.+)$/is.exec(description.trim())?.[1]
+    : undefined
+  const commandText = command?.trim() || previewCommand || (command === undefined ? description : '')
+  const purpose = previewCommand || command === undefined ? '' : description
+  const detail = command && description.trim() && (previewCommand ?? description.trim()) !== command.trim()
     ? `${description.trim()}\n${command}`
     : description || command || ''
   const step: RunStep = {
     id,
     kind: definition.kind,
-    title: definition.kind === 'command' ? commandStepTitle(command ?? description, command !== undefined ? description : '') : definition.title,
+    title: definition.kind === 'command' ? commandStepTitle(commandText, purpose) : definition.title,
     detail: detail.slice(0, MAX_DETAIL_CHARS),
     status: 'running',
     startedAt: now,

@@ -1326,9 +1326,10 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       const message = streamingMessage(conversation)
       if (message.role !== 'assistant') return
       const name = item.name || item.tool || 'tool'
-      const input = item.arguments || item.input
-      const description = typeof input?.description === 'string' ? input.description : ''
-      const command = typeof input?.command === 'string' ? input.command : ''
+      const description = [item.arguments?.description, item.input?.description]
+        .find((value) => typeof value === 'string' && value.trim()) || ''
+      const command = [item.arguments?.command, item.input?.command]
+        .find((value) => typeof value === 'string' && value.trim()) || ''
       const detail = description || command
       const id = crypto.randomUUID()
       message.tools.push({ id, name, description: detail, status: 'running' })

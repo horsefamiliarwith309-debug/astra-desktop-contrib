@@ -38,6 +38,18 @@ describe('run steps', () => {
     expect(step.detail).toBe('Run local inspection')
   })
 
+  it('classifies the shell previews sent by the CLI app server', () => {
+    const steps: RunStep[] = []
+    const bash = startToolStep(steps, 'bash', '$ pnpm test', startedAt, 'bash', '')
+    expect(bash).toMatchObject({ title: '运行测试：pnpm test', detail: '$ pnpm test' })
+    const powershell = startToolStep(steps, 'powershell', 'PS> git diff', startedAt, 'powershell', '')
+    expect(powershell).toMatchObject({ title: '查看代码变更', detail: 'PS> git diff' })
+    const custom = startToolStep(steps, 'bash', '$ custom --profile local', startedAt, 'custom-cli', '')
+    expect(custom.title).toBe('执行 custom 命令')
+    const assigned = startToolStep(steps, 'bash', '$ MODE=local custom', startedAt, 'assigned', '')
+    expect(assigned.title).toBe('执行终端命令')
+  })
+
   it('keeps titles concise and omits unknown command arguments', () => {
     const steps: RunStep[] = []
     const custom = startToolStep(steps, 'bash', 'custom --private-argument value', startedAt, 'custom')
