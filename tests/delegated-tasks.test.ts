@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ChatMessage, LiveGuidanceStatus } from '../src/shared/types'
 import { runCli } from '../src/main/cli'
 import { parseDelegatedAgents, readDelegatedAgents, saveDelegatedAgents } from '../src/main/delegated-agents'
-import { interjectionIntent } from '../src/main/interjection'
+import { interjectionIntent, isAdmittedConversationMessage, releaseReturnedGuidance, updateGuidance } from '../src/main/interjection'
 import { createTaskWorkspace, releaseTaskWorktree, seatbeltExecutable, taskSandbox } from '../src/main/task-workspace'
 
 const execute = promisify(execFile)
@@ -24,6 +25,15 @@ afterEach(async () => {
 })
 
 describe('interjection intent', () => {
+  const liveMessage = (status: LiveGuidanceStatus): ChatMessage => ({
+    id: 'guidance-1',
+    role: 'user',
+    text: '补充：请保留现有测试',
+    createdAt: '2026-12-07T00:00:00.000Z',
+    tools: [],
+    guidance: { turnId: 'turn-1', status },
+  })
+
   it('guides the active turn for refinements and side questions and honors explicit control commands', () => {
     expect(interjectionIntent('补充：请保留原有测试', 'steer')).toBe('guide')
     expect(interjectionIntent('顺便问一下，改为何种策略比较好？', 'steer')).toBe('guide')
@@ -32,6 +42,54 @@ describe('interjection intent', () => {
     expect(interjectionIntent('新任务：准备下一版', 'steer')).toBe('replace')
     expect(interjectionIntent('停下', 'queue')).toBe('queue')
     expect(interjectionIntent('准备下一版', 'replace')).toBe('replace')
+  })
+
+  it('keeps applied guidance on the original turn without queueing a replacement', () => {
+    const message = liveMessage('accepted')
+    expect(updateGuidance(message, 'applied')).toBe(true)
+    expect(message.status).toBe('completed')
+    expect(releaseReturnedGuidance(message, 'turn-1', 'completed')).toBe(false)
+    expect(isAdmittedConversationMessage(message)).toBe(true)
+  })
+
+  it('releases conclusively returned guidance as one admissible follow-up', () => {
+    const message = liveMessage('accepted')
+    updateGuidance(message, 'returned')
+    expect(message.status).toBe('interrupted')
+    expect(isAdmittedConversationMessage(message)).toBe(false)
+
+    expect(releaseReturnedGuidance(message, 'turn-1', 'completed')).toBe(true)
+    expect(message).toMatchObject({
+      status: 'queued',
+      queuedFollowUpToTurnId: 'turn-1',
+      guidance: { turnId: 'turn-1', status: 'returned' },
+    })
+    expect(isAdmittedConversationMessage(message)).toBe(false)
+
+    message.status = 'completed'
+    expect(isAdmittedConversationMessage(message)).toBe(true)
+    expect(releaseReturnedGuidance(message, 'turn-1', 'completed')).toBe(false)
+    expect(message.status).toBe('completed')
+  })
+
+  it('allows a failed source turn to release returned guidance exactly once', () => {
+    const message = liveMessage('accepted')
+    updateGuidance(message, 'returned')
+    expect(releaseReturnedGuidance(message, 'turn-1', 'failed')).toBe(true)
+    expect(message.status).toBe('queued')
+    expect(releaseReturnedGuidance(message, 'turn-1', 'failed')).toBe(true)
+    expect(message.status).toBe('queued')
+  })
+
+  it('does not restart returned or uncertain guidance after an explicit stop', () => {
+    const returned = liveMessage('accepted')
+    updateGuidance(returned, 'returned')
+    expect(releaseReturnedGuidance(returned, 'turn-1', 'interrupted')).toBe(false)
+    expect(returned.status).toBe('interrupted')
+
+    const unconfirmed = liveMessage('unconfirmed')
+    expect(releaseReturnedGuidance(unconfirmed, 'turn-1', 'completed')).toBe(false)
+    expect(releaseReturnedGuidance(unconfirmed, 'turn-2', 'completed')).toBe(false)
   })
 })
 

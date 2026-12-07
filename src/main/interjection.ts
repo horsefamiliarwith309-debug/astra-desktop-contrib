@@ -27,6 +27,22 @@ export function settleGuidance(conversation: Conversation, turnId: string): void
   }
 }
 
+export function releaseReturnedGuidance(
+  message: ChatMessage,
+  turnId: string,
+  outcome: 'completed' | 'failed' | 'interrupted',
+): boolean {
+  if (outcome === 'interrupted' || message.role !== 'user' || message.guidance?.turnId !== turnId
+    || message.guidance.status !== 'returned' || (message.status !== 'interrupted' && message.status !== 'queued')) return false
+  message.status = 'queued'
+  message.queuedFollowUpToTurnId = turnId
+  return true
+}
+
 export function isAdmittedConversationMessage(message: ChatMessage): boolean {
-  return message.status !== 'queued' && (!message.guidance || message.guidance.status === 'applied')
+  if (message.status === 'queued') return false
+  if (!message.guidance) return true
+  if (message.guidance.status === 'applied') return true
+  return message.guidance.status === 'returned' && message.status === 'completed'
+    && message.queuedFollowUpToTurnId === message.guidance.turnId
 }

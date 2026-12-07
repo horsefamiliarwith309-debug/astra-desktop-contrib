@@ -458,6 +458,25 @@ try {
   assert.equal((await frames()).at(-1).params.turnId, stopApproval.turnId)
   await seeReceipt('当前任务已停止')
 
+  if (liveGuidance) {
+    const beforeReturnedFollowUp = (await frames()).length
+    await call('sendMessage', '保持审批，验证 returned 后续执行', [], scopeA)
+    const returnedApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'returned source approval')
+    await call('sendMessage', '拒绝投递的测试输入', [], scopeA)
+    await waitFor(async () => (await conversation(chatA.id)).messages.find((item) => item.text === '拒绝投递的测试输入')?.guidance?.status === 'returned', 'returned guidance waits for source settlement')
+    await call('respondApproval', returnedApproval.id, 'allow_once')
+    await waitFor(async () => {
+      const followUp = (await conversation(chatA.id)).messages.findLast((item) => item.text === '拒绝投递的测试输入')
+      return followUp?.status === 'completed' && !(await snapshot()).runningConversationIds.includes(chatA.id)
+    }, 'returned guidance completed as exactly one follow-up')
+    const returnedFrames = (await frames()).slice(beforeReturnedFollowUp)
+    assert.deepEqual(returnedFrames.map(({ method }) => method), ['turn/start', 'turn/guide', 'turn/start'])
+    assert.equal(returnedFrames.at(-1).params.input[0].text, '拒绝投递的测试输入')
+    const followUp = (await conversation(chatA.id)).messages.findLast((item) => item.text === '拒绝投递的测试输入')
+    assert.equal(followUp.queuedFollowUpToTurnId, returnedApproval.turnId)
+    assert.equal(followUp.guidance.status, 'returned')
+  }
+
   const beforeTool = (await frames()).length
   await call('sendMessage', '等待长工具完成', [], scopeA)
   await waitFor(async () => (await conversation(chatA.id)).messages.some((item) => item.tools.some((tool) => tool.status === 'running' && tool.description === 'run the long test fixture')), 'long tool still running')
