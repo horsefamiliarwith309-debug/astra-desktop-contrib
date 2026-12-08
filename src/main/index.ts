@@ -12,7 +12,7 @@ import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
 import { createTaskWorkspace, releaseTaskWorktree, taskSandbox } from './task-workspace'
-import { deliverGuidance, interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, releaseReturnedGuidance, settleGuidance, updateGuidance } from './interjection'
+import { deliverGuidance, interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, releaseReturnedGuidances, settleGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
@@ -1455,11 +1455,8 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     const outcome = status === 'completed' ? 'completed' : interrupted ? 'interrupted' : 'failed'
     const terminalOutcome = interruptedTurns.has(conversationId) ? 'interrupted' : outcome
     active.terminalOutcome = terminalOutcome
-    let returnedGuidanceQueued = false
-    const activeGuidance = conversation.messages.filter((message) => guidanceOwners.get(message) === active)
-    for (const pending of activeGuidance) {
-      returnedGuidanceQueued = releaseReturnedGuidance(conversation, pending, active.turnId, terminalOutcome) || returnedGuidanceQueued
-    }
+    const returnedGuidanceQueued = releaseReturnedGuidances(conversation, active.turnId, terminalOutcome,
+      (pending) => guidanceOwners.get(pending) === active)
     const collaborationError = outcome === 'completed'
       ? undefined
       : String((params.error as { message?: string } | undefined)?.message || message?.text || 'Astra task failed.')
@@ -1513,7 +1510,9 @@ async function handleNotification(conversationId: string, current: AstraProcess,
         // Candidate extraction must never change the completed task state.
       }
     }
-    if (outcome === 'completed' || (outcome === 'failed' && returnedGuidanceQueued)
+    if (outcome === 'completed' || (outcome === 'failed' && (returnedGuidanceQueued
+      || conversation.messages.some((pending) => isReturnedGuidanceFollowUp(pending) && pending.status === 'queued'
+        && guidanceOwners.get(pending) === active)))
       || (outcome === 'interrupted' && conversation.messages.some(isQueuedInterjection))) {
       await drainQueuedMessages(conversationId).catch(() => undefined)
     }
@@ -3010,17 +3009,13 @@ ${errorText(error)}`,
 }
 
 async function deliverLiveGuidance(conversation: Conversation, message: ChatMessage, active: ActiveTurn): Promise<void> {
-  if (message.guidance?.status !== 'submitting') return
-  if (pausingForQuit || active.terminalOutcome || activeTurns.get(conversation.id) !== active || interruptedTurns.has(conversation.id)) {
-    updateGuidance(message, 'returned')
-  } else {
-    await deliverGuidance(message, active,
-      (id) => conversation.messages.find((candidate) => candidate.id === id && guidanceOwners.get(candidate) === active),
-      () => activeTurns.get(conversation.id) === active && !active.terminalOutcome && !interruptedTurns.has(conversation.id) && !pausingForQuit,
-    )
-  }
+  await deliverGuidance(message, active, conversation.messages,
+    (candidate) => guidanceOwners.get(candidate) === active,
+    () => activeTurns.get(conversation.id) === active && !active.terminalOutcome && !interruptedTurns.has(conversation.id) && !pausingForQuit,
+  )
   const queuedFollowUp = active.terminalOutcome
-    ? releaseReturnedGuidance(conversation, message, active.turnId, active.terminalOutcome)
+    ? releaseReturnedGuidances(conversation, active.turnId, active.terminalOutcome,
+      (pending) => guidanceOwners.get(pending) === active)
     : false
   await conversationPersistence.save(conversation).catch(console.error)
   await broadcast().catch(console.error)

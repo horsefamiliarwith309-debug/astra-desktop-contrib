@@ -34,9 +34,33 @@ type GuidanceTarget = {
 export async function deliverGuidance(
   message: ChatMessage,
   target: GuidanceTarget,
-  findPrior: (id: string) => ChatMessage | undefined,
+  messages: readonly ChatMessage[],
+  owns: (message: ChatMessage) => boolean,
   isActive: () => boolean,
 ): Promise<void> {
+  if (message.guidance?.status !== 'submitting') {
+    // This delivery has not started: settlement may have marked a message
+    // waiting in the serial chain unconfirmed before the chain reached it.
+    if (message.guidance?.status === 'unconfirmed' && !isActive()) updateGuidance(message, 'returned')
+    return
+  }
+  if (!isActive()) {
+    updateGuidance(message, 'returned')
+    return
+  }
+  // A returned earlier input is a follow-up. Sending a later input live would
+  // reverse their order when that follow-up is eventually run.
+  let found = false
+  for (const prior of messages) {
+    if (prior === message) { found = true; break }
+    if (owns(prior) && prior.guidance?.turnId === target.turnId
+      && prior.guidance.status === 'returned' && prior.status !== 'completed') {
+      updateGuidance(message, 'returned')
+      return
+    }
+  }
+  if (!found) return
+
   async function attempt(input: ChatMessage, retry: boolean): Promise<{ confirmed?: boolean; blocker?: string }> {
     try {
       const receipt = await target.process.request('turn/guide', {
@@ -65,7 +89,7 @@ export async function deliverGuidance(
 
   const first = await attempt(message, false)
   if (!first.blocker) return
-  const prior = findPrior(first.blocker)
+  const prior = messages.find((candidate) => candidate.id === first.blocker && owns(candidate))
   const returned = (input: ChatMessage) => input.guidance?.status === 'returned'
   if (prior && prior.guidance?.turnId === target.turnId && !returned(prior) && isActive()) {
     const recovered = await attempt(prior, true)
@@ -79,7 +103,7 @@ export async function deliverGuidance(
   updateGuidance(message, 'returned')
 }
 
-export function settleGuidance(conversation: Conversation, turnId: string): void {
+export function settleGuidance(conversation: Pick<Conversation, 'messages'>, turnId: string): void {
   for (const message of conversation.messages) {
     if (message.guidance?.turnId === turnId) updateGuidance(message, 'unconfirmed')
   }
@@ -102,6 +126,27 @@ export function releaseReturnedGuidance(
   conversation.messages.splice(index, 1)
   conversation.messages.push(message)
   return true
+}
+
+/** Keep follow-ups in order until all earlier delivery outcomes are known. */
+export function releaseReturnedGuidances(
+  conversation: Pick<Conversation, 'messages'>,
+  turnId: string,
+  outcome: 'completed' | 'failed' | 'interrupted',
+  owns: (message: ChatMessage) => boolean,
+): boolean {
+  if (outcome === 'interrupted') return false
+  const pending = conversation.messages.filter((message) => owns(message) && message.guidance?.turnId === turnId)
+  for (const message of pending) {
+    if (message.guidance?.status !== 'applied' && message.guidance?.status !== 'returned') return false
+    if (message.guidance.status === 'returned' && message.queuedFollowUpToTurnId === turnId
+      && message.status !== 'queued' && message.status !== 'completed') return false
+  }
+  let queued = false
+  for (const message of pending) {
+    queued = releaseReturnedGuidance(conversation, message, turnId, outcome) || queued
+  }
+  return queued
 }
 
 export function isReturnedGuidanceFollowUp(message: ChatMessage): boolean {
