@@ -12,7 +12,7 @@ import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
 import { createTaskWorkspace, releaseTaskWorktree, taskSandbox } from './task-workspace'
-import { deliverGuidance, interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, releaseReturnedGuidances, settleGuidance, updateGuidance } from './interjection'
+import { deliverGuidance, interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidanceFromEvents, releaseReturnedGuidances, settleGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
@@ -1634,9 +1634,12 @@ function beginTurnReconnect(conversation: Conversation, current: AstraProcess, r
       active.runId = run.runId
       const completed = /^(completed|succeeded|finished)$/i.test(run.status)
       const failed = /^(failed|cancelled|canceled|interrupted|stopped)$/i.test(run.status)
-      return { done: completed || failed, completed, failed, messages: messagesForRun(inspection, run.runId) }
+      return { done: completed || failed, completed, failed, runId: run.runId,
+        events: inspection.eventsByRunId.get(run.runId) || [], messages: messagesForRun(inspection, run.runId) }
     },
     accept: async (observation) => {
+      reconcileGuidanceFromEvents(conversation.messages, active.turnId, observation.runId, observation.events,
+        (message) => guidanceOwners.get(message) === active)
       const message = [...conversation.messages].reverse().find((item) => item.role === 'assistant' && item.status === 'streaming')
       if (message) {
         const assistants = observation.messages.filter((item) => item.role === 'assistant')

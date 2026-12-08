@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { ChatMessage } from '../src/shared/types'
-import { deliverGuidance, releaseReturnedGuidances, settleGuidance, updateGuidance } from '../src/main/interjection'
+import { deliverGuidance, reconcileGuidanceFromEvents, releaseReturnedGuidances, settleGuidance, updateGuidance } from '../src/main/interjection'
+import { parseAstraSessionInspection } from '../src/main/subagents'
 
 function message(id: string): ChatMessage {
   return { id, role: 'user', text: `text ${id}`, createdAt: '2026-12-08T00:00:00Z', tools: [],
@@ -159,6 +160,55 @@ describe('active guidance delivery', () => {
     expect(conversation.messages.map((entry) => [entry.id, entry.status])).toEqual([
       ['prior', 'interrupted'], ['next', undefined],
     ])
+  })
+
+  it('reconciles guidance from the existing Run projection during reconnect', () => {
+    const applied = message('applied'), returned = message('returned')
+    applied.text = '\u0085text applied\u0085'
+    updateGuidance(applied, 'unconfirmed')
+    updateGuidance(returned, 'unconfirmed')
+    const inspection = parseAstraSessionInspection({
+      run_tree: { runs: [{ run_id: 'run', depth: 0, status: 'completed' }] },
+      run_projections: [{ run_id: 'run', recent_events: [
+        { type: 'user_intent_applied', run_id: 'run', intent_id: applied.id, delivery: 'guide_current_run', status: 'applied', event_index: 3, content: 'text applied' },
+        { type: 'user_intent_returned', run_id: 'run', intent_id: returned.id, delivery: 'guide_current_run', status: 'returned', event_index: 4, content: returned.text },
+      ] }],
+      transcript: { items: [] },
+    })
+    const messages = [applied, returned]
+    expect(reconcileGuidanceFromEvents(messages, 'turn', 'run', inspection.eventsByRunId.get('run') || [], () => true)).toBe(true)
+    expect(applied.guidance?.status).toBe('applied')
+    expect(returned.guidance?.status).toBe('returned')
+    settleGuidance({ messages }, 'turn')
+    expect(releaseReturnedGuidances({ messages }, 'turn', 'completed', () => true)).toBe(true)
+    expect(returned.status).toBe('queued')
+  })
+
+  it('leaves missing, conflicting or mismatched recovered facts unconfirmed', () => {
+    const input = message('input')
+    updateGuidance(input, 'unconfirmed')
+    const event = { type: 'user_intent_applied', run_id: 'run', intent_id: input.id,
+      delivery: 'guide_current_run', status: 'applied', event_index: 1, content: input.text }
+    for (const events of [
+      [], [{ ...event, run_id: 'other' }], [{ ...event, content: 'different' }],
+      [{ ...event, event_index: -1 }], [{ ...event, status: 'returned' }],
+      [event, { ...event, type: 'user_intent_returned', status: 'returned' }],
+    ]) {
+      expect(reconcileGuidanceFromEvents([input], 'turn', 'run', events, () => true)).toBe(false)
+    }
+    expect(reconcileGuidanceFromEvents([input], 'turn', 'run', [event], () => false)).toBe(false)
+    expect(input.guidance?.status).toBe('unconfirmed')
+  })
+
+  it('places returned guidance before later queued input', () => {
+    const input = message('input')
+    input.createdAt = '2026-12-08T00:00:01.000Z'
+    const earlier: ChatMessage = { ...message('earlier'), guidance: undefined, status: 'queued', createdAt: '2026-12-08T00:00:00.000Z' }
+    const later: ChatMessage = { ...message('later'), guidance: undefined, status: 'queued', createdAt: '2026-12-08T00:00:02.000Z' }
+    updateGuidance(input, 'returned')
+    const messages = [input, earlier, later]
+    expect(releaseReturnedGuidances({ messages }, 'turn', 'completed', (candidate) => candidate === input)).toBe(true)
+    expect(messages.map((entry) => entry.id)).toEqual(['earlier', 'input', 'later'])
   })
 
   it('returns a message that never left the delivery chain before settlement', async () => {

@@ -109,6 +109,42 @@ export function settleGuidance(conversation: Pick<Conversation, 'messages'>, tur
   }
 }
 
+/** Reconcile only dispositions present in the already-fetched Run projection. */
+export function reconcileGuidanceFromEvents(
+  messages: readonly ChatMessage[],
+  turnId: string,
+  runId: string,
+  events: readonly Record<string, unknown>[],
+  owns: (message: ChatMessage) => boolean,
+): boolean {
+  const pending = messages.filter((message) => message.role === 'user' && message.guidance?.turnId === turnId
+    && message.guidance.status !== 'applied' && message.guidance.status !== 'returned' && owns(message))
+  if (pending.length === 0) return false
+  const outcomes = new Map<string, { status: 'applied' | 'returned'; index: number; content: string } | null>()
+  for (const event of events) {
+    const status = event.type === 'user_intent_applied' ? 'applied'
+      : event.type === 'user_intent_returned' ? 'returned' : undefined
+    if (!status || event.status !== status || event.run_id !== runId || event.delivery !== 'guide_current_run'
+      || typeof event.intent_id !== 'string' || !event.intent_id || !Number.isSafeInteger(event.event_index)
+      || Number(event.event_index) < 0 || typeof event.content !== 'string') continue
+    const previous = outcomes.get(event.intent_id)
+    if (previous === null) continue
+    if (previous && (previous.status !== status || previous.index !== event.event_index || previous.content !== event.content)) {
+      outcomes.set(event.intent_id, null)
+    } else {
+      outcomes.set(event.intent_id, { status, index: Number(event.event_index), content: event.content })
+    }
+  }
+  let changed = false
+  for (const message of pending) {
+    const outcome = outcomes.get(message.id)
+    if (outcome && message.text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '') === outcome.content) {
+      changed = updateGuidance(message, outcome.status) || changed
+    }
+  }
+  return changed
+}
+
 export function releaseReturnedGuidance(
   conversation: Pick<Conversation, 'messages'>,
   message: ChatMessage,
@@ -122,9 +158,12 @@ export function releaseReturnedGuidance(
   if (index < 0) return false
   message.status = 'queued'
   message.queuedFollowUpToTurnId = turnId
-  // Live guidance appears beside the source turn. Append to the queue when it becomes eligible.
+  // Place it among existing queued inputs in the order they were submitted.
+  const later = conversation.messages.findIndex((candidate) => candidate !== message
+    && candidate.role === 'user' && candidate.status === 'queued' && candidate.createdAt > message.createdAt)
   conversation.messages.splice(index, 1)
-  conversation.messages.push(message)
+  if (later < 0) conversation.messages.push(message)
+  else conversation.messages.splice(later > index ? later - 1 : later, 0, message)
   return true
 }
 
