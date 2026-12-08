@@ -12,7 +12,7 @@ import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
 import { createTaskWorkspace, releaseTaskWorktree, taskSandbox } from './task-workspace'
-import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, releaseReturnedGuidance, settleGuidance, updateGuidance } from './interjection'
+import { deliverGuidance, interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, releaseReturnedGuidance, settleGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
@@ -1373,6 +1373,9 @@ async function handleNotification(conversationId: string, current: AstraProcess,
         if (step) await queueStepCheckpoint(conversation, message, step)
       }
     }
+  } else if (method === 'turn/runBound') {
+    if (params.threadId === active.threadId && params.turnId === active.turnId && typeof params.runId === 'string'
+      && (!active.runId || active.runId === params.runId)) active.runId = params.runId
   } else if (method === 'turn/userIntentApplied' || method === 'turn/userIntentReturned') {
     const guidance = conversation.messages.find((message) => (
       message.role === 'user' && message.id === params.intentId && message.guidance?.turnId === active.turnId
@@ -1421,7 +1424,8 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     clearTimeout(active.budgetTimer)
     settleGuidance(conversation, active.turnId)
     const status = String(params.status || 'failed')
-    const interrupted = isIntentionalInterruption(status, interruptedTurns.has(conversationId))
+    const detail = params.error as { code?: string; message?: string } | undefined
+    const interrupted = isIntentionalInterruption(status, interruptedTurns.has(conversationId), detail?.code)
     const message = [...conversation.messages].reverse().find((item) => item.role === 'assistant')
     let outcomeMessage = message
     if (message) {
@@ -1434,7 +1438,6 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       }
     }
     if (status !== 'completed') {
-      const detail = params.error as { message?: string } | undefined
       outcomeMessage = {
         id: crypto.randomUUID(),
         role: 'system',
@@ -3008,21 +3011,13 @@ ${errorText(error)}`,
 
 async function deliverLiveGuidance(conversation: Conversation, message: ChatMessage, active: ActiveTurn): Promise<void> {
   if (message.guidance?.status !== 'submitting') return
-  if (pausingForQuit || activeTurns.get(conversation.id) !== active || interruptedTurns.has(conversation.id)) {
+  if (pausingForQuit || active.terminalOutcome || activeTurns.get(conversation.id) !== active || interruptedTurns.has(conversation.id)) {
     updateGuidance(message, 'returned')
   } else {
-    try {
-      const receipt = await active.process.request('turn/guide', {
-        threadId: active.threadId, turnId: active.turnId, intentId: message.id, text: message.text,
-      }, 17_000)
-      const confirmed = receipt.intentId === message.id && receipt.status === 'accepted_remote'
-        && typeof receipt.runId === 'string' && Number.isSafeInteger(receipt.eventIndex)
-        && Number(receipt.eventIndex) >= 0 && (!active.runId || active.runId === receipt.runId)
-      updateGuidance(message, confirmed ? 'accepted' : 'unconfirmed')
-    } catch (error) {
-      const failure = error instanceof Error ? error.cause as { data?: { code?: string } } | undefined : undefined
-      updateGuidance(message, failure?.data?.code === 'guidance_not_sent' ? 'returned' : 'unconfirmed')
-    }
+    await deliverGuidance(message, active,
+      (id) => conversation.messages.find((candidate) => candidate.id === id && guidanceOwners.get(candidate) === active),
+      () => activeTurns.get(conversation.id) === active && !active.terminalOutcome && !interruptedTurns.has(conversation.id) && !pausingForQuit,
+    )
   }
   const queuedFollowUp = active.terminalOutcome
     ? releaseReturnedGuidance(conversation, message, active.turnId, active.terminalOutcome)

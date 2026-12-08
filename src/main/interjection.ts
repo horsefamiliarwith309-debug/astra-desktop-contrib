@@ -1,4 +1,5 @@
 import type { ChatMessage, Conversation, LiveGuidanceStatus, SendMessageMode } from '@shared/types'
+import type { AstraProcess } from './astra-process'
 
 export function interjectionIntent(text: string, mode: SendMessageMode): 'queue' | 'guide' | 'stop' | 'redirect' | 'replace' {
   if (mode === 'queue') return 'queue'
@@ -11,14 +12,71 @@ export function interjectionIntent(text: string, mode: SendMessageMode): 'queue'
   return 'guide'
 }
 
-export function updateGuidance(message: ChatMessage, status: LiveGuidanceStatus): boolean {
+export function updateGuidance(message: ChatMessage, status: LiveGuidanceStatus, reconciled = false): boolean {
   if (!message.guidance || message.guidance.status === 'applied' || message.guidance.status === 'returned') return false
-  if (message.guidance.status !== 'submitting' && status === 'accepted') return false
+  if (status === 'accepted' && message.guidance.status !== 'submitting'
+    && !(reconciled && message.guidance.status === 'unconfirmed')) return false
   if (message.guidance.status === status) return false
   message.guidance.status = status
   if (status === 'applied') message.status = 'completed'
   if (status === 'returned') message.status = 'interrupted'
   return true
+}
+
+type GuidanceTarget = {
+  threadId: string
+  turnId: string
+  runId?: string
+  process: Pick<AstraProcess, 'request'>
+}
+
+/** Submit once, or reconcile one earlier intent before retrying an unsent input. */
+export async function deliverGuidance(
+  message: ChatMessage,
+  target: GuidanceTarget,
+  findPrior: (id: string) => ChatMessage | undefined,
+  isActive: () => boolean,
+): Promise<void> {
+  async function attempt(input: ChatMessage, retry: boolean): Promise<{ confirmed?: boolean; blocker?: string }> {
+    try {
+      const receipt = await target.process.request('turn/guide', {
+        threadId: target.threadId, turnId: target.turnId, intentId: input.id, text: input.text,
+      }, 17_000)
+      const confirmed = receipt.intentId === input.id && receipt.status === 'accepted_remote'
+        && typeof receipt.runId === 'string' && Number.isSafeInteger(receipt.eventIndex)
+        && Number(receipt.eventIndex) >= 0 && (!target.runId || target.runId === receipt.runId)
+      if (confirmed && typeof receipt.runId === 'string') target.runId ??= receipt.runId
+      if (!retry || isActive()) updateGuidance(input, confirmed ? 'accepted' : 'unconfirmed', retry)
+      return { confirmed }
+    } catch (error) {
+      const data = error instanceof Error
+        ? (error.cause as { data?: { code?: string; attemptNotAdmitted?: boolean; blockingIntentId?: string; runId?: string } } | undefined)?.data
+        : undefined
+      if (typeof data?.runId === 'string' && !target.runId) target.runId = data.runId
+      if (!retry && data?.attemptNotAdmitted === true && typeof data.blockingIntentId === 'string') {
+        return { blocker: data.blockingIntentId }
+      }
+      const returned = data?.code === 'guidance_intent_not_admitted'
+        || (!retry && (data?.code === 'guidance_not_sent' || data?.attemptNotAdmitted === true))
+      updateGuidance(input, returned ? 'returned' : 'unconfirmed')
+      return {}
+    }
+  }
+
+  const first = await attempt(message, false)
+  if (!first.blocker) return
+  const prior = findPrior(first.blocker)
+  const returned = (input: ChatMessage) => input.guidance?.status === 'returned'
+  if (prior && prior.guidance?.turnId === target.turnId && !returned(prior) && isActive()) {
+    const recovered = await attempt(prior, true)
+    if (recovered.confirmed && !returned(prior) && isActive()) {
+      const next = await attempt(message, false)
+      if (!next.blocker) return
+    }
+  }
+  // Neither rejected attempt reached the Server. Keep it as a follow-up;
+  // the earlier intent remains unconfirmed if reconciliation did not succeed.
+  updateGuidance(message, 'returned')
 }
 
 export function settleGuidance(conversation: Conversation, turnId: string): void {

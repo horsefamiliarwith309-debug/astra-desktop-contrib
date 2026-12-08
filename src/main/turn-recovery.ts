@@ -18,7 +18,8 @@ export function isActiveRunError(error: unknown): boolean {
   return /already has an active run/i.test(message)
 }
 
-export function isIntentionalInterruption(status: string, requested: boolean): boolean {
+export function isIntentionalInterruption(status: string, requested: boolean, errorCode?: string): boolean {
+  if (errorCode === 'turn_stop_unconfirmed') return false
   return status === 'interrupted' || (status !== 'completed' && requested)
 }
 
