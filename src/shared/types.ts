@@ -2,6 +2,7 @@ import type { UiLanguage } from '@shared/ui-language'
 import type { FileAttachmentKind } from '@shared/files'
 import type { AutomationState } from '@shared/automation'
 import type { ThemeMode, ThemePreset } from '@shared/appearance'
+import type { CompletionSound } from '@shared/completion-sound'
 import type { UsageRange, UsageSummary } from './usage'
 
 export type {
@@ -1026,6 +1027,7 @@ export interface DesktopSnapshot {
     activeConversationId: string | null
     notificationsEnabled?: boolean
     notificationDoNotDisturb?: boolean
+    completionSound?: CompletionSound
     moiDeployment?: string
   }
 }
