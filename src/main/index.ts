@@ -78,6 +78,7 @@ import { ScheduledTaskService } from './scheduled-task-service'
 import { findScheduledConversation } from './scheduled-conversation'
 import { VoiceInputService, openVoicePrivacySettings } from './speech-recognition'
 import { isThemeMode, isThemePreset } from '@shared/appearance'
+import { isCompletionSound } from '@shared/completion-sound'
 import { conversationTargetKey, isAgentImportSource, isImportedConversationSource } from '@shared/types'
 import { conversationModel } from '@shared/conversation-model'
 import { summarizeUsage } from '@shared/usage'
@@ -4088,6 +4089,7 @@ function desktopCommands(): DesktopCommands {
       if (input.themeMode !== undefined && !isThemeMode(input.themeMode)) throw new Error('主题模式无效。')
       if (input.notificationsEnabled !== undefined && typeof input.notificationsEnabled !== 'boolean') throw new Error('通知设置无效。')
       if (input.notificationDoNotDisturb !== undefined && typeof input.notificationDoNotDisturb !== 'boolean') throw new Error('免打扰设置无效。')
+      if (input.completionSound !== undefined && !isCompletionSound(input.completionSound)) throw new Error('消息完成提示音设置无效。')
       const selectedModel = models.find((model) => model.name === (input.model || data.settings.model))
       if (input.reasoningEffort && !selectedModel?.reasoningEfforts.includes(input.reasoningEffort)) {
         throw new Error('当前模型未声明这个推理强度，已保持模型默认设置。')

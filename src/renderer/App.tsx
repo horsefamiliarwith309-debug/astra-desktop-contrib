@@ -70,6 +70,7 @@ import type { AuthInfo, AutomationState, ChatMessage, CodexDetection, CodexImpor
 import { conversationTargetKey, VISIBLE_PERMISSION_MODES } from '@shared/types'
 import { conversationModel } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance, resolveThemeMode, type AppearancePreferences, type ResolvedThemeMode } from '@shared/appearance'
+import { normalizeCompletionSound } from '@shared/completion-sound'
 import { AstraMark } from './AstraMark'
 import { AppearanceSettings } from './AppearanceSettings'
 import { ApprovalCard } from './ApprovalCard'
@@ -100,6 +101,10 @@ import { UpdateSettings } from './UpdateSettings'
 import { acceptSnapshot, applyMessageDelta } from './streamed-messages'
 import { MemoryCenter } from './MemoryCenter'
 import { NotificationButton, NotificationSettings } from './NotificationCenter'
+import { CompletionSoundSettings } from './CompletionSoundSettings'
+import { MessageNavigation } from './MessageNavigation'
+import { createCompletionSoundPlayer } from './completion-sound-player'
+import { observeMessageCompletions, type MessageCompletionState } from './message-completion'
 import { WorkCenter } from './WorkCenter'
 import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
@@ -953,6 +958,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const { message, modal } = AntApp.useApp()
   const secrets = useWycccSecrets()
   const [snapshot, setSnapshot] = useState<DesktopSnapshot | null>(null)
+  const [completionSoundPlayer] = useState(() => createCompletionSoundPlayer())
+  const messageCompletionRef = useRef<MessageCompletionState | null>(null)
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({})
   const [mentionCaret, setMentionCaret] = useState<{ key: string; start: number; end: number; dismissed?: boolean } | null>(null)
   const [mentionComposing, setMentionComposing] = useState(false)
@@ -1068,6 +1075,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       unsubscribeEvents()
     }
   }, [refresh])
+
+  useEffect(() => {
+    if (!snapshot) return
+    const observed = observeMessageCompletions(messageCompletionRef.current, snapshot)
+    messageCompletionRef.current = observed.state
+    if (observed.completedMessageKeys.length === 0) return
+    const sound = normalizeCompletionSound(snapshot.settings.completionSound)
+    if (sound === 'off') return
+    void (async () => {
+      for (let index = 0; index < observed.completedMessageKeys.length; index += 1) {
+        await completionSoundPlayer.play(sound)
+      }
+    })().catch(() => undefined)
+  }, [completionSoundPlayer, snapshot])
 
   useEffect(() => window.astraDesktop.onCodexImportProgress(setCodexImportProgress), [])
 
@@ -2625,6 +2646,18 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             </div>
           )}
         </div>
+        {conversation && (
+          <MessageNavigation
+            key={conversation.id}
+            conversationId={conversation.id}
+            messages={conversation.messages}
+            scrollRef={scrollRef}
+            onNavigate={() => {
+              followLatestRef.current = false
+              setShowJumpToLatest(true)
+            }}
+          />
+        )}
         {showJumpToLatest && conversation && conversation.messages.length > 0 && (
           <Button className="jump-to-latest" icon={<ArrowDownOutlined />} onClick={jumpToLatest}>{ui("回到最新")}</Button>
         )}
@@ -3294,6 +3327,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 value={normalizeAppearance(snapshot.settings)}
                 resolvedMode={resolvedMode}
                 onChange={(patch) => void execute(() => window.astraDesktop.updateSettings(patch))}
+              />
+            </section>
+            <section className="settings-section">
+              <h3>{ui("消息完成提示音")}</h3>
+              <p className="settings-help">{ui("助手回复正常完成时播放；主动停止或失败时不播放。")}</p>
+              <CompletionSoundSettings
+                value={normalizeCompletionSound(snapshot.settings.completionSound)}
+                onChange={(completionSound) => void execute(() => window.astraDesktop.updateSettings({ completionSound }))}
               />
             </section>
             <section className="settings-section">
