@@ -1,0 +1,37 @@
+{
+  "passed": true,
+  "audioEvents": [
+    {
+      "frequency": 659.25,
+      "type": "sine",
+      "when": 0.03
+    },
+    {
+      "frequency": 987.77,
+      "type": "sine",
+      "when": 0.19
+    },
+    {
+      "frequency": 440,
+      "type": "triangle",
+      "when": 2.014
+    },
+    {
+      "frequency": 554.37,
+      "type": "triangle",
+      "when": 2.134
+    }
+  ],
+  "audioContextCount": 1,
+  "audioContextState": "running",
+  "navigationItems": 3,
+  "sessionSwitchPreservedContent": true,
+  "keyboardNavigation": true,
+  "desktopAndMobileScreenshots": true,
+  "darkThemeChecked": true,
+  "persistedSelectionBeforeRestart": "mellow",
+  "consoleErrors": [],
+  "exceptions": [],
+  "persistedSelectionAfterRestart": "mellow",
+  "restartPid": 77953
+}
