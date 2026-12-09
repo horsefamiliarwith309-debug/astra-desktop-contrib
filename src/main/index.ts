@@ -1,5 +1,6 @@
 import { isUiLanguage, setUiLanguage, ui } from '@shared/ui-language'
 import { MAX_CONVERSATION_REFERENCES } from '@shared/constants'
+import { shouldNotifyTurnResult } from '@shared/notifications'
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, protocol, shell } from 'electron'
 import electronUpdater from 'electron-updater'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -1109,7 +1110,15 @@ function notifyTurnResult(
   status: 'completed' | 'failed' | 'interrupted',
   collaborationTaskId?: string,
 ): void {
-  if (collaborationTaskId || status === 'interrupted' || !visibleConversation(conversation)) return
+  const { settings } = store.getCurrent()
+  if (!shouldNotifyTurnResult({
+    status,
+    collaborationTaskId,
+    conversationVisible: visibleConversation(conversation),
+    conversationId: conversation.id,
+    activeConversationId: settings.activeConversationId,
+    windowFocused: window?.isFocused() === true && window.isVisible() && !window.isMinimized(),
+  })) return
   notificationCenter.notify({
     id: `turn:${conversation.id}:${message?.id || status}:${status}`,
     kind: status === 'completed' ? 'completed' : 'failed',
@@ -1119,7 +1128,7 @@ function notifyTurnResult(
     messageId: message?.id,
     scheduledTaskId: conversation.scheduledTaskId,
     scheduledRunId: conversation.scheduledRunId,
-  }, store.getCurrent().settings)
+  }, settings)
 }
 
 async function settleScheduledConversation(
@@ -4540,6 +4549,8 @@ async function createWindow(): Promise<void> {
     if (!waitForAuthBeforeQuit(event)) closeGuard.handleClose(event)
   })
   window.on('focus', () => {
+    const activeConversationId = store.getCurrent().settings.activeConversationId
+    if (activeConversationId) notificationCenter.markConversationRead(activeConversationId)
     if (executable && !authChange) void readDesktopAuth()
   })
   window.on('closed', () => {

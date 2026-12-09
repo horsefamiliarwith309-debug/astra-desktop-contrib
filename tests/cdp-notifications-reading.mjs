@@ -66,6 +66,8 @@ const userData = path.join(temporary, 'user-data')
 const stateRoot = path.join(temporary, 'astra-state')
 const workspace = path.join(temporary, 'workspace')
 await mkdir(workspace)
+const completionGate = path.join(temporary, 'task-completion-badge-gate')
+await writeFile(completionGate, 'wait')
 const git = (...args) => execFileSync('git', ['-C', workspace, ...args], { stdio: 'ignore' })
 git('init')
 await writeFile(path.join(workspace, 'task.txt'), 'before task\n')
@@ -154,6 +156,7 @@ const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-d
     ASTRA_QA_GIT_LOG: gitLog,
     ASTRA_QA_TURN_LOG: turnLog,
     ASTRA_QA_REAL_GIT: realGit,
+    ASTRA_QA_LONG_TOOL_GATE: completionGate,
     ASTRA_DESKTOP_BIN: path.join(root, 'tests', 'fixtures', 'fake-notifications-astra.mjs'),
     ASTRA_LOCAL_STATE_ROOT: stateRoot,
     ASTRA_CLI_CREDENTIALS_DIR: path.join(temporary, 'credentials'),
@@ -358,9 +361,26 @@ try {
 
   const notificationKinds = []
   await sendPrompt('普通完成任务')
+  await waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => {
+    const chat = snapshot.conversations.find((item) => item.id === ${JSON.stringify(origin.id)});
+    return !snapshot.runningConversationIds.includes(chat.id)
+      && chat.messages.at(-1)?.role === 'assistant' && chat.messages.at(-1)?.status === 'completed';
+  })`)
+  assert.equal(await evaluate('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.notifications.items.some((item) => item.kind === "completed"))'), false)
+
+  const backgroundSend = await evaluate(`window.astraDesktop.sendMessage('等待长工具完成', [], {
+    workspaceId: ${JSON.stringify(target.workspaceId)}, conversationId: ${JSON.stringify(target.id)}
+  }, 'queue')`)
+  assert.equal(backgroundSend.ok, true, JSON.stringify(backgroundSend))
+  await waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => snapshot.runningConversationIds.includes(${JSON.stringify(target.id)}))`)
+  await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(origin.id)})`)
+  await waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => snapshot.settings.activeConversationId === ${JSON.stringify(origin.id)})`)
+  await rm(completionGate)
   const completed = await waitForNotification('completed')
+  assert.equal(completed.conversationId, target.id)
   notificationKinds.push(completed.kind)
   await openNotification(completed)
+  await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(origin.id)})`)
 
   await sendPrompt('触发失败任务')
   const failed = await waitForNotification('failed')
@@ -381,10 +401,9 @@ try {
     const button = [...document.querySelectorAll('.approval-actions button')].find((item) => item.textContent.includes('仅允许本次'));
     button.click();
   })()`)
-  const approved = await waitForNotification('completed')
-  await openNotification(approved)
   await waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => !snapshot.runningConversationIds.includes(${JSON.stringify(origin.id)}))`)
   const finished = await evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => snapshot.conversations.find((item) => item.id === ${JSON.stringify(origin.id)}))`)
+  assert.equal(await evaluate('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.notifications.items.some((item) => item.kind === "completed"))'), false)
   const lastMessage = finished.messages.at(-1)
   assert.equal(lastMessage.steps.filter((step) => step.status === 'completed' && step.kind === 'command').length, 2)
   assert.ok(lastMessage.changes.files.some((file) => file.path === 'user-note.txt'))
