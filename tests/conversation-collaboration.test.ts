@@ -13,9 +13,21 @@ import {
   conversationReadout,
   ConversationCollaborationServer,
   ensureCollaborationCli,
+  parseScheduleCommand,
   referencedConversationsPrompt,
   validateCollaborationDispatch,
 } from '../src/main/conversation-collaboration'
+
+it('accepts a short interval command and rejects malformed schedule updates', () => {
+  const now = new Date('2026-12-09T00:00:00Z')
+  expect(parseScheduleCommand(['update', 'task-1', '{"enabled":true,"schedule":{"kind":"interval","everyMinutes":60}}'], now))
+    .toEqual({ action: 'update', id: 'task-1', input: {
+      enabled: true, schedule: { kind: 'interval', everyMinutes: 60, anchorAt: now.toISOString() },
+    } })
+  expect(() => parseScheduleCommand(['update', 'task-1', '{"enabled":"true"}'])).toThrow('布尔值')
+  expect(() => parseScheduleCommand(['update', 'task-1', '{"permissionMode":"always"}'])).toThrow('参数支持')
+  expect(() => parseScheduleCommand(['create', '{}'])).toThrow()
+})
 
 const execute = promisify(execFile)
 

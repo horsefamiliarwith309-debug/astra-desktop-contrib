@@ -1,13 +1,14 @@
 import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
-import type { CollaborationTask, Conversation, ConversationReference } from '@shared/types'
+import type { CollaborationTask, Conversation, ConversationReference, ScheduledTaskSchedule } from '@shared/types'
+import { assertValidSchedule } from './task-schedule'
 
 export const MAX_COLLABORATION_DEPTH = 3
 export const MAX_COLLABORATION_INSTRUCTION_CHARS = 12_000
 const MAX_SOCKET_FRAME_CHARS = 64 * 1024
 
-export type CollaborationCommand = 'list' | 'read' | 'dispatch' | 'dispatch-write' | 'agents' | 'dispatch-agent' | 'send' | 'status'
+export type CollaborationCommand = 'list' | 'read' | 'dispatch' | 'dispatch-write' | 'agents' | 'dispatch-agent' | 'send' | 'status' | 'schedule'
 
 export interface CollaborationRequest {
   originConversationId: string
@@ -32,8 +33,59 @@ export function collaborationInstructions(): string {
     '明确续聊：node "$ASTRA_DESKTOP_COLLABORATION_CLI" send <conversationId> <instruction>',
     '查询派发结果：node "$ASTRA_DESKTOP_COLLABORATION_CLI" status <taskId>',
     '派发子任务默认使用 dispatch。只有用户明确指定已有对话时，才用 list 核对目标并通过 send 续聊。最多三层协作。发生响应丢失时，用同一个 --request-id 重试，避免重复创建。完成后向用户报告 taskId 和状态。',
+    '仅在用户要求管理定时任务时，使用以下命令在当前工作区操作。无需编辑配置文件、重启应用或使用桌面自动化。',
+    '查询：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule list',
+    '新建：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule create \'{"name":"每小时检查","prompt":"检查并汇报","schedule":{"kind":"interval","everyMinutes":60}}\'',
+    '更新（先查询 ID）：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule update <taskId> \'{"enabled":true,"schedule":{"kind":"interval","everyMinutes":60}}\'',
+    '也支持每天 {"kind":"daily","time":"09:00"} 和每周 {"kind":"weekly","dayOfWeek":1,"time":"09:00"}（周日为 0）。新任务默认启用，间隔任务可指定带时区的 anchorAt。只在成功返回后报告设置结果，说明 taskId、启用状态和 nextRunAt。超时后先查询，确认未提交再重试。',
     '</conversation_collaboration>',
   ].join('\n')
+}
+
+type ScheduleFields = { name?: string; prompt?: string; enabled?: boolean; schedule?: ScheduledTaskSchedule }
+type ScheduleCommand = { action: 'list' }
+  | { action: 'create'; input: ScheduleFields & { name: string; prompt: string; schedule: ScheduledTaskSchedule } }
+  | { action: 'update'; id: string; input: ScheduleFields }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+export function parseScheduleCommand(args: string[], now = new Date()): ScheduleCommand {
+  const [action, first, second] = args
+  if (action === 'list' && args.length === 1) return { action }
+  const validCreate = action === 'create' && args.length === 2
+  const validUpdate = action === 'update' && args.length === 3 && typeof first === 'string' && Boolean(first.trim())
+  if (!validCreate && !validUpdate) throw new Error('用法：schedule list、schedule create <JSON> 或 schedule update <taskId> <JSON>。')
+  let raw: unknown
+  try {
+    raw = JSON.parse(validCreate ? first : second)
+  } catch {
+    throw new Error('定时任务参数必须是有效的 JSON 对象。')
+  }
+  if (!isRecord(raw) || Object.keys(raw).length === 0
+    || Object.keys(raw).some((key) => !['name', 'prompt', 'enabled', 'schedule'].includes(key))) {
+    throw new Error('定时任务参数支持 name、prompt、enabled 和 schedule。')
+  }
+  const { name, prompt, enabled } = raw
+  if (name !== undefined && (typeof name !== 'string' || !name.trim())) throw new Error('定时任务名称不能为空。')
+  if (prompt !== undefined && (typeof prompt !== 'string' || !prompt.trim())) throw new Error('定时任务内容不能为空。')
+  if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('enabled 必须是布尔值。')
+  let { schedule } = raw
+  if (isRecord(schedule) && schedule.kind === 'interval' && schedule.anchorAt === undefined) {
+    schedule = { ...schedule, anchorAt: now.toISOString() }
+  }
+  if (schedule !== undefined) assertValidSchedule(schedule)
+  if (action === 'create') {
+    if (!name || !prompt || !schedule) throw new Error('新建定时任务需要 name、prompt 和 schedule。')
+    return { action, input: { name, prompt, enabled, schedule } }
+  }
+  return { action: 'update', id: first, input: {
+    ...(name === undefined ? {} : { name }),
+    ...(prompt === undefined ? {} : { prompt }),
+    ...(enabled === undefined ? {} : { enabled }),
+    ...(schedule === undefined ? {} : { schedule }),
+  } }
 }
 
 export function referencedConversationsPrompt(references: readonly ConversationReference[], prompt: string): string {

@@ -12,8 +12,8 @@ import { UpdateService } from './update-service'
 import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
-import { createTaskWorkspace, releaseTaskWorktree, taskSandbox } from './task-workspace'
-import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, releaseReturnedGuidance, settleGuidance, updateGuidance } from './interjection'
+import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, taskSandbox } from './task-workspace'
+import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidance, releaseReturnedGuidance, settleGuidance, submitGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
@@ -67,7 +67,7 @@ import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, works
 import { activeWorkspaceConversationIds, applyWorkspaceMetadata, normalizeWorkspaceName, orderWorkspaces } from './workspace-metadata'
 import { WorkspaceMemoryStore } from './workspace-memory'
 import { buildWorkspaceBriefing, conversationReference, readProjectKnowledge } from './workspace-briefing'
-import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
+import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, parseScheduleCommand, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
 import { interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
@@ -209,6 +209,7 @@ const checkpointedSteps = new WeakMap<ChatMessage, Set<string>>()
 const stepCheckpointQueues = new Map<string, Promise<void>>()
 const interjectionInterrupts = new WeakSet<ActiveTurn>()
 const guidanceOwners = new WeakMap<ChatMessage, ActiveTurn>()
+const attemptedGuidance = new WeakSet<ChatMessage>()
 const oauthFlows = new Map<string, AbortController>()
 const TURN_STALL_TIMEOUT_MS = Number(process.env.ASTRA_DESKTOP_TURN_STALL_MS) || 5 * 60_000
 const TURN_STALL_CHECK_MS = Number(process.env.ASTRA_DESKTOP_TURN_STALL_CHECK_MS) || 15_000
@@ -549,7 +550,11 @@ async function readDesktopAuth(): Promise<AuthInfo> {
       }
     } catch (error) {
       authReadError = error
-      result = { state: 'error', summary: errorText(error) }
+      let summary = errorText(error)
+      if (/cannot (securely open|inspect) MOI (credential|auth)|MOI credential files must be private/i.test(summary)) {
+        summary = await nativeMoiLock().then(() => summary, errorText)
+      }
+      result = { state: 'error', summary }
     }
     return publishAuth({ ...result, operationError: auth.operationError })
   })()
@@ -685,7 +690,7 @@ async function startProcess(
   const data = await store.load()
   await requireRuntimeAuth(revision)
   const delegated = data.conversations.find((item) => item.id === conversationId)?.delegatedWorkspace
-  const sandbox = delegated ? await taskSandbox(delegatedTaskRoot(), conversationId, delegated, executable) : undefined
+  const sandbox = delegated ? await taskSandbox(delegatedTaskRoot(), conversationId, delegated, executable, Boolean(session)) : undefined
   const scheduled = Boolean(execution?.scheduledRunId)
   const scoped = scheduled || Boolean(sandbox)
   const model = execution?.model || data.settings.model
@@ -1384,6 +1389,10 @@ async function handleNotification(conversationId: string, current: AstraProcess,
         if (step) await queueStepCheckpoint(conversation, message, step)
       }
     }
+  } else if (method === 'turn/runBound') {
+    if (params.threadId === active.threadId && params.turnId === active.turnId && typeof params.runId === 'string' && params.runId) {
+      active.runId ??= params.runId
+    }
   } else if (method === 'turn/userIntentApplied' || method === 'turn/userIntentReturned') {
     const guidance = conversation.messages.find((message) => (
       message.role === 'user' && message.id === params.intentId && message.guidance?.turnId === active.turnId
@@ -1430,9 +1439,10 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     }
   } else if (method === 'turn/completed') {
     clearTimeout(active.budgetTimer)
-    settleGuidance(conversation, active.turnId)
+    settleGuidance(conversation, active.turnId, (message) => guidanceOwners.get(message) === active && !attemptedGuidance.has(message))
     const status = String(params.status || 'failed')
-    const interrupted = isIntentionalInterruption(status, interruptedTurns.has(conversationId))
+    const detail = params.error as { message?: string; code?: string } | undefined
+    const interrupted = isIntentionalInterruption(status, interruptedTurns.has(conversationId), detail?.code)
     const message = [...conversation.messages].reverse().find((item) => item.role === 'assistant')
     let outcomeMessage = message
     if (message) {
@@ -1445,7 +1455,6 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       }
     }
     if (status !== 'completed') {
-      const detail = params.error as { message?: string } | undefined
       outcomeMessage = {
         id: crypto.randomUUID(),
         role: 'system',
@@ -1580,7 +1589,9 @@ async function failTurn(
       completeRunningSteps(messageSteps(message), 'failed', new Date().toISOString())
     }
     if (conversation) {
-      if (active) settleGuidance(conversation, active.turnId)
+      if (active) {
+        settleGuidance(conversation, active.turnId, (message) => guidanceOwners.get(message) === active && !attemptedGuidance.has(message))
+      }
       outcomeMessage = {
         id: crypto.randomUUID(),
         role: 'system',
@@ -1616,6 +1627,7 @@ function beginTurnReconnect(conversation: Conversation, current: AstraProcess, r
     return
   }
   const revision = authRevision
+  const guidanceRunId = active.runId
   recoveryOperations.add(active)
   const response = [...conversation.messages].reverse().find((item) => item.role === 'assistant')
   if (response) response.status = 'streaming'
@@ -1636,16 +1648,27 @@ function beginTurnReconnect(conversation: Conversation, current: AstraProcess, r
       await requireRuntimeAuth(revision)
       const inspection = parseAstraSessionInspection(JSON.parse(stdout))
       const since = Date.parse(conversation.messages.find((item) => item.role === 'assistant' && item.status === 'streaming')?.createdAt || '')
-      const run = active.runId ? inspection.runs.find((item) => item.runId === active.runId)
+      const knownRunId = active.runId
+      const run = knownRunId ? inspection.runs.find((item) => item.runId === knownRunId)
         : inspection.runs.filter((item) => item.depth === 0 && item.createdAt && Date.parse(item.createdAt) >= since)
           .sort((a, b) => Date.parse(b.createdAt!) - Date.parse(a.createdAt!))[0]
       if (!run) throw new Error('网络连接恢复时尚未找到原任务，请等待服务端同步。')
       active.runId = run.runId
       const completed = /^(completed|succeeded|finished)$/i.test(run.status)
       const failed = /^(failed|cancelled|canceled|interrupted|stopped)$/i.test(run.status)
-      return { done: completed || failed, completed, failed, messages: messagesForRun(inspection, run.runId) }
+      return {
+        done: completed || failed, completed, failed, messages: messagesForRun(inspection, run.runId),
+        runId: guidanceRunId, events: guidanceRunId ? inspection.eventsByRunId.get(guidanceRunId) ?? [] : [],
+      }
     },
     accept: async (observation) => {
+      if (observation.runId) {
+        for (const pending of conversation.messages) {
+          if (guidanceOwners.get(pending) === active && pending.guidance?.turnId === active.turnId) {
+            reconcileGuidance(pending, observation.runId, observation.events)
+          }
+        }
+      }
       const message = [...conversation.messages].reverse().find((item) => item.role === 'assistant' && item.status === 'streaming')
       if (message) {
         const assistants = observation.messages.filter((item) => item.role === 'assistant')
@@ -2433,6 +2456,27 @@ async function handleCollaborationRequest(request: CollaborationRequest): Promis
   const data = await store.load()
   const origin = data.conversations.find((item) => item.id === request.originConversationId && visibleConversation(item))
   if (!origin) throw new Error('来源对话不存在或已被删除。')
+  if (request.command === 'schedule') {
+    const command = parseScheduleCommand(request.args)
+    const observed = await requireRuntimeAuth()
+    if (collaborationSessions.get(origin.id) !== session || !visibleConversation(origin)) {
+      throw new Error('来源对话已结束或登录状态已变更，请回到当前会话重试。')
+    }
+    const scope = { workspaceId: origin.workspaceId, owner: moiOwner(observed.session), generation: observed.session?.generation }
+    const scheduler = requireScheduledTaskService()
+    if (command.action === 'list') return scheduler.listTasks(scope)
+    const task = command.action === 'create'
+      ? await scheduler.create({
+        ...command.input,
+        ...conversationModel(origin, data.settings, models),
+        workspaceId: scope.workspaceId,
+        permissionMode: 'prompt',
+      }, scope.owner, scope)
+      : await scheduler.update(command.id, command.input, scope)
+    // Persistence is authoritative even if the renderer is closing.
+    void broadcast().catch(console.error)
+    return { taskId: task.id, name: task.name, enabled: task.enabled, schedule: task.schedule, nextRunAt: task.nextRunAt }
+  }
   if (request.command === 'list') {
     return data.conversations.filter((conversation) => conversation.workspaceId === origin.workspaceId && visibleConversation(conversation))
       .map((conversation) => ({
@@ -3019,25 +3063,22 @@ ${errorText(error)}`,
 
 async function deliverLiveGuidance(conversation: Conversation, message: ChatMessage, active: ActiveTurn): Promise<void> {
   if (message.guidance?.status !== 'submitting') return
-  if (pausingForQuit || activeTurns.get(conversation.id) !== active || interruptedTurns.has(conversation.id)) {
+  const isCurrent = () => !pausingForQuit && !active.terminalOutcome && activeTurns.get(conversation.id) === active
+    && !interruptedTurns.has(conversation.id) && !recoveryOperations.has(active)
+  if (!isCurrent()) {
     updateGuidance(message, 'returned')
   } else {
-    try {
-      const receipt = await active.process.request('turn/guide', {
-        threadId: active.threadId, turnId: active.turnId, intentId: message.id, text: message.text,
-      }, 17_000)
-      const confirmed = receipt.intentId === message.id && receipt.status === 'accepted_remote'
-        && typeof receipt.runId === 'string' && Number.isSafeInteger(receipt.eventIndex)
-        && Number(receipt.eventIndex) >= 0 && (!active.runId || active.runId === receipt.runId)
-      updateGuidance(message, confirmed ? 'accepted' : 'unconfirmed')
-    } catch (error) {
-      const failure = error instanceof Error ? error.cause as { data?: { code?: string } } | undefined : undefined
-      updateGuidance(message, failure?.data?.code === 'guidance_not_sent' ? 'returned' : 'unconfirmed')
+    attemptedGuidance.add(message)
+    await submitGuidance(active, message, isCurrent, (id) => conversation.messages.find((candidate) => (
+      candidate.id === id && guidanceOwners.get(candidate) === active
+    )))
+  }
+  let queuedFollowUp = false
+  if (active.terminalOutcome) {
+    for (const candidate of conversation.messages.filter((entry) => guidanceOwners.get(entry) === active)) {
+      queuedFollowUp = releaseReturnedGuidance(conversation, candidate, active.turnId, active.terminalOutcome) || queuedFollowUp
     }
   }
-  const queuedFollowUp = active.terminalOutcome
-    ? releaseReturnedGuidance(conversation, message, active.turnId, active.terminalOutcome)
-    : false
   await conversationPersistence.save(conversation).catch(console.error)
   await broadcast().catch(console.error)
   if (queuedFollowUp) await drainQueuedMessages(conversation.id).catch(console.error)

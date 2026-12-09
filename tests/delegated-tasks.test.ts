@@ -1,15 +1,16 @@
 import { execFile } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { chmod, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { ChatMessage, LiveGuidanceStatus } from '../src/shared/types'
-import { runCli } from '../src/main/cli'
+import type { ChatMessage, Conversation, LiveGuidanceStatus } from '../src/shared/types'
+import { AstraProcess } from '../src/main/astra-process'
+import { readAuth, runCli, supportsMoiCliGeneration } from '../src/main/cli'
 import { parseDelegatedAgents, readDelegatedAgents, saveDelegatedAgents } from '../src/main/delegated-agents'
-import { interjectionIntent, isAdmittedConversationMessage, releaseReturnedGuidance, updateGuidance } from '../src/main/interjection'
-import { createTaskWorkspace, releaseTaskWorktree, seatbeltExecutable, taskSandbox } from '../src/main/task-workspace'
+import { interjectionIntent, isAdmittedConversationMessage, reconcileGuidance, releaseReturnedGuidance, settleGuidance, submitGuidance, updateGuidance } from '../src/main/interjection'
+import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, seatbeltExecutable, taskSandbox } from '../src/main/task-workspace'
 
 const execute = promisify(execFile)
 const scratch: string[] = []
@@ -32,6 +33,61 @@ describe('interjection intent', () => {
     createdAt: '2026-12-07T00:00:00.000Z',
     tools: [],
     guidance: { turnId: 'turn-1', status },
+  })
+
+  it('settles local guidance separately from an attempt that may have reached the server', () => {
+    const attempted = liveMessage('submitting')
+    const waiting = { ...liveMessage('submitting'), id: 'guidance-2' }
+    const conversation = { messages: [attempted, waiting] } as Conversation
+    settleGuidance(conversation, 'turn-1', (message) => message === waiting)
+    expect(attempted.guidance?.status).toBe('unconfirmed')
+    expect(waiting).toMatchObject({ guidance: { status: 'returned' }, status: 'interrupted' })
+  })
+
+  it('recovers a blocked submission by retrying the earlier intent with its original ID and text', async () => {
+    const prior = { ...liveMessage('unconfirmed'), text: '先保留测试' }
+    const latest = { ...liveMessage('submitting'), id: 'later', text: '再运行测试' }
+    const request = vi.fn()
+      .mockRejectedValueOnce(new Error('pending receipt', { cause: { data: {
+        attemptNotAdmitted: true, blockingIntentId: prior.id, runId: 'bound-run',
+      } } }))
+      .mockResolvedValueOnce({ intentId: prior.id, status: 'accepted_remote', runId: 'bound-run', eventIndex: 1 })
+      .mockResolvedValueOnce({ intentId: latest.id, status: 'accepted_remote', runId: 'bound-run', eventIndex: 2 })
+    const turn = { process: { request }, threadId: 'thread', turnId: 'turn-1' }
+
+    await submitGuidance(turn, latest, () => true, (id) => id === prior.id ? prior : undefined)
+    expect(request.mock.calls.map(([, params]) => [params.intentId, params.text]))
+      .toEqual([[latest.id, latest.text], [prior.id, prior.text], [latest.id, latest.text]])
+    expect(prior.guidance?.status).toBe('accepted')
+    expect(latest.guidance?.status).toBe('accepted')
+  })
+
+  it('keeps an earlier uncertain delivery when only its retry is proven unsent', async () => {
+    const prior = liveMessage('unconfirmed')
+    const latest = { ...liveMessage('submitting'), id: 'later' }
+    const request = vi.fn()
+      .mockRejectedValueOnce(new Error('blocked', { cause: { data: { attemptNotAdmitted: true, blockingIntentId: prior.id } } }))
+      .mockRejectedValueOnce(new Error('retry not sent', { cause: { data: { code: 'guidance_not_sent' } } }))
+    await submitGuidance({ process: { request }, threadId: 'thread', turnId: 'turn-1' }, latest, () => true, () => prior)
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(prior.guidance?.status).toBe('unconfirmed')
+    const conversation = { messages: [prior, latest] }
+    expect(releaseReturnedGuidance(conversation, latest, 'turn-1', 'completed')).toBe(false)
+    expect(latest.guidance?.status).toBe('returned')
+  })
+
+  it('reconciles only a matching, consistent Run disposition', () => {
+    const message = liveMessage('unconfirmed')
+    const applied = {
+      run_id: 'run', intent_id: message.id, delivery: 'guide_current_run', content: message.text,
+      event_index: 3, type: 'user_intent_applied', status: 'applied',
+    }
+    const conflicting = { ...applied, event_index: 4, type: 'user_intent_returned', status: 'returned' }
+    reconcileGuidance(message, 'run', [applied, conflicting])
+    reconcileGuidance(message, 'other-run', [applied])
+    expect(message.guidance?.status).toBe('unconfirmed')
+    reconcileGuidance(message, 'run', [applied])
+    expect(message.guidance?.status).toBe('applied')
   })
 
   it('guides the active turn for refinements and side questions and honors explicit control commands', () => {
@@ -259,6 +315,74 @@ describe.skipIf(process.platform !== 'darwin')('isolated task workspaces with ma
 })
 
 const installedCli = process.env.ASTRA_QA_REAL_CLI
+it('distinguishes missing, linked and over-permissive MOI files without exposing the root', async () => {
+  const root = await fixture()
+  vi.stubEnv('MOI_AUTH_DIR', root)
+  const credentials = path.join(root, 'auth.json')
+  const lock = path.join(root, 'auth.lock')
+  await expect(nativeMoiLock()).rejects.toThrow(/\$MOI_AUTH_DIR\/auth\.json.*ENOENT/)
+  await writeFile(lock, '', { mode: 0o600 })
+  await symlink(lock, credentials)
+  await expect(nativeMoiLock()).rejects.toThrow(/auth\.json.*ELOOP/)
+  await rm(credentials)
+  await writeFile(credentials, '{}', { mode: 0o600 })
+  await chmod(credentials, 0o644)
+  await expect(nativeMoiLock()).rejects.toThrow(/auth\.json.*权限过宽/)
+  await chmod(credentials, 0o600)
+  await expect(nativeMoiLock()).resolves.toBe(path.join(await realpath(root), 'auth.lock'))
+  const currentUid = process.geteuid!()
+  const uid = vi.spyOn(process, 'geteuid').mockReturnValueOnce(currentUid).mockReturnValueOnce(currentUid + 1)
+  try {
+    await expect(nativeMoiLock()).rejects.toThrow(/auth\.json.*不属于当前用户/)
+  } finally {
+    uid.mockRestore()
+  }
+})
+
+it.skipIf(process.platform !== 'darwin' || !installedCli)('initializes two real scoped CLI processes using the parent MOI identity', async () => {
+  const root = await fixture()
+  const authRoot = path.join(root, 'moi')
+  await mkdir(authRoot, { mode: 0o700 })
+  const issuer = 'http://127.0.0.1:9'
+  const base = `${issuer}/protocol/openid-connect`
+  const environment = {
+    issuer, astra_url: issuer, moi_url: issuer, authorization_endpoint: `${base}/auth`,
+    token_endpoint: `${base}/token`, revocation_endpoint: `${base}/revoke`, jwks_uri: `${base}/certs`,
+  }
+  const key = createHash('sha256').update(`${issuer}\0${issuer}\0${issuer}\0`).digest('hex')
+  const session = {
+    environment, generation: randomUUID(), subject: 'fixture', session_id: 'fixture',
+    astra_user_id: 'fixture', moi_principal_id: 'fixture', catalog_user_id: 'fixture',
+    access_token: 'synthetic-access', refresh_token: 'synthetic-refresh', expires_at: Math.floor(Date.now() / 1000) + 3600,
+    workspace_id: null, role_id: null,
+  }
+  const authFile = path.join(authRoot, 'auth.json')
+  const fixtureBody = JSON.stringify({ version: 1, active: key, sessions: { [key]: session } })
+  await writeFile(authFile, fixtureBody, { mode: 0o600 })
+  vi.stubEnv('MOI_AUTH_DIR', authRoot)
+  vi.stubEnv('ASTRA_LOCAL_STATE_ROOT', path.join(root, 'parent-state'))
+  vi.stubEnv('ASTRA_CLI_CREDENTIALS_DIR', path.join(root, 'legacy'))
+  vi.stubEnv('ASTRA_ACCESS_TOKEN', undefined)
+  const parent = await readAuth(installedCli!)
+  expect(parent).toMatchObject({ state: 'signed_in', session: { subject: session.subject, generation: session.generation } })
+  const generationSupported = await supportsMoiCliGeneration(installedCli!)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const id = randomUUID()
+    const taskRoot = path.join(root, 'tasks')
+    const workspace = await createTaskWorkspace(taskRoot, id, root, 'read-only')
+    const sandbox = await taskSandbox(taskRoot, id, workspace, installedCli, true)
+    const child = new AstraProcess(sandbox.executable!, root, 'fixture-model', undefined, [], {
+      moiSession: { ...parent.session!, generationSupported }, environment: sandbox.environment, sandboxProfile: sandbox.profile,
+    })
+    try {
+      await child.start()
+    } finally {
+      await child.stop()
+    }
+  }
+  expect(await readFile(authFile, 'utf8')).toBe(fixtureBody)
+}, 15_000)
+
 it.skipIf(process.platform !== 'darwin' || !installedCli)('initializes the installed Astra CLI under the production task profile', async () => {
   const root = await fixture()
   const credentials = path.join(root, 'credentials')
