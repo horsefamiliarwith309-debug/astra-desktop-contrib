@@ -8,6 +8,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateSync } from 'node:zlib'
 import electron from 'electron'
+import { openAppNavigation } from './cdp-navigation.mjs'
 
 function pngChunk(type, data) {
   const name = Buffer.from(type)
@@ -367,6 +368,17 @@ try {
       && chat.messages.at(-1)?.role === 'assistant' && chat.messages.at(-1)?.status === 'completed';
   })`)
   assert.equal(await evaluate('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.notifications.items.some((item) => item.kind === "completed"))'), false)
+
+  await sendPrompt('等待长工具完成')
+  await waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => snapshot.runningConversationIds.includes(${JSON.stringify(origin.id)}))`)
+  await openAppNavigation(evaluate, waitFor, '定时任务')
+  await waitFor('Boolean(document.querySelector(".scheduled-tasks-center"))')
+  assert.equal(await evaluate('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.settings.activeConversationId)'), origin.id)
+  await rm(completionGate)
+  const hiddenChatCompletion = await waitForNotification('completed')
+  assert.equal(hiddenChatCompletion.conversationId, origin.id)
+  await openNotification(hiddenChatCompletion)
+  await writeFile(completionGate, 'wait')
 
   const backgroundSend = await evaluate(`window.astraDesktop.sendMessage('等待长工具完成', [], {
     workspaceId: ${JSON.stringify(target.workspaceId)}, conversationId: ${JSON.stringify(target.id)}

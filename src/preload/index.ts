@@ -76,6 +76,7 @@ const api: DesktopApi = {
   resetAgentImport: (source) => ipcRenderer.invoke('astra:resetAgentImport', source),
   detectAgentImport: (source, options) => ipcRenderer.invoke('astra:detectAgentImport', source, options),
   selectConversation: (id) => ipcRenderer.invoke('astra:selectConversation', id),
+  reportDisplayedConversation: (id, revision) => ipcRenderer.invoke('astra:reportDisplayedConversation', id, revision),
   openNotification: (id) => ipcRenderer.invoke('astra:openNotification', id),
   markAllNotificationsRead: () => ipcRenderer.invoke('astra:markAllNotificationsRead'),
   updateConversationMetadata: (ids, patch) => ipcRenderer.invoke('astra:updateConversationMetadata', ids, patch),

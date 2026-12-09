@@ -1129,6 +1129,15 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }, [onUiLanguageChange, snapshot?.settings.uiLanguage, Boolean(snapshot)])
 
   const conversation = snapshot?.conversations.find((item) => item.id === snapshot.settings.activeConversationId) || null
+  const displayedConversationId = view === 'chat' && !settingsOpen && !workspaceCreatorOpen && !paletteOpen && !navigationOpen
+    ? conversation?.id ?? null
+    : null
+  const displayAuthRevision = snapshot?.authRevision
+  useEffect(() => {
+    if (displayAuthRevision !== undefined) {
+      void window.astraDesktop.reportDisplayedConversation(displayedConversationId, displayAuthRevision).catch(console.error)
+    }
+  }, [displayedConversationId, displayAuthRevision])
   const codexHistoryOnly = conversation?.source === 'codex' && conversation.resumeUnavailable
   const worktreeReleased = Boolean(conversation?.delegatedWorkspace?.releasedAt)
   const conversationReadOnly = codexHistoryOnly || worktreeReleased || Boolean(conversation?.snapshotReadError)

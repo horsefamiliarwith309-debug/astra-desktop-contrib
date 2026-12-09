@@ -1107,6 +1107,7 @@ export type DesktopApi = {
   resetAgentImport(source: AgentImportSource): Promise<CodexImportResetResult>
   detectAgentImport(source: AgentImportSource, options?: CodexImportOptions): Promise<CodexDetection>
   selectConversation(id: string): Promise<void>
+  reportDisplayedConversation(id: string | null, authRevision: number): Promise<void>
   openNotification(id: string): Promise<void>
   markAllNotificationsRead(): Promise<void>
   updateConversationMetadata(ids: string[], patch: ConversationMetadataPatch): Promise<void>

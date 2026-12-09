@@ -28,11 +28,11 @@ export function shouldNotifyTurnResult(input: {
   collaborationTaskId?: string
   conversationVisible: boolean
   conversationId: string
-  activeConversationId?: string | null
+  displayedConversationId?: string | null
   windowFocused: boolean
 }): boolean {
   if (input.collaborationTaskId || input.status === 'interrupted' || !input.conversationVisible) return false
   return input.status !== 'completed'
     || !input.windowFocused
-    || input.activeConversationId !== input.conversationId
+    || input.displayedConversationId !== input.conversationId
 }

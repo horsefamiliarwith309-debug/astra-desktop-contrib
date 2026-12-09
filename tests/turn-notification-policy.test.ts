@@ -5,7 +5,7 @@ const completed = {
   status: 'completed',
   conversationVisible: true,
   conversationId: 'conversation-a',
-  activeConversationId: 'conversation-a',
+  displayedConversationId: 'conversation-a',
   windowFocused: false,
 } as const
 
@@ -21,9 +21,13 @@ describe('turn result notification policy', () => {
   it('notifies when another conversation completes in the foreground', () => {
     expect(shouldNotifyTurnResult({
       ...completed,
-      activeConversationId: 'conversation-b',
+      displayedConversationId: 'conversation-b',
       windowFocused: true,
     })).toBe(true)
+  })
+
+  it('notifies when a non-chat view hides the selected conversation', () => {
+    expect(shouldNotifyTurnResult({ ...completed, displayedConversationId: null, windowFocused: true })).toBe(true)
   })
 
   it('preserves failure notifications and existing terminal-event filters', () => {

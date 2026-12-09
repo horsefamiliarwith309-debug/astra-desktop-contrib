@@ -148,6 +148,7 @@ const updateReadyPath = process.env.ASTRA_DESKTOP_UPDATE_READY_PATH
 delete process.env.ASTRA_DESKTOP_UPDATE_READY_PATH
 const singleInstanceLock = app.requestSingleInstanceLock()
 let window: BrowserWindow | null = null
+let displayedConversationId: string | null = null
 const desktopIpc = new DesktopIpc(() => window)
 let conversationBrowsers: ConversationBrowsers | null = null
 let desktopDriver: DesktopAutomationDriver | null = null
@@ -512,6 +513,7 @@ async function publishAuth(next: AuthInfo): Promise<AuthInfo> {
   const changed = sessionChanged || stateChanged || auth.summary !== next.summary || auth.operationError !== next.operationError
   auth = next
   if (sessionChanged) {
+    displayedConversationId = null
     authRevision += 1
     models = []
     modelError = undefined
@@ -1116,7 +1118,7 @@ function notifyTurnResult(
     collaborationTaskId,
     conversationVisible: visibleConversation(conversation),
     conversationId: conversation.id,
-    activeConversationId: settings.activeConversationId,
+    displayedConversationId,
     windowFocused: window?.isFocused() === true && window.isVisible() && !window.isMinimized(),
   })) return
   notificationCenter.notify({
@@ -4188,6 +4190,13 @@ function desktopCommands(): DesktopCommands {
     openCodexImport: async () => {
       await shell.openPath(codexImportRoot())
     },
+    reportDisplayedConversation: async (id, revision) => {
+      if (revision !== authRevision) return
+      displayedConversationId = id === store.getCurrent().settings.activeConversationId ? id : null
+      if (displayedConversationId && window?.isFocused() && window.isVisible() && !window.isMinimized()) {
+        notificationCenter.markConversationRead(displayedConversationId)
+      }
+    },
     selectConversation: async (id) => {
       const data = await store.load()
       const conversation = data.conversations.find((item) => item.id === id && visibleConversation(item))
@@ -4549,11 +4558,11 @@ async function createWindow(): Promise<void> {
     if (!waitForAuthBeforeQuit(event)) closeGuard.handleClose(event)
   })
   window.on('focus', () => {
-    const activeConversationId = store.getCurrent().settings.activeConversationId
-    if (activeConversationId) notificationCenter.markConversationRead(activeConversationId)
+    if (displayedConversationId) notificationCenter.markConversationRead(displayedConversationId)
     if (executable && !authChange) void readDesktopAuth()
   })
   window.on('closed', () => {
+    displayedConversationId = null
     conversationBrowsers?.destroy()
     conversationBrowsers = null
     void automationBridge?.stop()
