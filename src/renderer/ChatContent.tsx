@@ -33,6 +33,7 @@ import type { ChatMessage, Conversation, RunStep, SubagentStatus, TaskCheckpoint
 import { formatFileSize } from '@shared/files'
 import type { LinkAction, LinkActionContext } from './links'
 import { groupConsecutiveToolSteps } from './run-step-groups'
+import { guidanceStatusLabel } from './interjection-feedback'
 
 export function MessageReferences({ references }: { references: ChatMessage['conversationReferences'] }) {
   if (!references?.length) return null
@@ -460,6 +461,12 @@ export function MessageView({
     )
   }
   if (message.role === 'user') {
+    const returnedFollowUp = message.guidance?.status === 'returned'
+      && message.queuedFollowUpToTurnId === message.guidance.turnId
+    const guidanceColor = message.guidance?.status === 'applied' || (returnedFollowUp && message.status === 'completed')
+      ? 'success' : returnedFollowUp && message.status === 'queued'
+        ? 'processing' : message.guidance?.status === 'returned' || message.guidance?.status === 'unconfirmed'
+          ? 'warning' : 'processing'
     return (
       <article className="user-message" id={`message-${message.id}`} data-message-id={message.id}>
         <div className="user-message-content">
@@ -480,14 +487,8 @@ export function MessageView({
           {message.text && <div className="user-bubble">{message.text}</div>}
           {message.guidance && (
             <div role="status" className="message-guidance-status" data-guidance-status={message.guidance.status}>
-              <Tag className="message-guidance-tag" color={message.guidance.status === 'applied' ? 'success' : message.guidance.status === 'returned' || message.guidance.status === 'unconfirmed' ? 'warning' : 'processing'}>
-                {{
-                  submitting: ui("正在投递到当前任务"),
-                  accepted: ui("已接收，等待当前任务采纳"),
-                  applied: ui("当前任务已采纳"),
-                  returned: ui("未送达或未采纳，消息已保留"),
-                  unconfirmed: ui("投递状态未确认，消息已保留"),
-                }[message.guidance.status]}
+              <Tag className="message-guidance-tag" color={guidanceColor}>
+                {guidanceStatusLabel(message)}
               </Tag>
             </div>
           )}

@@ -376,6 +376,21 @@ try {
   const guideApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'guidance turn approval')
   const receiptSelector = '.composer-interjection-feedback'
   const seeReceipt = (copy) => waitForUi(`document.querySelector(${JSON.stringify(receiptSelector)})?.textContent.includes(${JSON.stringify(copy)})`, copy)
+  const inspectReturnedStatus = async (item, text, evidenceName) => {
+    const selector = `[data-message-id=${JSON.stringify(item.id)}] [data-guidance-status="returned"]`
+    await waitForUi(`${query(selector)}?.textContent.includes(${JSON.stringify(text)})`, text)
+    const evidence = process.env.ASTRA_QA_GUIDANCE_EVIDENCE
+    if (!evidence) return
+    await mkdir(evidence, { recursive: true })
+    const bubble = `[data-message-id=${JSON.stringify(item.id)}] .user-message-content`
+    await evaluate(`${query(bubble)}.scrollIntoView({ block: 'center' })`)
+    const clip = await evaluate(`(() => {
+      const {x, y, width, height} = ${query(bubble)}.getBoundingClientRect()
+      return {x, y, width, height, scale: 1}
+    })()`)
+    const capture = await cdp('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false })
+    await writeFile(path.join(evidence, `${evidenceName}.png`), Buffer.from(capture.result.data, 'base64'))
+  }
   const thinkingMessage = (await conversation(chatA.id)).messages.find((item) => item.steps?.some((step) => step.kind === 'thinking'))
   const thinking = thinkingMessage?.steps.find((step) => step.kind === 'thinking')
   const firstChunk = 'Check the sample output. '
@@ -479,6 +494,7 @@ try {
     const followUp = (await conversation(chatA.id)).messages.findLast((item) => item.text === '拒绝投递的测试输入')
     assert.equal(followUp.queuedFollowUpToTurnId, returnedApproval.turnId)
     assert.equal(followUp.guidance.status, 'returned')
+    await inspectReturnedStatus(followUp, '已提交排队消息', 'returned-submitted')
 
     const beforeRejectedFollowUp = (await frames()).length
     const rejectedText = '拒绝投递且回退启动失败的测试输入'
@@ -497,6 +513,8 @@ try {
         && chat.messages.find((item) => item.text === rejectedText)?.status === 'failed'
         && !(await snapshot()).runningConversationIds.includes(chatA.id)
     }, 'rejected follow-up stays failed')
+    await inspectReturnedStatus((await conversation(chatA.id)).messages.find((item) => item.text === rejectedText),
+      '插话处理遇到问题', 'returned-failed')
     const rejectedFrames = (await frames()).slice(beforeRejectedFollowUp)
     assert.deepEqual(rejectedFrames.map(({ method }) => method), ['turn/start', 'turn/guide', 'turn/start'])
     console.log(JSON.stringify({ returnedGuidanceFifo: true, rejectedFollowUpNotAdmitted: true }))
