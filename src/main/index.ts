@@ -1437,6 +1437,13 @@ async function handleNotification(conversationId: string, current: AstraProcess,
         scheduledRunId: approval.scheduledRunId,
       }, store.getCurrent().settings)
     }
+  } else if (method === 'approval/closed') {
+    if (params.threadId !== active.threadId || params.turnId !== active.turnId || typeof params.approvalId !== 'string') return
+    const entry = approvals.get(params.approvalId)
+    if (!entry || entry.process !== current || entry.approval.conversationId !== conversationId || entry.approval.turnId !== active.turnId) return
+    approvals.delete(params.approvalId)
+    void scheduledTaskService?.clearApproval(params.approvalId).catch(() => undefined)
+    notificationCenter.dismiss(`approval:${params.approvalId}`)
   } else if (method === 'turn/completed') {
     clearTimeout(active.budgetTimer)
     settleGuidance(conversation, active.turnId, (message) => !attemptedGuidance.has(message), (message) => guidanceOwners.get(message) === active)
@@ -4275,17 +4282,19 @@ function desktopCommands(): DesktopCommands {
       await requireRuntimeAuth()
       const entry = approvals.get(id)
       if (!entry || !store.getCurrent().conversations.some((item) => item.id === entry.approval.conversationId && visibleConversation(item))) {
-        throw new Error('Approval not found.')
+        throw new Error('This approval is no longer available. Your response was not applied.')
       }
       if (entry.approval.scheduledRunId && decision === 'always') throw new Error('定时任务只允许单次批准或拒绝。')
-      await respondToApproval(entry.process, id, decision, async () => {
+      const result = await respondToApproval(entry.process, id, decision, async () => {
         if (entry.approval.scheduledRunId) {
           await scheduledTaskService?.clearApproval(id, decision === 'allow_once' ? 'allowed_once' : 'denied')
         }
       })
+      if (result === 'closed') void scheduledTaskService?.clearApproval(id).catch(() => undefined)
       approvals.delete(id)
       notificationCenter.dismiss(`approval:${id}`)
       void broadcast()
+      if (result === 'closed') throw new Error('This approval has already closed. Your response was not applied.')
     },
     getAutomationState: async () => currentAutomationState(),
     takeoverAutomation: async () => requireDesktopDriver().takeover(),

@@ -88,7 +88,7 @@ input.on('line', (line) => {
       }, 20)
       return
     }
-    activeTurn = { turnId, threadId: frame.params.threadId, delayedStop: /验证实时补充|验证明确停止/.test(prompt), completeOnStop: liveGuidance && /验证实时补充/.test(prompt) }
+    activeTurn = { turnId, threadId: frame.params.threadId, delayedStop: /验证实时补充|验证明确停止/.test(prompt), completeOnStop: liveGuidance && /验证实时补充/.test(prompt), approvalClosedOnResponse: prompt === '[qa:approval-response-closed]' }
     send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
     if (prompt.includes('验证实时补充')) {
       send({ method: 'item/started', params: { turnId, item: { type: 'reasoning' } } })
@@ -119,7 +119,7 @@ input.on('line', (line) => {
       if (prompt.includes('请从任务检查点继续：')) {
         // Checkpoint context can quote the fixture's earlier approval prompts.
         complete(turnId, '已从检查点继续任务。')
-      } else if (prompt.includes('审批')) {
+      } else if (prompt.includes('审批') || prompt.startsWith('[qa:approval-')) {
         for (const [id, command] of [['prepare', 'pwd'], ['inspect', 'git status --short']]) {
           const item = { id, type: 'dynamicToolCall', name: 'shell', arguments: { description: command } }
           send({ jsonrpc: '2.0', method: 'item/started', params: { item } })
@@ -168,6 +168,15 @@ input.on('line', (line) => {
     }
     send({ id: frame.id, result })
     const rest = { intentId, turnId, content: text, delivery: 'guide_current_run' }
+    if (text === '[qa:wrong-approval-owner]' || text === '[qa:close-approval]') {
+      const approvalId = `approval-${turnId}`
+      if (text === '[qa:close-approval]') pendingApprovals.delete(approvalId)
+      send({ method: 'approval/closed', params: {
+        threadId: text === '[qa:wrong-approval-owner]' ? 'another-thread' : threadId, turnId, approvalId,
+      } })
+      send({ method: 'turn/userIntentApplied', params: { ...rest, status: 'applied' } })
+      return
+    }
     if (activeTurn.awaitingTool) {
       activeTurn.guidance.push(rest)
       return
@@ -204,6 +213,10 @@ input.on('line', (line) => {
     const approvalId = frame.params.approvalId
     const turnId = pendingApprovals.get(approvalId)
     pendingApprovals.delete(approvalId)
+    if (activeTurn?.approvalClosedOnResponse) {
+      send({ id: frame.id, error: { message: 'approval is no longer pending', data: { code: 'approval_closed' } } })
+      return
+    }
     send({ jsonrpc: '2.0', id: frame.id, result: {} })
     if (turnId) setTimeout(() => complete(turnId, '审批已通过，任务完成。'), 40)
     return

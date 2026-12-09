@@ -476,6 +476,29 @@ try {
   await seeReceipt('当前任务已停止')
 
   if (liveGuidance) {
+    await call('sendMessage', '[qa:approval-lifecycle]', [], scopeA)
+    const heldApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'approval to close')
+    const guided = async (text) => {
+      await call('sendMessage', text, [], scopeA, 'steer')
+      await waitFor(async () => (await conversation(chatA.id)).messages.find((item) => item.text === text)?.guidance?.status === 'applied', text)
+    }
+    await guided('[qa:wrong-approval-owner]')
+    assert((await snapshot()).approvals.some((item) => item.id === heldApproval.id))
+    await guided('[qa:close-approval]')
+    assert(!(await snapshot()).approvals.some((item) => item.id === heldApproval.id))
+    assert((await snapshot()).runningConversationIds.includes(chatA.id))
+    await call('interrupt', chatA.id)
+    await waitFor(async () => !(await snapshot()).runningConversationIds.includes(chatA.id), 'turn after approval closes')
+
+    await call('sendMessage', '[qa:approval-response-closed]', [], scopeA)
+    const closedOnClick = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'approval closed while responding')
+    const response = await evaluate(`window.astraDesktop.respondApproval(${JSON.stringify(closedOnClick.id)}, 'allow_once').then(() => 'accepted', (error) => error.message)`)
+    assert.match(response, /your response was not applied/i)
+    await waitFor(async () => !(await snapshot()).approvals.some((item) => item.id === closedOnClick.id), 'stale approval removed after rejection')
+    assert((await snapshot()).runningConversationIds.includes(chatA.id))
+    await call('interrupt', chatA.id)
+    await waitFor(async () => !(await snapshot()).runningConversationIds.includes(chatA.id), 'turn after closed response')
+
     const beforeReturnedFollowUp = (await frames()).length
     await call('sendMessage', '保持审批，验证 returned 后续执行', [], scopeA)
     const returnedApproval = await waitFor(async () => (await snapshot()).approvals.find((item) => item.conversationId === chatA.id), 'returned source approval')
