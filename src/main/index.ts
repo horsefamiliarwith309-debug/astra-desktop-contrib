@@ -2471,12 +2471,12 @@ async function handleCollaborationRequest(request: CollaborationRequest): Promis
         ...command.input,
         ...conversationModel(origin, data.settings, models),
         workspaceId: scope.workspaceId,
-        permissionMode: 'prompt',
+        permissionMode: command.input.permissionMode,
       }, scope.owner, scope)
       : await scheduler.update(command.id, command.input, scope)
     // Persistence is authoritative even if the renderer is closing.
     void broadcast().catch(console.error)
-    return { taskId: task.id, name: task.name, enabled: task.enabled, schedule: task.schedule, nextRunAt: task.nextRunAt }
+    return { taskId: task.id, name: task.name, enabled: task.enabled, permissionMode: task.permissionMode, schedule: task.schedule, nextRunAt: task.nextRunAt }
   }
   if (request.command === 'list') {
     return data.conversations.filter((conversation) => conversation.workspaceId === origin.workspaceId && visibleConversation(conversation))

@@ -1,7 +1,7 @@
 import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
-import type { CollaborationTask, Conversation, ConversationReference, ScheduledTaskSchedule } from '@shared/types'
+import type { CollaborationTask, Conversation, ConversationReference, ScheduledTaskPermissionMode, ScheduledTaskSchedule } from '@shared/types'
 import { assertValidSchedule } from './task-schedule'
 
 export const MAX_COLLABORATION_DEPTH = 3
@@ -37,18 +37,29 @@ export function collaborationInstructions(): string {
     '查询：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule list',
     '新建：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule create \'{"name":"每小时检查","prompt":"检查并汇报","schedule":{"kind":"interval","everyMinutes":60}}\'',
     '更新（先查询 ID）：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule update <taskId> \'{"enabled":true,"schedule":{"kind":"interval","everyMinutes":60}}\'',
+    '权限（仅在用户明确要求时修改）：新建或更新可指定 {"permissionMode":"auto"}（完全访问）或 {"permissionMode":"prompt"}（逐次审批），也支持 plan 和 deny；未指定时新建任务默认 prompt。',
     '也支持每天 {"kind":"daily","time":"09:00"} 和每周 {"kind":"weekly","dayOfWeek":1,"time":"09:00"}（周日为 0）。新任务默认启用，间隔任务可指定带时区的 anchorAt。只在成功返回后报告设置结果，说明 taskId、启用状态和 nextRunAt。超时后先查询，确认未提交再重试。',
     '</conversation_collaboration>',
   ].join('\n')
 }
 
-type ScheduleFields = { name?: string; prompt?: string; enabled?: boolean; schedule?: ScheduledTaskSchedule }
+type ScheduleFields = {
+  name?: string
+  prompt?: string
+  enabled?: boolean
+  permissionMode?: ScheduledTaskPermissionMode
+  schedule?: ScheduledTaskSchedule
+}
 type ScheduleCommand = { action: 'list' }
-  | { action: 'create'; input: ScheduleFields & { name: string; prompt: string; schedule: ScheduledTaskSchedule } }
+  | { action: 'create'; input: ScheduleFields & { name: string; prompt: string; permissionMode: ScheduledTaskPermissionMode; schedule: ScheduledTaskSchedule } }
   | { action: 'update'; id: string; input: ScheduleFields }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
+}
+
+function isSchedulePermissionMode(value: unknown): value is ScheduledTaskPermissionMode {
+  return value === 'plan' || value === 'deny' || value === 'prompt' || value === 'auto'
 }
 
 export function parseScheduleCommand(args: string[], now = new Date()): ScheduleCommand {
@@ -64,13 +75,16 @@ export function parseScheduleCommand(args: string[], now = new Date()): Schedule
     throw new Error('定时任务参数必须是有效的 JSON 对象。')
   }
   if (!isRecord(raw) || Object.keys(raw).length === 0
-    || Object.keys(raw).some((key) => !['name', 'prompt', 'enabled', 'schedule'].includes(key))) {
-    throw new Error('定时任务参数支持 name、prompt、enabled 和 schedule。')
+    || Object.keys(raw).some((key) => !['name', 'prompt', 'enabled', 'permissionMode', 'schedule'].includes(key))) {
+    throw new Error('定时任务参数支持 name、prompt、enabled、permissionMode 和 schedule。')
   }
-  const { name, prompt, enabled } = raw
+  const { name, prompt, enabled, permissionMode } = raw
   if (name !== undefined && (typeof name !== 'string' || !name.trim())) throw new Error('定时任务名称不能为空。')
   if (prompt !== undefined && (typeof prompt !== 'string' || !prompt.trim())) throw new Error('定时任务内容不能为空。')
   if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('enabled 必须是布尔值。')
+  if (permissionMode !== undefined && !isSchedulePermissionMode(permissionMode)) {
+    throw new Error('定时任务 permissionMode 支持 plan、deny、prompt 和 auto。')
+  }
   let { schedule } = raw
   if (isRecord(schedule) && schedule.kind === 'interval' && schedule.anchorAt === undefined) {
     schedule = { ...schedule, anchorAt: now.toISOString() }
@@ -78,12 +92,13 @@ export function parseScheduleCommand(args: string[], now = new Date()): Schedule
   if (schedule !== undefined) assertValidSchedule(schedule)
   if (action === 'create') {
     if (!name || !prompt || !schedule) throw new Error('新建定时任务需要 name、prompt 和 schedule。')
-    return { action, input: { name, prompt, enabled, schedule } }
+    return { action, input: { name, prompt, enabled, permissionMode: permissionMode ?? 'prompt', schedule } }
   }
   return { action: 'update', id: first, input: {
     ...(name === undefined ? {} : { name }),
     ...(prompt === undefined ? {} : { prompt }),
     ...(enabled === undefined ? {} : { enabled }),
+    ...(permissionMode === undefined ? {} : { permissionMode }),
     ...(schedule === undefined ? {} : { schedule }),
   } }
 }

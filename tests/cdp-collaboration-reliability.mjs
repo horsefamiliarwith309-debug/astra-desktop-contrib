@@ -375,7 +375,8 @@ async function verifyScheduling() {
     const count = (await snapshot()).conversations.find((item) => item.id === 'origin-a').messages.length
     await sendSelectedMessage(evaluate, `[schedule-cli] ${JSON.stringify(args)}`)
     await waitFor(`window.astraDesktop.getSnapshot().then((value) => value.conversations.find((item) => item.id === 'origin-a')
-      .messages.slice(${count}).some((message) => message.role === 'assistant' && message.status === 'completed' && message.text.trim().startsWith('{')))`)
+      .messages.slice(${count}).some((message) => message.role === 'assistant' && message.status === 'completed'
+        && (message.text.trim().startsWith('{') || message.text.trim().startsWith('['))))`)
     const result = (await snapshot()).conversations.find((item) => item.id === 'origin-a').messages
       .slice(count).findLast((message) => message.role === 'assistant' && message.status === 'completed')
     return JSON.parse(result.text)
@@ -386,21 +387,32 @@ async function verifyScheduling() {
     schedule: { kind: 'interval', everyMinutes: 30 },
   })])
   assert.equal(created.enabled, false)
+  assert.equal(created.permissionMode, 'prompt')
   assert.equal(created.schedule.everyMinutes, 30)
-  const updated = await issueCommand(['update', created.taskId, '{"enabled":true,"schedule":{"kind":"interval","everyMinutes":60}}'])
+  const autoCreated = await issueCommand(['create', JSON.stringify({
+    name: 'Fixture auto schedule', prompt: 'Check with explicit full access', enabled: false,
+    permissionMode: 'auto', schedule: { kind: 'daily', time: '09:00' },
+  })])
+  assert.equal(autoCreated.permissionMode, 'auto')
+  const listed = await issueCommand(['list'])
+  assert.equal(listed.find((task) => task.id === created.taskId).permissionMode, 'prompt')
+  assert.equal(listed.find((task) => task.id === autoCreated.taskId).permissionMode, 'auto')
+  const updated = await issueCommand(['update', created.taskId, '{"enabled":true,"permissionMode":"auto","schedule":{"kind":"interval","everyMinutes":60}}'])
   assert.equal(updated.enabled, true)
+  assert.equal(updated.permissionMode, 'auto')
   assert.equal(updated.schedule.everyMinutes, 60)
   assert.ok(Date.parse(updated.nextRunAt) - Date.now() > 59 * 60_000)
   const onDisk = async () => JSON.parse(await readFile(saved, 'utf8')).scheduledTasks.find((task) => task.id === updated.taskId)
   assert.equal((await onDisk()).nextRunAt, updated.nextRunAt)
+  assert.equal((await onDisk()).permissionMode, 'auto')
   await stop()
   await launch()
   await waitFor(`window.astraDesktop.getSnapshot().then((value) => value.scheduledTasks.some((task) => task.id === ${JSON.stringify(updated.taskId)}
-    && task.enabled && task.nextRunAt === ${JSON.stringify(updated.nextRunAt)}))`)
+    && task.enabled && task.permissionMode === "auto" && task.nextRunAt === ${JSON.stringify(updated.nextRunAt)}))`)
   await openAppNavigation(evaluate, waitFor, '定时任务')
   await waitFor('document.body.innerText.includes("Fixture hourly schedule")')
   await screenshot('conversation-schedule-restarted')
-  console.log('PASS: conversation CLI created and enabled an hourly schedule and the application restored it after restart')
+  console.log('PASS: conversation CLI preserves prompt defaults, creates and updates auto tasks, and restores permissions after restart')
 }
 
 async function verifyCollaboration() {
