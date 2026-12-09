@@ -2578,6 +2578,18 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         )}
 
         <div className="chat-scroll-region">
+        {conversation && (
+          <MessageNavigation
+            key={conversation.id}
+            conversationId={conversation.id}
+            messages={conversation.messages}
+            scrollRef={scrollRef}
+            onNavigate={() => {
+              followLatestRef.current = false
+              setShowJumpToLatest(true)
+            }}
+          />
+        )}
         <div className="chat-scroll" ref={scrollRef} onScroll={handleChatScroll} onWheel={handleChatWheel} onTouchMove={handleChatTouchMove}>
           {conversation && conversation.messages.length > 0 ? (
             <div className="message-list">
@@ -2655,18 +2667,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             </div>
           )}
         </div>
-        {conversation && (
-          <MessageNavigation
-            key={conversation.id}
-            conversationId={conversation.id}
-            messages={conversation.messages}
-            scrollRef={scrollRef}
-            onNavigate={() => {
-              followLatestRef.current = false
-              setShowJumpToLatest(true)
-            }}
-          />
-        )}
         {showJumpToLatest && conversation && conversation.messages.length > 0 && (
           <Button className="jump-to-latest" icon={<ArrowDownOutlined />} onClick={jumpToLatest}>{ui("回到最新")}</Button>
         )}

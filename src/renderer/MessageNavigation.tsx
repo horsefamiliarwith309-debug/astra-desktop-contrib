@@ -71,12 +71,11 @@ export function MessageNavigation({
 
   return (
     <nav className="message-navigation" aria-label={ui("消息导航")}>
-      <span className="message-navigation-title">{ui("消息导航")}</span>
       <div className="message-navigation-items">
         {items.map((item) => {
           const label = item.label || ui("无文字消息")
           return (
-            <Tooltip key={item.id} title={label} placement="left">
+            <Tooltip key={item.id} title={label} placement="right" trigger={['hover', 'focus']}>
               <a
                 href={`#message-${item.id}`}
                 className={`message-navigation-item ${activeId === item.id ? 'is-active' : ''}`}
@@ -84,8 +83,7 @@ export function MessageNavigation({
                 aria-current={activeId === item.id ? 'location' : undefined}
                 onClick={(event) => navigate(event, item.id)}
               >
-                <span className="message-navigation-index">{item.index}</span>
-                <span className="message-navigation-label">{label}</span>
+                <span className="message-navigation-marker" aria-hidden="true" />
               </a>
             </Tooltip>
           )

@@ -197,6 +197,42 @@ try {
   }
 
   await waitFor(async () => (await snapshot()).auth.state === 'not_configured', 'local CLI fixture')
+  if (!sendRoutingOnly && !scheduledRecoveryOnly) {
+    const target = { workspaceId: 'workspace', conversationId: null }
+    const existingIds = new Set((await snapshot()).conversations.map((entry) => entry.id))
+    const prompt = '[interactive-active-run] Verify one accepted interactive turn'
+    const sent = await call('sendMessage', prompt, [], target)
+    assert.equal(sent.ok, true)
+    const created = await waitFor(async () => (await snapshot()).conversations.find((entry) => !existingIds.has(entry.id)), 'interactive conversation metadata')
+    await call('selectConversation', created.id)
+    const chat = await waitFor(async () => {
+      const candidate = (await snapshot()).conversations.find((entry) => entry.id === created.id)
+      return candidate?.messages.some((message) => message.role === 'assistant' && message.status === 'completed') ? candidate : undefined
+    }, 'interactive turn recovers after three active-run rejections')
+    assert.equal(chat.messages.filter((message) => message.role === 'user' && message.text === prompt).length, 1)
+    assert.equal(chat.messages.filter((message) => message.role === 'assistant' && message.status === 'completed').length, 1)
+    assert.deepEqual(await logs(`${scheduledGate}.log`), [false, false, false, true].map((accepted) => ({ method: 'turn/start', accepted })))
+    await rm(`${scheduledGate}.log`)
+    await call('deleteConversations', [chat.id])
+
+    const beforePersistent = new Set((await snapshot()).conversations.map((entry) => entry.id))
+    const persistentPrompt = '[interactive-active-run-persistent] Verify bounded interactive failure'
+    const failed = await call('sendMessage', persistentPrompt, [], target)
+    assert.equal(failed.ok, false)
+    assert.match(failed.error, /结束上一个任务/)
+    assert.doesNotMatch(failed.error, /session already has an active run/)
+    assert.deepEqual(await logs(`${scheduledGate}.log`), Array.from({ length: 8 }, () => ({ method: 'turn/start', accepted: false })))
+    const failedMetadata = (await snapshot()).conversations.find((entry) => !beforePersistent.has(entry.id))
+    assert(failedMetadata)
+    await call('selectConversation', failedMetadata.id)
+    const failedChat = (await snapshot()).conversations.find((entry) => entry.id === failedMetadata.id)
+    assert(failedChat)
+    assert.match(failedChat.messages.at(-1).text, /结束上一个任务/)
+    assert(!(await snapshot()).runningConversationIds.includes(failedChat.id))
+    await rm(`${scheduledGate}.log`)
+    await call('deleteConversations', [failedChat.id])
+    console.log(JSON.stringify({ interactiveAdmissionAttempts: 4, accepted: 1, persistentAttempts: 8, rawConflictHidden: true }))
+  }
   if (!sendRoutingOnly) {
     const prompt = '[scheduled-active-run] Verify one accepted scheduled turn'
     const task = await call('createScheduledTask', {

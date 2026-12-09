@@ -17,7 +17,7 @@ import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFo
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
-import { activeRunRetryPolicy, describeTurnError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
+import { activeRunRetryPolicy, describeTurnError, isActiveRunError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
 import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnect } from './turn-reconnect'
 import { countRunningTasks, pauseRunningTurns } from './turn-shutdown'
 import { cliError, findExecutable, loginAstra, logoutMoi, moiCliArgs, moiDeploymentUrl, readAuth, readModels, readSupportedVersion, refreshCredentials, runCli, startThreadWithAuthRecovery, supportsMoiCliGeneration } from './cli'
@@ -3148,7 +3148,8 @@ async function sendMessage(
       ? { ok: true, receipt: { action: interjection ? 'switch' : 'queued', messageId: message.id } }
       : { ok: true }
   } catch (error) {
-    return { ok: false, error: errorText(error), recorded, ...(!recorded && draftTarget ? { draftTarget } : {}) }
+    const failure = isActiveRunError(error) ? describeTurnError(error) : errorText(error)
+    return { ok: false, error: failure, recorded, ...(!recorded && draftTarget ? { draftTarget } : {}) }
   }
 }
 
