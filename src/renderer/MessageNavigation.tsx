@@ -75,7 +75,7 @@ export function MessageNavigation({
         {items.map((item) => {
           const label = item.label || ui("无文字消息")
           return (
-            <Tooltip key={item.id} title={label} placement="right">
+            <Tooltip key={item.id} title={label} placement="right" trigger={['hover', 'focus']}>
               <a
                 href={`#message-${item.id}`}
                 className={`message-navigation-item ${activeId === item.id ? 'is-active' : ''}`}
