@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "position": "left",
+  "desktopWidth": 32,
+  "mobileWidth": 28,
+  "markers": 3,
+  "persistentText": false,
+  "keyboardNavigation": "not rechecked in hidden Electron",
+  "sessionSwitch": true,
+  "darkTheme": true,
+  "mobileOverflow": false,
+  "consoleErrors": [],
+  "exceptions": []
+}
