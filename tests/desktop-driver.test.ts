@@ -1,24 +1,47 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const execFileMock = vi.hoisted(() => vi.fn())
+const mkdirMock = vi.hoisted(() => vi.fn())
+const writeFileMock = vi.hoisted(() => vi.fn())
+const getSourcesMock = vi.hoisted(() => vi.fn())
+const getMediaAccessStatusMock = vi.hoisted(() => vi.fn())
+const thumbnailMock = vi.hoisted(() => ({
+  isEmpty: vi.fn(),
+  getSize: vi.fn(),
+  toPNG: vi.fn(),
+}))
 
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>()
   return { ...actual, execFile: execFileMock }
 })
 
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, mkdir: mkdirMock, writeFile: writeFileMock }
+})
+
 vi.mock('electron', () => ({
-  app: { isPackaged: false },
-  screen: { getPrimaryDisplay: () => ({ size: { width: 1440, height: 900 }, scaleFactor: 2 }) },
+  app: { isPackaged: false, getPath: () => '/tmp/astra-desktop-driver-test' },
+  desktopCapturer: { getSources: getSourcesMock },
+  screen: { getPrimaryDisplay: () => ({ id: 1, size: { width: 1440, height: 900 }, scaleFactor: 2 }) },
+  systemPreferences: { getMediaAccessStatus: getMediaAccessStatusMock },
 }))
 
 import { appleScriptString, buildClickScript, buildKeyScript, buildPasteScript, DesktopAutomationDriver, toDesktopPoint } from '../src/main/desktop-driver'
 
 beforeEach(() => {
-  execFileMock.mockReset()
+  vi.resetAllMocks()
   execFileMock.mockImplementation((_file: string, _args: string[], _options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
     callback(null, '', '')
   })
+  mkdirMock.mockResolvedValue(undefined)
+  writeFileMock.mockResolvedValue(undefined)
+  getMediaAccessStatusMock.mockReturnValue('granted')
+  thumbnailMock.isEmpty.mockReturnValue(false)
+  thumbnailMock.getSize.mockReturnValue({ width: 2880, height: 1800 })
+  thumbnailMock.toPNG.mockReturnValue(Buffer.from('desktop-png'))
+  getSourcesMock.mockResolvedValue([{ display_id: '1', thumbnail: thumbnailMock }])
 })
 
 describe('desktop automation driver', () => {
@@ -75,6 +98,68 @@ describe('desktop automation driver', () => {
     const driver = new DesktopAutomationDriver()
     await expect(driver.click(2000, 1000, undefined, '', 'physical')).resolves.toEqual({ x: 1000, y: 500 })
     expect(() => driver.click(1440, 900)).toThrow('超出屏幕范围')
+  })
+
+  it('captures the primary display through Electron without spawning screencapture', async () => {
+    const otherThumbnail = { ...thumbnailMock, toPNG: vi.fn(() => Buffer.from('wrong-display')) }
+    getSourcesMock.mockResolvedValue([
+      { display_id: '2', thumbnail: otherThumbnail },
+      { display_id: '1', thumbnail: thumbnailMock },
+    ])
+    const driver = new DesktopAutomationDriver()
+
+    const result = await driver.screenshot()
+
+    expect(getMediaAccessStatusMock).toHaveBeenCalledWith('screen')
+    expect(getSourcesMock).toHaveBeenCalledWith({ types: ['screen'], thumbnailSize: { width: 2880, height: 1800 } })
+    expect(execFileMock).not.toHaveBeenCalled()
+    expect(writeFileMock).toHaveBeenCalledTimes(1)
+    const [filePath, png, options] = writeFileMock.mock.calls[0]
+    expect(String(filePath)).toContain('/tmp/astra-desktop-driver-test/automation/screenshots/desktop-')
+    expect(png).toEqual(Buffer.from('desktop-png'))
+    expect(options).toEqual({ flag: 'wx' })
+    expect(result).toEqual({ path: filePath, width: 2880, height: 1800, scaleFactor: 2 })
+  })
+
+  it('fails clearly when recording permission is denied and recovers after authorization', async () => {
+    getMediaAccessStatusMock.mockReturnValue('denied')
+    const driver = new DesktopAutomationDriver()
+
+    await expect(driver.screenshot()).rejects.toThrow('录屏权限')
+    expect(driver.getState().error).toContain('系统设置')
+    expect(getSourcesMock).not.toHaveBeenCalled()
+    expect(writeFileMock).not.toHaveBeenCalled()
+    expect(execFileMock).not.toHaveBeenCalled()
+
+    getMediaAccessStatusMock.mockReturnValue('granted')
+    await expect(driver.screenshot()).resolves.toMatchObject({ width: 2880, height: 1800 })
+    expect(writeFileMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects missing and empty capture results without writing a screenshot', async () => {
+    const driver = new DesktopAutomationDriver()
+    getSourcesMock.mockResolvedValueOnce([])
+    await expect(driver.screenshot()).rejects.toThrow('未能捕获主显示器')
+
+    thumbnailMock.isEmpty.mockReturnValue(true)
+    await expect(driver.screenshot()).rejects.toThrow('未能捕获主显示器')
+    expect(writeFileMock).not.toHaveBeenCalled()
+  })
+
+  it('does not write a capture that finishes after cancellation', async () => {
+    let finishSources: ((sources: unknown[]) => void) | undefined
+    getSourcesMock.mockReturnValue(new Promise((resolve) => { finishSources = resolve }))
+    const controller = new AbortController()
+    const driver = new DesktopAutomationDriver()
+    const pending = driver.screenshot(controller.signal)
+    await vi.waitFor(() => expect(getSourcesMock).toHaveBeenCalledTimes(1))
+    const rejection = expect(pending).rejects.toThrow('已停止')
+
+    controller.abort()
+    finishSources?.([{ display_id: '1', thumbnail: thumbnailMock }])
+
+    await rejection
+    expect(writeFileMock).not.toHaveBeenCalled()
   })
 
   it('blocks automatic input while the user has taken over', async () => {
