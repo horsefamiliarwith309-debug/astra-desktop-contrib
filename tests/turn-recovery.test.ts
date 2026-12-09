@@ -34,19 +34,22 @@ describe('turn recovery', () => {
     expect(operation).toHaveBeenCalledTimes(3)
   })
 
-  it('keeps interactive retries short and gives scheduled turns a bounded recovery window', () => {
-    expect(activeRunRetryPolicy()).toEqual({ attempts: 3, delayMs: 300 })
+  it('gives interactive and scheduled turns the same bounded recovery window', () => {
+    expect(activeRunRetryPolicy()).toEqual({ attempts: 8, delayMs: 1_000 })
     expect(activeRunRetryPolicy(true)).toEqual({ attempts: 8, delayMs: 1_000 })
   })
 
-  it('recovers a scheduled turn when teardown outlasts the interactive retry window', async () => {
+  it.each([
+    { kind: 'interactive', scheduled: false },
+    { kind: 'scheduled', scheduled: true },
+  ])('recovers a $kind turn after three transient active-run conflicts', async ({ scheduled }) => {
     vi.useFakeTimers()
     const operation = vi.fn()
       .mockRejectedValueOnce(new Error('session already has an active run'))
       .mockRejectedValueOnce(new Error('session already has an active run'))
       .mockRejectedValueOnce(new Error('session already has an active run'))
       .mockResolvedValueOnce('started')
-    const policy = activeRunRetryPolicy(true)
+    const policy = activeRunRetryPolicy(scheduled)
 
     const result = withActiveRunRetry(operation, policy.attempts, policy.delayMs)
     await vi.advanceTimersByTimeAsync(6_000)
@@ -57,10 +60,13 @@ describe('turn recovery', () => {
     expect(operation).toHaveBeenCalledTimes(4)
   })
 
-  it('stops retrying a persistent scheduled active-run conflict after eight attempts', async () => {
+  it.each([
+    { kind: 'interactive', scheduled: false },
+    { kind: 'scheduled', scheduled: true },
+  ])('stops retrying a persistent $kind active-run conflict after eight attempts', async ({ scheduled }) => {
     vi.useFakeTimers()
     const operation = vi.fn().mockRejectedValue(new Error('session already has an active run'))
-    const policy = activeRunRetryPolicy(true)
+    const policy = activeRunRetryPolicy(scheduled)
 
     const result = withActiveRunRetry(operation, policy.attempts, policy.delayMs)
     const rejection = expect(result).rejects.toThrow('session already has an active run')
