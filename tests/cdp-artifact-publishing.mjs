@@ -221,6 +221,45 @@ try {
     const image = document.querySelector('.assistant-message .message-image-preview img');
     return image && image.complete && image.naturalWidth === 64 && image.src.startsWith('astra-attachment:');
   })()`, 'desktop attachment image decode')
+  const attachmentLayout = await evaluate(`(() => {
+    const image = document.querySelector('.assistant-message .message-image-preview');
+    const body = image.closest('.assistant-body');
+    const attachments = image.closest('.message-attachments');
+    const bodyRect = body.getBoundingClientRect();
+    const imageRect = image.getBoundingClientRect();
+    const createProbe = (childClass, count) => {
+      const container = document.createElement('div');
+      container.className = 'message-attachments';
+      for (let index = 0; index < count; index += 1) {
+        const child = document.createElement('div');
+        child.className = childClass;
+        container.appendChild(child);
+      }
+      body.appendChild(container);
+      return container;
+    };
+    const multiple = createProbe('message-image-preview', 2);
+    const fileOnly = createProbe('message-file', 1);
+    const firstRect = multiple.children[0].getBoundingClientRect();
+    const secondRect = multiple.children[1].getBoundingClientRect();
+    const layout = {
+      imageJustify: getComputedStyle(attachments).justifyContent,
+      imageOffset: imageRect.left - bodyRect.left,
+      multipleJustify: getComputedStyle(multiple).justifyContent,
+      multipleOffset: firstRect.left - bodyRect.left,
+      multipleGap: secondRect.left - firstRect.right,
+      fileJustify: getComputedStyle(fileOnly).justifyContent,
+    };
+    multiple.remove();
+    fileOnly.remove();
+    return layout;
+  })()`)
+  assert.equal(attachmentLayout.imageJustify, 'flex-start')
+  assert.ok(Math.abs(attachmentLayout.imageOffset) < 1, 'single image aligns with assistant content')
+  assert.equal(attachmentLayout.multipleJustify, 'flex-start')
+  assert.ok(Math.abs(attachmentLayout.multipleOffset) < 1, 'multiple images align with assistant content')
+  assert.ok(Math.abs(attachmentLayout.multipleGap - 6) < 1, 'multiple images preserve the existing gap')
+  assert.equal(attachmentLayout.fileJustify, 'flex-end', 'file-only attachment alignment remains unchanged')
   const desktopImage = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
   await writeFile(path.join(evidence, 'desktop-1440.png'), Buffer.from(desktopImage.data, 'base64'))
 
