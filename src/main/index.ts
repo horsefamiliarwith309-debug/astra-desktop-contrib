@@ -13,7 +13,7 @@ import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
 import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, taskSandbox } from './task-workspace'
-import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidance, releaseReturnedGuidance, settleGuidance, submitGuidance, updateGuidance } from './interjection'
+import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidance, releaseSettledGuidance, settleGuidance, submitGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
@@ -1439,7 +1439,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     }
   } else if (method === 'turn/completed') {
     clearTimeout(active.budgetTimer)
-    settleGuidance(conversation, active.turnId, (message) => guidanceOwners.get(message) === active && !attemptedGuidance.has(message))
+    settleGuidance(conversation, active.turnId, (message) => !attemptedGuidance.has(message), (message) => guidanceOwners.get(message) === active)
     const status = String(params.status || 'failed')
     const detail = params.error as { message?: string; code?: string } | undefined
     const interrupted = isIntentionalInterruption(status, interruptedTurns.has(conversationId), detail?.code)
@@ -1472,11 +1472,8 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     const outcome = status === 'completed' ? 'completed' : interrupted ? 'interrupted' : 'failed'
     const terminalOutcome = interruptedTurns.has(conversationId) ? 'interrupted' : outcome
     active.terminalOutcome = terminalOutcome
-    let returnedGuidanceQueued = false
     const activeGuidance = conversation.messages.filter((message) => guidanceOwners.get(message) === active)
-    for (const pending of activeGuidance) {
-      returnedGuidanceQueued = releaseReturnedGuidance(conversation, pending, active.turnId, terminalOutcome) || returnedGuidanceQueued
-    }
+    let returnedGuidanceQueued = releaseSettledGuidance(conversation, active.turnId, terminalOutcome, (pending) => guidanceOwners.get(pending) === active)
     const collaborationError = outcome === 'completed'
       ? undefined
       : String((params.error as { message?: string } | undefined)?.message || message?.text || 'Astra task failed.')
@@ -1516,6 +1513,10 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       await disposeWorkspaceTree(active.changeBaseline).catch(() => undefined)
       stopSubagentPolling(conversationId)
       await stopProcessInstance(current)
+      // Closing the process releases any pending guidance request. Let the same
+      // turn finish recording those replies before it drains another input.
+      await active.guidanceDelivery?.catch(console.error)
+      returnedGuidanceQueued ||= activeGuidance.some((pending) => pending.status === 'queued')
       activeTurns.delete(conversationId)
       reconnectingTurns.delete(conversationId)
       interruptedTurns.delete(conversationId)
@@ -1590,7 +1591,7 @@ async function failTurn(
     }
     if (conversation) {
       if (active) {
-        settleGuidance(conversation, active.turnId, (message) => guidanceOwners.get(message) === active && !attemptedGuidance.has(message))
+        settleGuidance(conversation, active.turnId, (message) => !attemptedGuidance.has(message), (message) => guidanceOwners.get(message) === active)
       }
       outcomeMessage = {
         id: crypto.randomUUID(),
@@ -3068,17 +3069,15 @@ async function deliverLiveGuidance(conversation: Conversation, message: ChatMess
   if (!isCurrent()) {
     updateGuidance(message, 'returned')
   } else {
+    const index = conversation.messages.indexOf(message)
+    if (index < 0) return
+    const earlier = conversation.messages.slice(0, index).filter((entry) => guidanceOwners.get(entry) === active)
     attemptedGuidance.add(message)
-    await submitGuidance(active, message, isCurrent, (id) => conversation.messages.find((candidate) => (
-      candidate.id === id && guidanceOwners.get(candidate) === active
-    )))
+    await submitGuidance(active, message, earlier, isCurrent)
   }
-  let queuedFollowUp = false
-  if (active.terminalOutcome) {
-    for (const candidate of conversation.messages.filter((entry) => guidanceOwners.get(entry) === active)) {
-      queuedFollowUp = releaseReturnedGuidance(conversation, candidate, active.turnId, active.terminalOutcome) || queuedFollowUp
-    }
-  }
+  const queuedFollowUp = active.terminalOutcome
+    ? releaseSettledGuidance(conversation, active.turnId, active.terminalOutcome, (entry) => guidanceOwners.get(entry) === active)
+    : false
   await conversationPersistence.save(conversation).catch(console.error)
   await broadcast().catch(console.error)
   if (queuedFollowUp) await drainQueuedMessages(conversation.id).catch(console.error)
@@ -3135,7 +3134,7 @@ async function sendMessage(
     const active = activeTurns.get(conversation.id)
     const textOnlyFollowUp = intent === 'guide' && !attachments.length && !references.length
     const live = active && !active.scheduledRunId && textOnlyFollowUp && active.process.supportsActiveRunGuidance
-      && !interruptedTurns.has(conversation.id) && !recoveryOperations.has(active) ? active : undefined
+      && !active.terminalOutcome && !interruptedTurns.has(conversation.id) && !recoveryOperations.has(active) ? active : undefined
     const message: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',

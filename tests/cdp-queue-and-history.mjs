@@ -424,16 +424,16 @@ try {
       }
       await cdp('Emulation.clearDeviceMetricsOverride')
     }
-    await call('sendMessage', '拒绝投递的测试输入', [], scopeA)
-    await waitFor(async () => await statusOf('拒绝投递的测试输入') === 'returned', 'denied guidance is preserved')
-    await call('sendMessage', '未能采纳的测试输入', [], scopeA)
-    await waitFor(async () => await statusOf('未能采纳的测试输入') === 'returned', 'accepted guidance returned by the server')
     await call('sendMessage', '回执异常的测试输入', [], scopeA)
     await waitFor(async () => await statusOf('回执异常的测试输入') === 'unconfirmed', 'uncertain guidance is preserved')
+    await call('sendMessage', '未能采纳的测试输入', [], scopeA)
+    await waitFor(async () => await statusOf('未能采纳的测试输入') === 'returned', 'accepted guidance returned by the server')
+    await call('sendMessage', '在退回输入之后提交的新消息', [], scopeA)
+    await waitFor(async () => await statusOf('在退回输入之后提交的新消息') === 'returned', 'later guidance does not overtake a returned input')
     const methods = (await frames()).slice(beforeGuidance)
-    assert.deepEqual(methods.map(({ method }) => method), ['turn/start', ...Array(5).fill('turn/guide')])
+    assert.deepEqual(methods.map(({ method }) => method), ['turn/start', ...Array(4).fill('turn/guide')])
     assert(methods.slice(1).every(({ params }) => params.threadId === guideApproval.threadId && params.turnId === guideApproval.turnId))
-    assert.equal(new Set(methods.slice(1).map(({ params }) => params.intentId)).size, 5)
+    assert.equal(new Set(methods.slice(1).map(({ params }) => params.intentId)).size, 4)
   } else {
     await seeReceipt('已收到，消息已排队')
     assert.equal((await conversation(chatA.id)).messages.find((item) => item.text === '补充：请保留现有测试')?.status, 'queued')

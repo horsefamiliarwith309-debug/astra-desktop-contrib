@@ -58,15 +58,23 @@ async function requestGuidance(turn: GuidanceTurn, message: ChatMessage, retry: 
 }
 
 export async function submitGuidance(
-  turn: GuidanceTurn, input: ChatMessage, isCurrent: () => boolean, findPrior: (id: string) => ChatMessage | undefined,
+  turn: GuidanceTurn, input: ChatMessage, earlier: readonly ChatMessage[], isCurrent: () => boolean,
 ): Promise<void> {
+  // Earlier returned guidance can only run after this turn. Keep later inputs behind it.
+  const hasEarlierReturn = () => earlier.some((message) => message.guidance?.status === 'returned' && message.status !== 'completed')
+  if (hasEarlierReturn()) {
+    updateGuidance(input, 'returned')
+    return
+  }
   let result = await requestGuidance(turn, input, false)
   if (result.blockedBy && result.blockedBy !== input.id && isCurrent()) {
-    const prior = findPrior(result.blockedBy)
+    const prior = earlier.find((message) => message.id === result.blockedBy)
     if (prior?.guidance?.turnId === turn.turnId && prior.guidance.status === 'unconfirmed') {
       const recovered = await requestGuidance(turn, prior, true)
       if (recovered.status !== 'accepted' || isCurrent()) updateGuidance(prior, recovered.status, true)
-      if (recovered.status !== 'unconfirmed' && isCurrent()) result = await requestGuidance(turn, input, false)
+      if (recovered.status === 'accepted' && !hasEarlierReturn() && isCurrent()) {
+        result = await requestGuidance(turn, input, false)
+      }
     }
   }
   updateGuidance(input, result.status)
@@ -92,10 +100,11 @@ export function reconcileGuidance(
 }
 
 export function settleGuidance(
-  conversation: Conversation, turnId: string, notAttempted: (message: ChatMessage) => boolean = () => false,
+  conversation: Conversation, turnId: string, notAttempted: (message: ChatMessage) => boolean,
+  owns: (message: ChatMessage) => boolean = () => true,
 ): void {
   for (const message of conversation.messages) {
-    if (message.guidance?.turnId !== turnId) continue
+    if (message.guidance?.turnId !== turnId || !owns(message)) continue
     const unsent = message.guidance.status === 'submitting' && notAttempted(message)
     updateGuidance(message, unsent ? 'returned' : 'unconfirmed')
   }
@@ -112,9 +121,6 @@ export function releaseReturnedGuidance(
     || message.queuedFollowUpToTurnId === turnId) return false
   const index = conversation.messages.indexOf(message)
   if (index < 0) return false
-  // A later input must not overtake an earlier guidance whose outcome is unknown.
-  if (conversation.messages.slice(0, index).some((earlier) => earlier.guidance?.turnId === turnId
-    && ['submitting', 'accepted', 'unconfirmed'].includes(earlier.guidance.status))) return false
   message.status = 'queued'
   message.queuedFollowUpToTurnId = turnId
   conversation.messages.splice(index, 1)
@@ -122,6 +128,28 @@ export function releaseReturnedGuidance(
     && queued.role === 'user' && queued.createdAt > message.createdAt)
   conversation.messages.splice(next < 0 ? conversation.messages.length : next, 0, message)
   return true
+}
+
+export function releaseSettledGuidance(
+  conversation: Pick<Conversation, 'messages'>,
+  turnId: string,
+  outcome: 'completed' | 'failed' | 'interrupted',
+  owns: (message: ChatMessage) => boolean,
+): boolean {
+  if (outcome === 'interrupted') return false
+  const pending = conversation.messages.filter((message) => owns(message) && message.guidance?.turnId === turnId)
+  // A later input could have reached the source turn while an earlier return
+  // was arriving. Wait for all dispositions before releasing a follow-up.
+  if (pending.some((message) => (
+    !['applied', 'returned'].includes(message.guidance?.status ?? '')
+    || (message.guidance?.status === 'returned' && message.queuedFollowUpToTurnId === turnId
+      && message.status !== 'queued' && message.status !== 'completed')
+  ))) return false
+  let queued = false
+  for (const message of pending) {
+    queued = releaseReturnedGuidance(conversation, message, turnId, outcome) || queued
+  }
+  return queued
 }
 
 export function isReturnedGuidanceFollowUp(message: ChatMessage): boolean {

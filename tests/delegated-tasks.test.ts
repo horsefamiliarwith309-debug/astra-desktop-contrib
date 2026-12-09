@@ -9,7 +9,7 @@ import type { ChatMessage, Conversation, LiveGuidanceStatus } from '../src/share
 import { AstraProcess } from '../src/main/astra-process'
 import { readAuth, runCli, supportsMoiCliGeneration } from '../src/main/cli'
 import { parseDelegatedAgents, readDelegatedAgents, saveDelegatedAgents } from '../src/main/delegated-agents'
-import { interjectionIntent, isAdmittedConversationMessage, reconcileGuidance, releaseReturnedGuidance, settleGuidance, submitGuidance, updateGuidance } from '../src/main/interjection'
+import { interjectionIntent, isAdmittedConversationMessage, reconcileGuidance, releaseReturnedGuidance, releaseSettledGuidance, settleGuidance, submitGuidance, updateGuidance } from '../src/main/interjection'
 import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, seatbeltExecutable, taskSandbox } from '../src/main/task-workspace'
 
 const execute = promisify(execFile)
@@ -55,7 +55,7 @@ describe('interjection intent', () => {
       .mockResolvedValueOnce({ intentId: latest.id, status: 'accepted_remote', runId: 'bound-run', eventIndex: 2 })
     const turn = { process: { request }, threadId: 'thread', turnId: 'turn-1' }
 
-    await submitGuidance(turn, latest, () => true, (id) => id === prior.id ? prior : undefined)
+    await submitGuidance(turn, latest, [prior], () => true)
     expect(request.mock.calls.map(([, params]) => [params.intentId, params.text]))
       .toEqual([[latest.id, latest.text], [prior.id, prior.text], [latest.id, latest.text]])
     expect(prior.guidance?.status).toBe('accepted')
@@ -68,12 +68,55 @@ describe('interjection intent', () => {
     const request = vi.fn()
       .mockRejectedValueOnce(new Error('blocked', { cause: { data: { attemptNotAdmitted: true, blockingIntentId: prior.id } } }))
       .mockRejectedValueOnce(new Error('retry not sent', { cause: { data: { code: 'guidance_not_sent' } } }))
-    await submitGuidance({ process: { request }, threadId: 'thread', turnId: 'turn-1' }, latest, () => true, () => prior)
+    await submitGuidance({ process: { request }, threadId: 'thread', turnId: 'turn-1' }, latest, [prior], () => true)
     expect(request).toHaveBeenCalledTimes(2)
     expect(prior.guidance?.status).toBe('unconfirmed')
     const conversation = { messages: [prior, latest] }
-    expect(releaseReturnedGuidance(conversation, latest, 'turn-1', 'completed')).toBe(false)
+    expect(releaseSettledGuidance(conversation, 'turn-1', 'completed', () => true)).toBe(false)
     expect(latest.guidance?.status).toBe('returned')
+  })
+
+  it('does not send later guidance ahead of a returned input', async () => {
+    const prior = liveMessage('unconfirmed')
+    const returned = { ...liveMessage('returned'), id: 'returned', status: 'interrupted' as const }
+    const latest = { ...liveMessage('submitting'), id: 'later' }
+    const request = vi.fn()
+    await submitGuidance({ process: { request }, threadId: 'thread', turnId: 'turn-1' }, latest, [prior, returned], () => true)
+    expect(request).not.toHaveBeenCalled()
+    expect(latest.guidance?.status).toBe('returned')
+  })
+
+  it('keeps a returned input in place until later in-flight guidance is reconciled', () => {
+    const prior = { ...liveMessage('returned'), status: 'interrupted' as const }
+    const latest = { ...liveMessage('unconfirmed'), id: 'later' }
+    const conversation = { messages: [prior, latest] }
+    expect(releaseSettledGuidance(conversation, 'turn-1', 'completed', () => true)).toBe(false)
+    expect(conversation.messages).toEqual([prior, latest])
+
+    updateGuidance(latest, 'returned')
+    expect(releaseSettledGuidance(conversation, 'turn-1', 'completed', () => true)).toBe(true)
+    expect(conversation.messages.map(({ id, status }) => [id, status])).toEqual([[prior.id, 'queued'], [latest.id, 'queued']])
+  })
+
+  it('ignores older guidance when a replacement CLI process reuses the turn ID', () => {
+    const old = liveMessage('unconfirmed')
+    const current = { ...liveMessage('returned'), id: 'current', status: 'interrupted' as const }
+    const conversation = { messages: [old, current] }
+    expect(releaseSettledGuidance(conversation, 'turn-1', 'completed', (message) => message === current)).toBe(true)
+    expect(old.guidance?.status).toBe('unconfirmed')
+    expect(current).toMatchObject({ status: 'queued' })
+  })
+
+  it('keeps later guidance queued when retry proves the prior input was never admitted', async () => {
+    const prior = liveMessage('unconfirmed')
+    const latest = { ...liveMessage('submitting'), id: 'later' }
+    const request = vi.fn()
+      .mockRejectedValueOnce(new Error('blocked', { cause: { data: { attemptNotAdmitted: true, blockingIntentId: prior.id } } }))
+      .mockRejectedValueOnce(new Error('not admitted', { cause: { data: { code: 'guidance_intent_not_admitted' } } }))
+    await submitGuidance({ process: { request }, threadId: 'thread', turnId: 'turn-1' }, latest, [prior], () => true)
+    expect(prior.guidance?.status).toBe('returned')
+    expect(latest.guidance?.status).toBe('returned')
+    expect(request).toHaveBeenCalledTimes(2)
   })
 
   it('reconciles only a matching, consistent Run disposition', () => {
