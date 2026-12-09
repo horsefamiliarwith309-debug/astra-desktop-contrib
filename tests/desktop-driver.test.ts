@@ -148,6 +148,12 @@ describe('desktop automation driver', () => {
     expect(writeFileMock).not.toHaveBeenCalled()
   })
 
+  it('discards an image if screen recording permission is lost during capture', async () => {
+    getMediaAccessStatusMock.mockReturnValueOnce('granted').mockReturnValueOnce('denied')
+    await expect(new DesktopAutomationDriver().screenshot()).rejects.toThrow('录屏权限')
+    expect(writeFileMock).not.toHaveBeenCalled()
+  })
+
   it('rejects a lone capture from a different display', async () => {
     getSourcesMock.mockResolvedValueOnce([{ display_id: '2', thumbnail: thumbnailMock }])
     await expect(new DesktopAutomationDriver().screenshot()).rejects.toThrow('未能捕获主显示器')

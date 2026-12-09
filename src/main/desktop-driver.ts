@@ -214,11 +214,11 @@ export class DesktopAutomationDriver {
       }
       const sources = await captureScreens(expectedSize)
       this.assertActive(revision, signal)
+      if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw screenRecordingPermissionError()
       const source = sources.find((candidate) => candidate.display_id === String(display.id))
         || (sources.length === 1 && sources[0].display_id === '' && screen.getAllDisplays().length === 1
           && screen.getPrimaryDisplay().id === display.id ? sources[0] : undefined)
       if (!source || source.thumbnail.isEmpty()) {
-        if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw screenRecordingPermissionError()
         throw new Error('未能捕获主显示器画面，请检查录屏权限后重试。')
       }
       const size = source.thumbnail.getSize()
