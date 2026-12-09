@@ -88,8 +88,8 @@ export class DesktopNotificationCenter {
     this.syncChrome()
   }
 
-  markConversationRead(conversationId: string): void {
-    const next = this.items.filter((entry) => entry.conversationId !== conversationId)
+  markConversationRead(conversationId: string, kind?: DesktopNotificationKind): void {
+    const next = this.items.filter((entry) => entry.conversationId !== conversationId || (kind !== undefined && entry.kind !== kind))
     if (next.length === this.items.length) return
     this.items = next
     this.syncChrome()

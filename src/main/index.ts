@@ -1,5 +1,6 @@
 import { isUiLanguage, setUiLanguage, ui } from '@shared/ui-language'
 import { MAX_CONVERSATION_REFERENCES } from '@shared/constants'
+import { shouldNotifyTurnResult } from '@shared/notifications'
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, protocol, shell } from 'electron'
 import electronUpdater from 'electron-updater'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -147,6 +148,7 @@ const updateReadyPath = process.env.ASTRA_DESKTOP_UPDATE_READY_PATH
 delete process.env.ASTRA_DESKTOP_UPDATE_READY_PATH
 const singleInstanceLock = app.requestSingleInstanceLock()
 let window: BrowserWindow | null = null
+let displayedConversationId: string | null = null
 const desktopIpc = new DesktopIpc(() => window)
 let conversationBrowsers: ConversationBrowsers | null = null
 let desktopDriver: DesktopAutomationDriver | null = null
@@ -511,6 +513,7 @@ async function publishAuth(next: AuthInfo): Promise<AuthInfo> {
   const changed = sessionChanged || stateChanged || auth.summary !== next.summary || auth.operationError !== next.operationError
   auth = next
   if (sessionChanged) {
+    displayedConversationId = null
     authRevision += 1
     models = []
     modelError = undefined
@@ -1109,7 +1112,15 @@ function notifyTurnResult(
   status: 'completed' | 'failed' | 'interrupted',
   collaborationTaskId?: string,
 ): void {
-  if (collaborationTaskId || status === 'interrupted' || !visibleConversation(conversation)) return
+  const { settings } = store.getCurrent()
+  if (!shouldNotifyTurnResult({
+    status,
+    collaborationTaskId,
+    conversationVisible: visibleConversation(conversation),
+    conversationId: conversation.id,
+    displayedConversationId,
+    windowFocused: window?.isFocused() === true && window.isVisible() && !window.isMinimized(),
+  })) return
   notificationCenter.notify({
     id: `turn:${conversation.id}:${message?.id || status}:${status}`,
     kind: status === 'completed' ? 'completed' : 'failed',
@@ -1119,7 +1130,7 @@ function notifyTurnResult(
     messageId: message?.id,
     scheduledTaskId: conversation.scheduledTaskId,
     scheduledRunId: conversation.scheduledRunId,
-  }, store.getCurrent().settings)
+  }, settings)
 }
 
 async function settleScheduledConversation(
@@ -4180,6 +4191,13 @@ function desktopCommands(): DesktopCommands {
     openCodexImport: async () => {
       await shell.openPath(codexImportRoot())
     },
+    reportDisplayedConversation: async (id, revision) => {
+      if (revision !== authRevision) return
+      displayedConversationId = id === store.getCurrent().settings.activeConversationId ? id : null
+      if (displayedConversationId && window?.isFocused() && window.isVisible() && !window.isMinimized()) {
+        notificationCenter.markConversationRead(displayedConversationId, 'completed')
+      }
+    },
     selectConversation: async (id) => {
       const data = await store.load()
       const conversation = data.conversations.find((item) => item.id === id && visibleConversation(item))
@@ -4541,9 +4559,11 @@ async function createWindow(): Promise<void> {
     if (!waitForAuthBeforeQuit(event)) closeGuard.handleClose(event)
   })
   window.on('focus', () => {
+    if (displayedConversationId) notificationCenter.markConversationRead(displayedConversationId, 'completed')
     if (executable && !authChange) void readDesktopAuth()
   })
   window.on('closed', () => {
+    displayedConversationId = null
     conversationBrowsers?.destroy()
     conversationBrowsers = null
     void automationBridge?.stop()
