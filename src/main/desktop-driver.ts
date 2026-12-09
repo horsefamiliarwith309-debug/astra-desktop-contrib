@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { app, screen } from 'electron'
+import { app, desktopCapturer, screen, systemPreferences } from 'electron'
 import type { AutomationState, DesktopCoordinateSpace, DesktopScreenshotResult } from '@shared/automation'
 import { automationScreenshotRoot } from './automation-paths'
 
@@ -60,6 +60,25 @@ export function buildKeyScript(key: string, modifiers: string[]): string {
 export function toDesktopPoint(x: number, y: number, scaleFactor: number, coordinateSpace: DesktopCoordinateSpace): { x: number; y: number } {
   const divisor = coordinateSpace === 'physical' ? scaleFactor : 1
   return { x: x / divisor, y: y / divisor }
+}
+
+function screenRecordingPermissionError(): Error {
+  return new Error('Astra Desktop 没有可用的录屏权限。请在“系统设置 > 隐私与安全性 > 屏幕与系统音频录制”（旧版 macOS 为“屏幕录制”）中允许 Astra Desktop，然后完全退出并重新打开应用后重试。')
+}
+
+async function captureScreens(thumbnailSize: Electron.Size): Promise<Electron.DesktopCapturerSource[]> {
+  let timer: NodeJS.Timeout | undefined
+  const timeLimit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('桌面截图超时，请重试。')), 15_000)
+  })
+  try {
+    return await Promise.race([desktopCapturer.getSources({ types: ['screen'], thumbnailSize }), timeLimit])
+  } catch (error) {
+    if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw screenRecordingPermissionError()
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 function runDesktopInputHelper(executable: string, args: string[], input: Buffer = Buffer.alloc(0)): Promise<Buffer> {
@@ -186,17 +205,43 @@ export class DesktopAutomationDriver {
     const revision = this.revision
     return this.run('截取桌面屏幕', async () => {
       if (process.platform !== 'darwin') throw new Error('通用桌面自动化目前仅支持 macOS。')
+      const permission = systemPreferences.getMediaAccessStatus('screen')
+      if (permission === 'denied' || permission === 'restricted') throw screenRecordingPermissionError()
+      const display = screen.getPrimaryDisplay()
+      const expectedSize = {
+        width: Math.round(display.size.width * display.scaleFactor),
+        height: Math.round(display.size.height * display.scaleFactor),
+      }
+      const sources = await captureScreens(expectedSize)
+      this.assertActive(revision, signal)
+      if (systemPreferences.getMediaAccessStatus('screen') !== 'granted') throw screenRecordingPermissionError()
+      const source = sources.find((candidate) => candidate.display_id === String(display.id))
+        || (sources.length === 1 && sources[0].display_id === '' && screen.getAllDisplays().length === 1
+          && screen.getPrimaryDisplay().id === display.id ? sources[0] : undefined)
+      if (!source || source.thumbnail.isEmpty()) {
+        throw new Error('未能捕获主显示器画面，请检查录屏权限后重试。')
+      }
+      const size = source.thumbnail.getSize()
+      if (screen.getPrimaryDisplay().id !== display.id) throw new Error('主显示器已变更，请重新截图。')
+      // The click API expects physical pixels. Normalize Electron's thumbnail
+      // to the same coordinate space that desktop_click validates.
+      const image = size.width === expectedSize.width && size.height === expectedSize.height
+        ? source.thumbnail
+        : source.thumbnail.resize({ ...expectedSize, quality: 'best' })
+      const png = image.toPNG()
+      if (png.length === 0) throw new Error('桌面截图结果为空，请重试。')
       const root = automationScreenshotRoot()
       await mkdir(root, { recursive: true })
       const filePath = path.join(root, `desktop-${crypto.randomUUID()}.png`)
-      await execute('/usr/sbin/screencapture', ['-x', '-t', 'png', filePath], { timeout: 15_000 })
-      const display = screen.getPrimaryDisplay()
-      return {
-        path: filePath,
-        width: Math.round(display.size.width * display.scaleFactor),
-        height: Math.round(display.size.height * display.scaleFactor),
-        scaleFactor: display.scaleFactor,
+      this.assertActive(revision, signal)
+      await writeFile(filePath, png, { flag: 'wx' })
+      try {
+        this.assertActive(revision, signal)
+      } catch (error) {
+        await rm(filePath, { force: true })
+        throw error
       }
+      return { path: filePath, ...expectedSize, scaleFactor: display.scaleFactor }
     }, revision, signal)
   }
 
