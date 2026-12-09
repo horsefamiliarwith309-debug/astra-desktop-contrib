@@ -8,6 +8,7 @@ const getMediaAccessStatusMock = vi.hoisted(() => vi.fn())
 const thumbnailMock = vi.hoisted(() => ({
   isEmpty: vi.fn(),
   getSize: vi.fn(),
+  resize: vi.fn(),
   toPNG: vi.fn(),
 }))
 
@@ -40,6 +41,7 @@ beforeEach(() => {
   getMediaAccessStatusMock.mockReturnValue('granted')
   thumbnailMock.isEmpty.mockReturnValue(false)
   thumbnailMock.getSize.mockReturnValue({ width: 2880, height: 1800 })
+  thumbnailMock.resize.mockReturnValue(thumbnailMock)
   thumbnailMock.toPNG.mockReturnValue(Buffer.from('desktop-png'))
   getSourcesMock.mockResolvedValue([{ display_id: '1', thumbnail: thumbnailMock }])
 })
@@ -144,6 +146,34 @@ describe('desktop automation driver', () => {
     thumbnailMock.isEmpty.mockReturnValue(true)
     await expect(driver.screenshot()).rejects.toThrow('未能捕获主显示器')
     expect(writeFileMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects a lone capture from a different display', async () => {
+    getSourcesMock.mockResolvedValueOnce([{ display_id: '2', thumbnail: thumbnailMock }])
+    await expect(new DesktopAutomationDriver().screenshot()).rejects.toThrow('未能捕获主显示器')
+    expect(writeFileMock).not.toHaveBeenCalled()
+  })
+
+  it('resizes thumbnails to the physical coordinate space used by clicks', async () => {
+    thumbnailMock.getSize.mockReturnValue({ width: 1440, height: 900 })
+    await expect(new DesktopAutomationDriver().screenshot()).resolves.toMatchObject({ width: 2880, height: 1800, scaleFactor: 2 })
+    expect(thumbnailMock.resize).toHaveBeenCalledWith({ width: 2880, height: 1800, quality: 'best' })
+  })
+
+  it('releases the action queue after a screen capture times out', async () => {
+    vi.useFakeTimers()
+    try {
+      getSourcesMock.mockReturnValueOnce(new Promise(() => undefined))
+      const driver = new DesktopAutomationDriver()
+      const failed = expect(driver.screenshot()).rejects.toThrow('桌面截图超时')
+      const next = driver.screenshot()
+      await vi.advanceTimersByTimeAsync(15_000)
+      await failed
+      await expect(next).resolves.toMatchObject({ width: 2880, height: 1800 })
+      expect(writeFileMock).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not write a capture that finishes after cancellation', async () => {
