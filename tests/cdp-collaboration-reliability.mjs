@@ -12,6 +12,7 @@ import { openAppNavigation, sendSelectedMessage } from './cdp-navigation.mjs'
 const worktree = fileURLToPath(new URL('../', import.meta.url))
 const repo = process.env.QA_REPO
 const evidence = process.env.QA_EVIDENCE
+const scheduleOnly = process.argv.includes('--schedule-only')
 const port = Number(process.env.CDP_PORT || 9376)
 assert(repo, 'QA_REPO must point to an isolated test workspace.')
 assert(evidence, 'QA_EVIDENCE must point to a new isolated evidence directory.')
@@ -20,6 +21,7 @@ const stateRoot = path.join(evidence, 'local-state')
 const conversationRoot = path.join(userData, 'conversations', 'astra')
 const deployment = 'https://synthetic.example.test'
 const moiState = path.join(evidence, 'auth.json')
+const moiDir = path.join(evidence, 'moi')
 const moiOwner = JSON.stringify(['test-deployment', 'account-a'])
 const turnLog = path.join(evidence, 'turns.jsonl')
 const socketPath = path.join(userData, 'conversation-collaboration.sock')
@@ -50,6 +52,9 @@ const conversations = ['origin-a', 'origin-b', 'target-c', 'target-d'].map((id) 
 
 await mkdir(conversationRoot, { recursive: true })
 await mkdir(userData, { recursive: true })
+await mkdir(moiDir, { mode: 0o700 })
+await writeFile(path.join(moiDir, 'auth.json'), '{}', { mode: 0o600 })
+await writeFile(path.join(moiDir, 'auth.lock'), '', { mode: 0o600 })
 await writeFile(moiState, JSON.stringify({
   version: 1, state: 'signed_in', environment: 'test-deployment', subject: 'account-a',
   generation: 'collaboration-fixture', astra_url: deployment,
@@ -95,7 +100,7 @@ await writeFile(path.join(userData, 'workspace.json'), `${JSON.stringify({
   },
 }, null, 2)}\n`)
 // A directory at the socket path deterministically forces the first startup to fail.
-await mkdir(socketPath, { recursive: true })
+if (!scheduleOnly) await mkdir(socketPath, { recursive: true })
 
 let child
 let socket
@@ -208,7 +213,7 @@ async function launch() {
       ASTRA_LOCAL_STATE_ROOT: stateRoot,
       ASTRA_CLI_CREDENTIALS_DIR: path.join(evidence, 'credentials'),
       CODEX_HOME: path.join(evidence, 'codex'),
-      MOI_AUTH_DIR: path.join(evidence, 'moi'),
+      MOI_AUTH_DIR: moiDir,
       ASTRA_FAKE_MOI_STATE: moiState,
       ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
       ASTRA_FAKE_TURN_LOG: turnLog,
@@ -251,7 +256,7 @@ async function launch() {
   await send('Page.enable')
   await send('Page.bringToFront')
   await waitFor('Boolean(document.querySelector(".desktop-shell") && window.astraDesktop)', 45_000, 'desktop shell')
-  if (!settingsChecked) {
+  if (!settingsChecked && !scheduleOnly) {
     await checkSettingsDrawer()
     settingsChecked = true
   }
@@ -364,9 +369,41 @@ async function rawCollaborationRequest(request) {
   })
 }
 
-try {
+async function verifyScheduling() {
+  const saved = path.join(userData, 'workspace.json')
+  const issueCommand = async (args) => {
+    const count = (await snapshot()).conversations.find((item) => item.id === 'origin-a').messages.length
+    await sendSelectedMessage(evaluate, `[schedule-cli] ${JSON.stringify(args)}`)
+    await waitFor(`window.astraDesktop.getSnapshot().then((value) => value.conversations.find((item) => item.id === 'origin-a')
+      .messages.slice(${count}).some((message) => message.role === 'assistant' && message.status === 'completed' && message.text.trim().startsWith('{')))`)
+    const result = (await snapshot()).conversations.find((item) => item.id === 'origin-a').messages
+      .slice(count).findLast((message) => message.role === 'assistant' && message.status === 'completed')
+    return JSON.parse(result.text)
+  }
+  await evaluate('window.astraDesktop.selectConversation("origin-a")')
+  const created = await issueCommand(['create', JSON.stringify({
+    name: 'Fixture hourly schedule', prompt: 'Check the fixture status', enabled: false,
+    schedule: { kind: 'interval', everyMinutes: 30 },
+  })])
+  assert.equal(created.enabled, false)
+  assert.equal(created.schedule.everyMinutes, 30)
+  const updated = await issueCommand(['update', created.taskId, '{"enabled":true,"schedule":{"kind":"interval","everyMinutes":60}}'])
+  assert.equal(updated.enabled, true)
+  assert.equal(updated.schedule.everyMinutes, 60)
+  assert.ok(Date.parse(updated.nextRunAt) - Date.now() > 59 * 60_000)
+  const onDisk = async () => JSON.parse(await readFile(saved, 'utf8')).scheduledTasks.find((task) => task.id === updated.taskId)
+  assert.equal((await onDisk()).nextRunAt, updated.nextRunAt)
+  await stop()
   await launch()
-  await waitFor('window.astraDesktop.getSnapshot().then((value) => value.auth.signedIn)')
+  await waitFor(`window.astraDesktop.getSnapshot().then((value) => value.scheduledTasks.some((task) => task.id === ${JSON.stringify(updated.taskId)}
+    && task.enabled && task.nextRunAt === ${JSON.stringify(updated.nextRunAt)}))`)
+  await openAppNavigation(evaluate, waitFor, '定时任务')
+  await waitFor('document.body.innerText.includes("Fixture hourly schedule")')
+  await screenshot('conversation-schedule-restarted')
+  console.log('PASS: conversation CLI created and enabled an hourly schedule and the application restored it after restart')
+}
+
+async function verifyCollaboration() {
   await watchHandshakeMoments()
   assert.equal(await evaluate("localStorage.getItem('astra.wyccc.discoveries.v1')?.includes('handshake') ?? false"), false)
   await openAppNavigation(evaluate, waitFor, '能力中心')
@@ -576,6 +613,13 @@ try {
   }
   await writeFile(path.join(evidence, 'collaboration-reliability-result.json'), `${JSON.stringify(result, null, 2)}\n`)
   console.log(JSON.stringify(result, null, 2))
+}
+
+try {
+  await launch()
+  await waitFor('window.astraDesktop.getSnapshot().then((value) => value.auth.signedIn)')
+  if (scheduleOnly) await verifyScheduling()
+  else await verifyCollaboration()
 } catch (error) {
   await writeFile(path.join(evidence, 'collaboration-reliability-failure.txt'), `${error.stack || error}\n\n${mainLog}`)
   throw error

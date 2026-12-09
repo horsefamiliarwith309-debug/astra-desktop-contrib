@@ -17,6 +17,7 @@ describe('turn recovery', () => {
     expect(isIntentionalInterruption('interrupted', true)).toBe(true)
     expect(isIntentionalInterruption('failed', false)).toBe(false)
     expect(isIntentionalInterruption('completed', true)).toBe(false)
+    expect(isIntentionalInterruption('failed', true, 'turn_stop_unconfirmed')).toBe(false)
   })
 
   it('retries active-run conflicts with backoff', async () => {

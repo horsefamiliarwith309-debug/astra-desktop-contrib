@@ -55,6 +55,13 @@ class FakeStore {
 
   getCurrent(): ScheduledTaskStoreData { return this.data }
   async save(): Promise<void> { this.saves.push(structuredClone(this.data)) }
+  async saveScheduledTask(task: ScheduledTask, previous?: ScheduledTask): Promise<void> {
+    const before = this.data.scheduledTasks!
+    this.data.scheduledTasks = previous
+      ? before.map((entry) => entry === previous ? task : entry)
+      : [...before, task]
+    await this.save()
+  }
 }
 
 function deferred(): { promise: Promise<void>; resolve: () => void; reject: (error: Error) => void } {
@@ -132,6 +139,20 @@ async function flush(): Promise<void> {
 }
 
 describe('ScheduledTaskService MOI ownership', () => {
+  it('limits conversation scheduling by account, workspace and login generation', async () => {
+    const scope = { owner: 'account-a', generation: 'login-a', workspaceId: 'workspace-a' }
+    const accessible = task({ moiOwner: scope.owner })
+    const otherWorkspace = task({ id: 'task-b', workspaceId: 'workspace-b', moiOwner: scope.owner })
+    const otherOwner = task({ id: 'task-c', moiOwner: 'account-b' })
+    const { service } = setup({
+      data: { scheduledTasks: [accessible, otherWorkspace, otherOwner] },
+      authScope: () => scope,
+    })
+    expect(service.listTasks(scope).map(({ id }) => id)).toEqual([accessible.id])
+    await expect(service.update(otherWorkspace.id, { enabled: false }, scope)).rejects.toThrow('定时任务不属于')
+    await expect(service.update(otherOwner.id, { enabled: false }, scope)).rejects.toThrow('定时任务不属于')
+    await expect(service.update(accessible.id, { enabled: false }, { ...scope, generation: 'expired' })).rejects.toThrow('登录状态已变更')
+  })
   it('keeps the old owner’s schedule and captures the current generation at reservation', async () => {
     let scope: { owner: string; generation: string } | null = { owner: 'account-b', generation: 'login-b' }
     const original = task({ moiOwner: 'account-a', nextRunAt: '2026-01-01T12:00:00.000Z' })

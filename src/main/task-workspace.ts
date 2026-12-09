@@ -99,7 +99,7 @@ async function prepareRoot(root: string, id: string): Promise<string> {
 }
 
 export async function taskSandbox(
-  root: string, id: string, workspace: DelegatedTaskWorkspace, executable?: string,
+  root: string, id: string, workspace: DelegatedTaskWorkspace, executable?: string, signedInToMoi = false,
 ): Promise<{ profile: string; environment: Record<string, string>; executable?: string }> {
   if (workspace.releasedAt) throw new Error('此协作 worktree 已释放，历史记录仍可查看。')
   await requireTaskSandbox()
@@ -121,8 +121,9 @@ export async function taskSandbox(
   }
   const credentialsRoot = process.env.ASTRA_CLI_CREDENTIALS_DIR?.trim() || path.join(homedir(), '.astra')
   const credentialLock = await advisoryLock(credentialsRoot, 'credentials.json.lock')
+  const moiLock = signedInToMoi ? await nativeMoiLock() : undefined
   const launch = executable ? await nativeTaskExecutable(executable) : undefined
-  const locks = [credentialLock, launch?.lock].filter((entry): entry is string => Boolean(entry))
+  const locks = [credentialLock, moiLock, launch?.lock].filter((entry): entry is string => Boolean(entry))
   const roots = writable.map((dir) => `(subpath ${JSON.stringify(dir)})`).join(' ')
   const profile = [
     '(version 1)',
@@ -143,6 +144,33 @@ export async function taskSandbox(
       npm_config_cache: path.join(scratch, 'npm-cache'),
     },
   }
+}
+
+export async function nativeMoiLock(): Promise<string> {
+  const root = process.env.MOI_AUTH_DIR ?? path.join(process.env.HOME || homedir(), '.moi')
+  const label = process.env.MOI_AUTH_DIR === undefined ? '~/.moi' : '$MOI_AUTH_DIR'
+  if (!path.isAbsolute(root)) throw new Error('MOI_AUTH_DIR 必须是绝对路径。')
+  async function privateEntry(file: string, displayPath: string, directory: boolean): Promise<void> {
+    const entry = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+      const code = error.code || 'UNKNOWN'
+      throw new Error(`无法访问 MOI 认证路径 ${displayPath}（${code}）。请检查登录状态与目录权限。`)
+    })
+    if (entry.isSymbolicLink()) throw new Error(`MOI 认证路径 ${displayPath} 是符号链接（ELOOP）。`)
+    if (directory ? !entry.isDirectory() : !entry.isFile() || entry.nlink !== 1) {
+      throw new Error(`MOI 认证路径 ${displayPath} 的文件类型或硬链接数量不安全。`)
+    }
+    if (entry.uid !== process.geteuid?.()) throw new Error(`MOI 认证路径 ${displayPath} 不属于当前用户。`)
+    if (entry.mode & 0o077) throw new Error(`MOI 认证路径 ${displayPath} 的权限过宽。`)
+  }
+  await privateEntry(root, label, true)
+  await privateEntry(path.join(root, 'auth.json'), `${label}/auth.json`, false)
+  const lock = path.join(root, 'auth.lock')
+  await privateEntry(lock, `${label}/auth.lock`, false)
+  // CLI auth status has already opened the lock. Allow its data access only.
+  const canonicalRoot = await realpath(root).catch((error: NodeJS.ErrnoException) => {
+    throw new Error(`无法解析 MOI 认证路径 ${label}（${error.code || 'UNKNOWN'}）。`)
+  })
+  return path.join(canonicalRoot, 'auth.lock')
 }
 
 async function advisoryLock(root: string, name: string): Promise<string | undefined> {

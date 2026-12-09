@@ -11,6 +11,7 @@ vi.mock('electron', () => ({
 }))
 
 import { DesktopStore } from '../src/main/store'
+import { ScheduledTaskService } from '../src/main/scheduled-task-service'
 
 describe('DesktopStore conversation metadata', () => {
   let root = ''
@@ -64,6 +65,29 @@ describe('DesktopStore conversation metadata', () => {
     data.settings.model = 'last-retry'
     await Promise.all([first, store.save()])
     expect(JSON.parse(await readFile(file, 'utf8')).settings.model).toBe('last-retry')
+  })
+
+  it('keeps the last committed schedule in memory and on disk when an update fails', async () => {
+    const file = path.join(root, 'workspace.json')
+    const store = new DesktopStore()
+    const data = await store.load()
+    const scheduler = new ScheduledTaskService({ store, launcher: async () => undefined })
+    const schedule = { kind: 'interval', everyMinutes: 30, anchorAt: new Date().toISOString() } as const
+    const old = await scheduler.create({
+      name: 'Check status', workspaceId: data.workspaces[0].id, model: 'test',
+      prompt: 'Check status', permissionMode: 'prompt', schedule, enabled: false,
+    })
+    await mkdir(`${file}.tmp`)
+    const patch = { enabled: true, schedule: { ...schedule, everyMinutes: 60 } }
+    await expect(scheduler.update(old.id, patch)).rejects.toMatchObject({ code: 'EISDIR' })
+    expect(scheduler.listTasks()).toEqual([old])
+    expect(JSON.parse(await readFile(file, 'utf8')).scheduledTasks).toEqual([old])
+
+    await rm(`${file}.tmp`, { recursive: true })
+    const updated = await scheduler.update(old.id, patch)
+    expect(updated).toMatchObject(patch)
+    expect(new Date(updated.nextRunAt).getTime()).toBeGreaterThan(Date.now())
+    expect((await new DesktopStore().load()).scheduledTasks).toEqual([updated])
   })
 
   it('defaults missing deletion tombstones to an empty list', async () => {
