@@ -377,7 +377,9 @@ try {
   await rm(completionGate)
   const hiddenChatCompletion = await waitForNotification('completed')
   assert.equal(hiddenChatCompletion.conversationId, origin.id)
-  await openNotification(hiddenChatCompletion)
+  await evaluate('document.querySelector(".scheduled-back-button").click()')
+  await waitFor(`window.astraDesktop.getSnapshot().then((snapshot) =>
+    !snapshot.notifications.items.some((item) => item.id === ${JSON.stringify(hiddenChatCompletion.id)}))`)
   await writeFile(completionGate, 'wait')
 
   const backgroundSend = await evaluate(`window.astraDesktop.sendMessage('等待长工具完成', [], {

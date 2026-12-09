@@ -4195,7 +4195,7 @@ function desktopCommands(): DesktopCommands {
       if (revision !== authRevision) return
       displayedConversationId = id === store.getCurrent().settings.activeConversationId ? id : null
       if (displayedConversationId && window?.isFocused() && window.isVisible() && !window.isMinimized()) {
-        notificationCenter.markConversationRead(displayedConversationId)
+        notificationCenter.markConversationRead(displayedConversationId, 'completed')
       }
     },
     selectConversation: async (id) => {
@@ -4559,7 +4559,7 @@ async function createWindow(): Promise<void> {
     if (!waitForAuthBeforeQuit(event)) closeGuard.handleClose(event)
   })
   window.on('focus', () => {
-    if (displayedConversationId) notificationCenter.markConversationRead(displayedConversationId)
+    if (displayedConversationId) notificationCenter.markConversationRead(displayedConversationId, 'completed')
     if (executable && !authChange) void readDesktopAuth()
   })
   window.on('closed', () => {
