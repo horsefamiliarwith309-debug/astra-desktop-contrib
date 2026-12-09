@@ -283,6 +283,16 @@ input.on('line', (line) => {
         timeout: 10_000,
       })
     }
+    const scheduleCommand = prompt.match(/\[schedule-cli\] ([^\n]+)/)?.[1]
+    if (scheduleCommand) {
+      try {
+        responseText = execFileSync(process.execPath, [process.env.ASTRA_DESKTOP_COLLABORATION_CLI, 'schedule', ...JSON.parse(scheduleCommand)], {
+          env: process.env, encoding: 'utf8', timeout: 10_000,
+        })
+      } catch (error) {
+        responseText = JSON.stringify({ error: error.stderr?.trim() || error.message })
+      }
+    }
     if (process.env.ASTRA_FAKE_APPROVAL === '1' && !prompt.includes('[no-approval]')) {
       const approvalId = `fake-approval-${turnSequence}`
       approvalsByTurn.set(approvalId, turnId)

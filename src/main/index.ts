@@ -1,5 +1,6 @@
 import { isUiLanguage, setUiLanguage, ui } from '@shared/ui-language'
 import { MAX_CONVERSATION_REFERENCES } from '@shared/constants'
+import { shouldNotifyTurnResult } from '@shared/notifications'
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, protocol, shell } from 'electron'
 import electronUpdater from 'electron-updater'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
@@ -11,12 +12,12 @@ import { UpdateService } from './update-service'
 import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
-import { createTaskWorkspace, releaseTaskWorktree, taskSandbox } from './task-workspace'
-import { deliverGuidance, interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidanceFromEvents, releaseReturnedGuidances, settleGuidance, updateGuidance } from './interjection'
+import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, taskSandbox } from './task-workspace'
+import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidance, releaseSettledGuidance, settleGuidance, submitGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
-import { activeRunRetryPolicy, describeTurnError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
+import { activeRunRetryPolicy, describeTurnError, isActiveRunError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
 import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnect } from './turn-reconnect'
 import { countRunningTasks, pauseRunningTurns } from './turn-shutdown'
 import { cliError, findExecutable, loginAstra, logoutMoi, moiCliArgs, moiDeploymentUrl, readAuth, readModels, readSupportedVersion, refreshCredentials, runCli, startThreadWithAuthRecovery, supportsMoiCliGeneration } from './cli'
@@ -66,7 +67,7 @@ import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, works
 import { activeWorkspaceConversationIds, applyWorkspaceMetadata, normalizeWorkspaceName, orderWorkspaces } from './workspace-metadata'
 import { WorkspaceMemoryStore } from './workspace-memory'
 import { buildWorkspaceBriefing, conversationReference, readProjectKnowledge } from './workspace-briefing'
-import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
+import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, parseScheduleCommand, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
 import { interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
@@ -147,6 +148,7 @@ const updateReadyPath = process.env.ASTRA_DESKTOP_UPDATE_READY_PATH
 delete process.env.ASTRA_DESKTOP_UPDATE_READY_PATH
 const singleInstanceLock = app.requestSingleInstanceLock()
 let window: BrowserWindow | null = null
+let displayedConversationId: string | null = null
 const desktopIpc = new DesktopIpc(() => window)
 let conversationBrowsers: ConversationBrowsers | null = null
 let desktopDriver: DesktopAutomationDriver | null = null
@@ -207,6 +209,7 @@ const checkpointedSteps = new WeakMap<ChatMessage, Set<string>>()
 const stepCheckpointQueues = new Map<string, Promise<void>>()
 const interjectionInterrupts = new WeakSet<ActiveTurn>()
 const guidanceOwners = new WeakMap<ChatMessage, ActiveTurn>()
+const attemptedGuidance = new WeakSet<ChatMessage>()
 const oauthFlows = new Map<string, AbortController>()
 const TURN_STALL_TIMEOUT_MS = Number(process.env.ASTRA_DESKTOP_TURN_STALL_MS) || 5 * 60_000
 const TURN_STALL_CHECK_MS = Number(process.env.ASTRA_DESKTOP_TURN_STALL_CHECK_MS) || 15_000
@@ -511,6 +514,7 @@ async function publishAuth(next: AuthInfo): Promise<AuthInfo> {
   const changed = sessionChanged || stateChanged || auth.summary !== next.summary || auth.operationError !== next.operationError
   auth = next
   if (sessionChanged) {
+    displayedConversationId = null
     authRevision += 1
     models = []
     modelError = undefined
@@ -546,7 +550,11 @@ async function readDesktopAuth(): Promise<AuthInfo> {
       }
     } catch (error) {
       authReadError = error
-      result = { state: 'error', summary: errorText(error) }
+      let summary = errorText(error)
+      if (/cannot (securely open|inspect) MOI (credential|auth)|MOI credential files must be private/i.test(summary)) {
+        summary = await nativeMoiLock().then(() => summary, errorText)
+      }
+      result = { state: 'error', summary }
     }
     return publishAuth({ ...result, operationError: auth.operationError })
   })()
@@ -682,7 +690,7 @@ async function startProcess(
   const data = await store.load()
   await requireRuntimeAuth(revision)
   const delegated = data.conversations.find((item) => item.id === conversationId)?.delegatedWorkspace
-  const sandbox = delegated ? await taskSandbox(delegatedTaskRoot(), conversationId, delegated, executable) : undefined
+  const sandbox = delegated ? await taskSandbox(delegatedTaskRoot(), conversationId, delegated, executable, Boolean(session)) : undefined
   const scheduled = Boolean(execution?.scheduledRunId)
   const scoped = scheduled || Boolean(sandbox)
   const model = execution?.model || data.settings.model
@@ -1109,7 +1117,15 @@ function notifyTurnResult(
   status: 'completed' | 'failed' | 'interrupted',
   collaborationTaskId?: string,
 ): void {
-  if (collaborationTaskId || status === 'interrupted' || !visibleConversation(conversation)) return
+  const { settings } = store.getCurrent()
+  if (!shouldNotifyTurnResult({
+    status,
+    collaborationTaskId,
+    conversationVisible: visibleConversation(conversation),
+    conversationId: conversation.id,
+    displayedConversationId,
+    windowFocused: window?.isFocused() === true && window.isVisible() && !window.isMinimized(),
+  })) return
   notificationCenter.notify({
     id: `turn:${conversation.id}:${message?.id || status}:${status}`,
     kind: status === 'completed' ? 'completed' : 'failed',
@@ -1119,7 +1135,7 @@ function notifyTurnResult(
     messageId: message?.id,
     scheduledTaskId: conversation.scheduledTaskId,
     scheduledRunId: conversation.scheduledRunId,
-  }, store.getCurrent().settings)
+  }, settings)
 }
 
 async function settleScheduledConversation(
@@ -1374,8 +1390,9 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       }
     }
   } else if (method === 'turn/runBound') {
-    if (params.threadId === active.threadId && params.turnId === active.turnId && typeof params.runId === 'string'
-      && (!active.runId || active.runId === params.runId)) active.runId = params.runId
+    if (params.threadId === active.threadId && params.turnId === active.turnId && typeof params.runId === 'string' && params.runId) {
+      active.runId ??= params.runId
+    }
   } else if (method === 'turn/userIntentApplied' || method === 'turn/userIntentReturned') {
     const guidance = conversation.messages.find((message) => (
       message.role === 'user' && message.id === params.intentId && message.guidance?.turnId === active.turnId
@@ -1422,9 +1439,9 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     }
   } else if (method === 'turn/completed') {
     clearTimeout(active.budgetTimer)
-    settleGuidance(conversation, active.turnId)
+    settleGuidance(conversation, active.turnId, (message) => !attemptedGuidance.has(message), (message) => guidanceOwners.get(message) === active)
     const status = String(params.status || 'failed')
-    const detail = params.error as { code?: string; message?: string } | undefined
+    const detail = params.error as { message?: string; code?: string } | undefined
     const interrupted = isIntentionalInterruption(status, interruptedTurns.has(conversationId), detail?.code)
     const message = [...conversation.messages].reverse().find((item) => item.role === 'assistant')
     let outcomeMessage = message
@@ -1455,8 +1472,8 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     const outcome = status === 'completed' ? 'completed' : interrupted ? 'interrupted' : 'failed'
     const terminalOutcome = interruptedTurns.has(conversationId) ? 'interrupted' : outcome
     active.terminalOutcome = terminalOutcome
-    const returnedGuidanceQueued = releaseReturnedGuidances(conversation, active.turnId, terminalOutcome,
-      (pending) => guidanceOwners.get(pending) === active)
+    const activeGuidance = conversation.messages.filter((message) => guidanceOwners.get(message) === active)
+    let returnedGuidanceQueued = releaseSettledGuidance(conversation, active.turnId, terminalOutcome, (pending) => guidanceOwners.get(pending) === active)
     const collaborationError = outcome === 'completed'
       ? undefined
       : String((params.error as { message?: string } | undefined)?.message || message?.text || 'Astra task failed.')
@@ -1496,6 +1513,10 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       await disposeWorkspaceTree(active.changeBaseline).catch(() => undefined)
       stopSubagentPolling(conversationId)
       await stopProcessInstance(current)
+      // Closing the process releases any pending guidance request. Let the same
+      // turn finish recording those replies before it drains another input.
+      await active.guidanceDelivery?.catch(console.error)
+      returnedGuidanceQueued ||= activeGuidance.some((pending) => pending.status === 'queued')
       activeTurns.delete(conversationId)
       reconnectingTurns.delete(conversationId)
       interruptedTurns.delete(conversationId)
@@ -1510,9 +1531,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
         // Candidate extraction must never change the completed task state.
       }
     }
-    if (outcome === 'completed' || (outcome === 'failed' && (returnedGuidanceQueued
-      || conversation.messages.some((pending) => isReturnedGuidanceFollowUp(pending) && pending.status === 'queued'
-        && guidanceOwners.get(pending) === active)))
+    if (outcome === 'completed' || (outcome === 'failed' && returnedGuidanceQueued)
       || (outcome === 'interrupted' && conversation.messages.some(isQueuedInterjection))) {
       await drainQueuedMessages(conversationId).catch(() => undefined)
     }
@@ -1571,7 +1590,9 @@ async function failTurn(
       completeRunningSteps(messageSteps(message), 'failed', new Date().toISOString())
     }
     if (conversation) {
-      if (active) settleGuidance(conversation, active.turnId)
+      if (active) {
+        settleGuidance(conversation, active.turnId, (message) => !attemptedGuidance.has(message), (message) => guidanceOwners.get(message) === active)
+      }
       outcomeMessage = {
         id: crypto.randomUUID(),
         role: 'system',
@@ -1607,6 +1628,7 @@ function beginTurnReconnect(conversation: Conversation, current: AstraProcess, r
     return
   }
   const revision = authRevision
+  const guidanceRunId = active.runId
   recoveryOperations.add(active)
   const response = [...conversation.messages].reverse().find((item) => item.role === 'assistant')
   if (response) response.status = 'streaming'
@@ -1627,19 +1649,27 @@ function beginTurnReconnect(conversation: Conversation, current: AstraProcess, r
       await requireRuntimeAuth(revision)
       const inspection = parseAstraSessionInspection(JSON.parse(stdout))
       const since = Date.parse(conversation.messages.find((item) => item.role === 'assistant' && item.status === 'streaming')?.createdAt || '')
-      const run = active.runId ? inspection.runs.find((item) => item.runId === active.runId)
+      const knownRunId = active.runId
+      const run = knownRunId ? inspection.runs.find((item) => item.runId === knownRunId)
         : inspection.runs.filter((item) => item.depth === 0 && item.createdAt && Date.parse(item.createdAt) >= since)
           .sort((a, b) => Date.parse(b.createdAt!) - Date.parse(a.createdAt!))[0]
       if (!run) throw new Error('网络连接恢复时尚未找到原任务，请等待服务端同步。')
       active.runId = run.runId
       const completed = /^(completed|succeeded|finished)$/i.test(run.status)
       const failed = /^(failed|cancelled|canceled|interrupted|stopped)$/i.test(run.status)
-      return { done: completed || failed, completed, failed, runId: run.runId,
-        events: inspection.eventsByRunId.get(run.runId) || [], messages: messagesForRun(inspection, run.runId) }
+      return {
+        done: completed || failed, completed, failed, messages: messagesForRun(inspection, run.runId),
+        runId: guidanceRunId, events: guidanceRunId ? inspection.eventsByRunId.get(guidanceRunId) ?? [] : [],
+      }
     },
     accept: async (observation) => {
-      reconcileGuidanceFromEvents(conversation.messages, active.turnId, observation.runId, observation.events,
-        (message) => guidanceOwners.get(message) === active)
+      if (observation.runId) {
+        for (const pending of conversation.messages) {
+          if (guidanceOwners.get(pending) === active && pending.guidance?.turnId === active.turnId) {
+            reconcileGuidance(pending, observation.runId, observation.events)
+          }
+        }
+      }
       const message = [...conversation.messages].reverse().find((item) => item.role === 'assistant' && item.status === 'streaming')
       if (message) {
         const assistants = observation.messages.filter((item) => item.role === 'assistant')
@@ -2427,6 +2457,27 @@ async function handleCollaborationRequest(request: CollaborationRequest): Promis
   const data = await store.load()
   const origin = data.conversations.find((item) => item.id === request.originConversationId && visibleConversation(item))
   if (!origin) throw new Error('来源对话不存在或已被删除。')
+  if (request.command === 'schedule') {
+    const command = parseScheduleCommand(request.args)
+    const observed = await requireRuntimeAuth()
+    if (collaborationSessions.get(origin.id) !== session || !visibleConversation(origin)) {
+      throw new Error('来源对话已结束或登录状态已变更，请回到当前会话重试。')
+    }
+    const scope = { workspaceId: origin.workspaceId, owner: moiOwner(observed.session), generation: observed.session?.generation }
+    const scheduler = requireScheduledTaskService()
+    if (command.action === 'list') return scheduler.listTasks(scope)
+    const task = command.action === 'create'
+      ? await scheduler.create({
+        ...command.input,
+        ...conversationModel(origin, data.settings, models),
+        workspaceId: scope.workspaceId,
+        permissionMode: 'prompt',
+      }, scope.owner, scope)
+      : await scheduler.update(command.id, command.input, scope)
+    // Persistence is authoritative even if the renderer is closing.
+    void broadcast().catch(console.error)
+    return { taskId: task.id, name: task.name, enabled: task.enabled, schedule: task.schedule, nextRunAt: task.nextRunAt }
+  }
   if (request.command === 'list') {
     return data.conversations.filter((conversation) => conversation.workspaceId === origin.workspaceId && visibleConversation(conversation))
       .map((conversation) => ({
@@ -3012,13 +3063,20 @@ ${errorText(error)}`,
 }
 
 async function deliverLiveGuidance(conversation: Conversation, message: ChatMessage, active: ActiveTurn): Promise<void> {
-  await deliverGuidance(message, active, conversation.messages,
-    (candidate) => guidanceOwners.get(candidate) === active,
-    () => activeTurns.get(conversation.id) === active && !active.terminalOutcome && !interruptedTurns.has(conversation.id) && !pausingForQuit,
-  )
+  if (message.guidance?.status !== 'submitting') return
+  const isCurrent = () => !pausingForQuit && !active.terminalOutcome && activeTurns.get(conversation.id) === active
+    && !interruptedTurns.has(conversation.id) && !recoveryOperations.has(active)
+  if (!isCurrent()) {
+    updateGuidance(message, 'returned')
+  } else {
+    const index = conversation.messages.indexOf(message)
+    if (index < 0) return
+    const earlier = conversation.messages.slice(0, index).filter((entry) => guidanceOwners.get(entry) === active)
+    attemptedGuidance.add(message)
+    await submitGuidance(active, message, earlier, isCurrent)
+  }
   const queuedFollowUp = active.terminalOutcome
-    ? releaseReturnedGuidances(conversation, active.turnId, active.terminalOutcome,
-      (pending) => guidanceOwners.get(pending) === active)
+    ? releaseSettledGuidance(conversation, active.turnId, active.terminalOutcome, (entry) => guidanceOwners.get(entry) === active)
     : false
   await conversationPersistence.save(conversation).catch(console.error)
   await broadcast().catch(console.error)
@@ -3076,7 +3134,7 @@ async function sendMessage(
     const active = activeTurns.get(conversation.id)
     const textOnlyFollowUp = intent === 'guide' && !attachments.length && !references.length
     const live = active && !active.scheduledRunId && textOnlyFollowUp && active.process.supportsActiveRunGuidance
-      && !interruptedTurns.has(conversation.id) && !recoveryOperations.has(active) ? active : undefined
+      && !active.terminalOutcome && !interruptedTurns.has(conversation.id) && !recoveryOperations.has(active) ? active : undefined
     const message: ChatMessage = {
       id: crypto.randomUUID(),
       role: 'user',
@@ -3130,7 +3188,8 @@ async function sendMessage(
       ? { ok: true, receipt: { action: interjection ? 'switch' : 'queued', messageId: message.id } }
       : { ok: true }
   } catch (error) {
-    return { ok: false, error: errorText(error), recorded, ...(!recorded && draftTarget ? { draftTarget } : {}) }
+    const failure = isActiveRunError(error) ? describeTurnError(error) : errorText(error)
+    return { ok: false, error: failure, recorded, ...(!recorded && draftTarget ? { draftTarget } : {}) }
   }
 }
 
@@ -4172,6 +4231,13 @@ function desktopCommands(): DesktopCommands {
     openCodexImport: async () => {
       await shell.openPath(codexImportRoot())
     },
+    reportDisplayedConversation: async (id, revision) => {
+      if (revision !== authRevision) return
+      displayedConversationId = id === store.getCurrent().settings.activeConversationId ? id : null
+      if (displayedConversationId && window?.isFocused() && window.isVisible() && !window.isMinimized()) {
+        notificationCenter.markConversationRead(displayedConversationId, 'completed')
+      }
+    },
     selectConversation: async (id) => {
       const data = await store.load()
       const conversation = data.conversations.find((item) => item.id === id && visibleConversation(item))
@@ -4533,9 +4599,11 @@ async function createWindow(): Promise<void> {
     if (!waitForAuthBeforeQuit(event)) closeGuard.handleClose(event)
   })
   window.on('focus', () => {
+    if (displayedConversationId) notificationCenter.markConversationRead(displayedConversationId, 'completed')
     if (executable && !authChange) void readDesktopAuth()
   })
   window.on('closed', () => {
+    displayedConversationId = null
     conversationBrowsers?.destroy()
     conversationBrowsers = null
     void automationBridge?.stop()

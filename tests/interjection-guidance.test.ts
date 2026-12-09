@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { ChatMessage } from '../src/shared/types'
-import { deliverGuidance, reconcileGuidanceFromEvents, releaseReturnedGuidances, settleGuidance, updateGuidance } from '../src/main/interjection'
+import type { ChatMessage, Conversation } from '../src/shared/types'
+import { reconcileGuidance, releaseSettledGuidance, submitGuidance, settleGuidance, updateGuidance } from '../src/main/interjection'
 import { parseAstraSessionInspection } from '../src/main/subagents'
 
 function message(id: string): ChatMessage {
@@ -21,7 +21,7 @@ describe('active guidance delivery', () => {
     const input = message('first')
     const request = vi.fn().mockRejectedValue(failure({ code: 'guidance_unconfirmed', attemptNotAdmitted: true }))
     const target = { threadId: 'thread', turnId: 'turn', process: { request } }
-    await deliverGuidance(input, target, [input], () => true, () => true)
+    await submitGuidance(target, input, [], () => true)
     expect(input.guidance?.status).toBe('returned')
 
     const prior = message('prior')
@@ -29,7 +29,7 @@ describe('active guidance delivery', () => {
     const next = message('next')
     request.mockRejectedValueOnce(failure({ code: 'guidance_unconfirmed', attemptNotAdmitted: true, blockingIntentId: prior.id }))
       .mockRejectedValueOnce(failure({ code: 'guidance_unconfirmed', attemptNotAdmitted: true }))
-    await deliverGuidance(next, target, [prior, next], () => true, () => true)
+    await submitGuidance(target, next, [prior], () => true)
     expect(prior.guidance?.status).toBe('unconfirmed')
     expect(next.guidance?.status).toBe('returned')
   })
@@ -43,7 +43,7 @@ describe('active guidance delivery', () => {
       .mockResolvedValueOnce(receipt(prior.id))
       .mockResolvedValueOnce(receipt(next.id))
     const target = { threadId: 'thread', turnId: 'turn', process: { request } }
-    await deliverGuidance(next, target, [prior, next], () => true, () => true)
+    await submitGuidance(target, next, [prior], () => true)
     expect(request.mock.calls.map(([, params]) => [params.intentId, params.text])).toEqual([
       ['next', 'text next'], ['prior', 'text prior'], ['next', 'text next'],
     ])
@@ -62,7 +62,7 @@ describe('active guidance delivery', () => {
       throw failure({ code: 'guidance_unconfirmed', attemptNotAdmitted: true, blockingIntentId: prior.id })
     })
     const target = { threadId: 'thread', turnId: 'turn', process: { request } }
-    await deliverGuidance(next, target, [prior, next], () => true, () => active)
+    await submitGuidance(target, next, [prior], () => active)
     expect(request).toHaveBeenCalledTimes(1)
     expect(next.guidance?.status).toBe('returned')
 
@@ -71,7 +71,7 @@ describe('active guidance delivery', () => {
       updateGuidance(applied, 'applied')
       return receipt(applied.id)
     })
-    await deliverGuidance(applied, { ...target, process: { request: delayed } }, [applied], () => true, () => true)
+    await submitGuidance({ ...target, process: { request: delayed } }, applied, [], () => true)
     expect(applied.guidance?.status).toBe('applied')
   })
 
@@ -85,7 +85,7 @@ describe('active guidance delivery', () => {
         updateGuidance(prior, 'returned')
         return receipt(prior.id)
       })
-    await deliverGuidance(next, { threadId: 'thread', turnId: 'turn', process: { request } }, [prior, next], () => true, () => true)
+    await submitGuidance({ threadId: 'thread', turnId: 'turn', process: { request } }, next, [prior], () => true)
     expect(request).toHaveBeenCalledTimes(2)
     expect(prior.guidance?.status).toBe('returned')
     expect(next.guidance?.status).toBe('returned')
@@ -98,9 +98,8 @@ describe('active guidance delivery', () => {
       .mockRejectedValueOnce(failure({ code: 'guidance_unconfirmed', attemptNotAdmitted: true, blockingIntentId: prior.id }))
       .mockRejectedValueOnce(failure({ code: 'guidance_unconfirmed' }))
     const target = { threadId: 'thread', turnId: 'turn', process: { request } }
-    const messages = [prior, next, later]
-    await deliverGuidance(next, target, messages, () => true, () => true)
-    await deliverGuidance(later, target, messages, () => true, () => true)
+    await submitGuidance(target, next, [prior], () => true)
+    await submitGuidance(target, later, [prior, next], () => true)
     expect(request.mock.calls.map(([, params]) => params.intentId)).toEqual(['next', 'prior'])
     expect(next.guidance?.status).toBe('returned')
     expect(later.guidance?.status).toBe('returned')
@@ -115,16 +114,16 @@ describe('active guidance delivery', () => {
       .mockRejectedValueOnce(failure({ code: 'guidance_unconfirmed', attemptNotAdmitted: true, blockingIntentId: prior.id }))
       .mockImplementationOnce(async () => {
         active = false
-        settleGuidance(conversation, 'turn')
-        expect(releaseReturnedGuidances(conversation, 'turn', 'completed', () => true)).toBe(false)
+        settleGuidance(conversation as Conversation, 'turn', () => false)
+        expect(releaseSettledGuidance(conversation, 'turn', 'completed', () => true)).toBe(false)
         throw failure({ code: 'guidance_intent_not_admitted' })
       })
-    await deliverGuidance(next, { threadId: 'thread', turnId: 'turn', process: { request } }, conversation.messages, () => true, () => active)
-    expect(releaseReturnedGuidances(conversation, 'turn', 'completed', () => true)).toBe(true)
+    await submitGuidance({ threadId: 'thread', turnId: 'turn', process: { request } }, next, [prior], () => active)
+    expect(releaseSettledGuidance(conversation, 'turn', 'completed', () => true)).toBe(true)
     expect(conversation.messages.map((entry) => [entry.id, entry.status])).toEqual([
       ['prior', 'queued'], ['next', 'queued'],
     ])
-    expect(releaseReturnedGuidances(conversation, 'turn', 'completed', () => true)).toBe(false)
+    expect(releaseSettledGuidance(conversation, 'turn', 'completed', () => true)).toBe(false)
   })
 
   it('retains later follow-ups while an earlier outcome remains unknown', async () => {
@@ -132,10 +131,10 @@ describe('active guidance delivery', () => {
     updateGuidance(prior, 'unconfirmed')
     updateGuidance(next, 'returned')
     const conversation = { messages: [prior, next] }
-    expect(releaseReturnedGuidances(conversation, 'turn', 'completed', () => true)).toBe(false)
+    expect(releaseSettledGuidance(conversation, 'turn', 'completed', () => true)).toBe(false)
     expect(next.status).toBe('interrupted')
     updateGuidance(prior, 'applied')
-    expect(releaseReturnedGuidances(conversation, 'turn', 'completed', () => true)).toBe(true)
+    expect(releaseSettledGuidance(conversation, 'turn', 'completed', () => true)).toBe(true)
     expect(next.status).toBe('queued')
   })
 
@@ -147,7 +146,7 @@ describe('active guidance delivery', () => {
     updateGuidance(next, 'returned')
     // Queued follow-ups are moved to the end of the conversation.
     const conversation = { messages: [next, prior] }
-    expect(releaseReturnedGuidances(conversation, 'turn', 'completed', () => true)).toBe(false)
+    expect(releaseSettledGuidance(conversation, 'turn', 'completed', () => true)).toBe(false)
     expect(next.status).toBe('interrupted')
   })
 
@@ -156,7 +155,7 @@ describe('active guidance delivery', () => {
     updateGuidance(prior, 'returned')
     updateGuidance(next, 'unconfirmed')
     const conversation = { messages: [prior, next] }
-    expect(releaseReturnedGuidances(conversation, 'turn', 'completed', () => true)).toBe(false)
+    expect(releaseSettledGuidance(conversation, 'turn', 'completed', () => true)).toBe(false)
     expect(conversation.messages.map((entry) => [entry.id, entry.status])).toEqual([
       ['prior', 'interrupted'], ['next', undefined],
     ])
@@ -176,11 +175,11 @@ describe('active guidance delivery', () => {
       transcript: { items: [] },
     })
     const messages = [applied, returned]
-    expect(reconcileGuidanceFromEvents(messages, 'turn', 'run', inspection.eventsByRunId.get('run') || [], () => true)).toBe(true)
+    for (const input of messages) reconcileGuidance(input, 'run', inspection.eventsByRunId.get('run') ?? [])
     expect(applied.guidance?.status).toBe('applied')
     expect(returned.guidance?.status).toBe('returned')
-    settleGuidance({ messages }, 'turn')
-    expect(releaseReturnedGuidances({ messages }, 'turn', 'completed', () => true)).toBe(true)
+    settleGuidance({ messages } as Conversation, 'turn', () => false)
+    expect(releaseSettledGuidance({ messages }, 'turn', 'completed', () => true)).toBe(true)
     expect(returned.status).toBe('queued')
   })
 
@@ -194,9 +193,8 @@ describe('active guidance delivery', () => {
       [{ ...event, event_index: -1 }], [{ ...event, status: 'returned' }],
       [event, { ...event, type: 'user_intent_returned', status: 'returned' }],
     ]) {
-      expect(reconcileGuidanceFromEvents([input], 'turn', 'run', events, () => true)).toBe(false)
+      reconcileGuidance(input, 'run', events)
     }
-    expect(reconcileGuidanceFromEvents([input], 'turn', 'run', [event], () => false)).toBe(false)
     expect(input.guidance?.status).toBe('unconfirmed')
   })
 
@@ -207,19 +205,16 @@ describe('active guidance delivery', () => {
     const later: ChatMessage = { ...message('later'), guidance: undefined, status: 'queued', createdAt: '2026-12-08T00:00:02.000Z' }
     updateGuidance(input, 'returned')
     const messages = [input, earlier, later]
-    expect(releaseReturnedGuidances({ messages }, 'turn', 'completed', (candidate) => candidate === input)).toBe(true)
+    expect(releaseSettledGuidance({ messages }, 'turn', 'completed', (candidate) => candidate === input)).toBe(true)
     expect(messages.map((entry) => entry.id)).toEqual(['earlier', 'input', 'later'])
   })
 
-  it('returns a message that never left the delivery chain before settlement', async () => {
+  it('returns a message that never left the delivery chain before settlement', () => {
     const pending = message('pending')
     const conversation = { messages: [pending] }
-    settleGuidance(conversation, 'turn')
-    const request = vi.fn()
-    await deliverGuidance(pending, { threadId: 'thread', turnId: 'turn', process: { request } }, conversation.messages, () => true, () => false)
-    expect(request).not.toHaveBeenCalled()
+    settleGuidance(conversation as Conversation, 'turn', () => true)
     expect(pending.guidance?.status).toBe('returned')
-    expect(releaseReturnedGuidances(conversation, 'turn', 'completed', () => true)).toBe(true)
+    expect(releaseSettledGuidance(conversation, 'turn', 'completed', () => true)).toBe(true)
     expect(pending.status).toBe('queued')
   })
 })

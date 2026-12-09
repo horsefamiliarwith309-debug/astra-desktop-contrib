@@ -176,18 +176,48 @@ export class DesktopStore {
   }
 
   async save(): Promise<void> {
+    await this.write()
+  }
+
+  async saveScheduledTask(task: ScheduledTask, previous?: ScheduledTask): Promise<void> {
+    await this.write({ task, previous })
+  }
+
+  private async write(change?: { task: ScheduledTask; previous?: ScheduledTask }): Promise<void> {
     const data = await this.load()
-    const persisted = {
-      ...data,
-      conversations: data.conversations.map((conversation) => ({ ...conversation, messages: [], snapshotReadError: undefined })),
-      subagents: data.subagents.map((conversation) => ({ ...conversation, messages: [], snapshotReadError: undefined })),
-    }
-    const serialized = `${JSON.stringify(persisted, null, 2)}\n`
     const write = this.writeQueue.then(async () => {
+      let scheduledTasks = data.scheduledTasks
+      if (change) {
+        const { task, previous } = change
+        if (!data.workspaces.some((workspace) => workspace.id === task.workspaceId)
+          || (previous && !scheduledTasks.includes(previous))) {
+          throw new Error('定时任务或所属工作区已变更，请刷新后重试。')
+        }
+        scheduledTasks = previous
+          ? scheduledTasks.map((current) => current === previous ? task : current)
+          : [...scheduledTasks, task]
+      }
+      const persisted = {
+        ...data,
+        scheduledTasks,
+        conversations: data.conversations.map((conversation) => ({ ...conversation, messages: [], snapshotReadError: undefined })),
+        subagents: data.subagents.map((conversation) => ({ ...conversation, messages: [], snapshotReadError: undefined })),
+      }
+      const serialized = `${JSON.stringify(persisted, null, 2)}\n`
       await mkdir(path.dirname(this.file), { recursive: true })
       const temporary = `${this.file}.tmp`
       await writeFile(temporary, serialized, 'utf8')
       await rename(temporary, this.file)
+      if (change) {
+        // A concurrent workspace removal can replace the task array during I/O.
+        const { task, previous } = change
+        const index = previous ? data.scheduledTasks.indexOf(previous) : -1
+        if (!data.workspaces.some((workspace) => workspace.id === task.workspaceId) || (previous && index < 0)) {
+          throw new Error('定时任务或所属工作区已变更，请刷新后重试。')
+        }
+        if (previous) data.scheduledTasks[index] = task
+        else data.scheduledTasks.push(task)
+      }
     })
     this.writeQueue = write.catch(() => undefined)
     await write

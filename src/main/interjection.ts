@@ -12,10 +12,10 @@ export function interjectionIntent(text: string, mode: SendMessageMode): 'queue'
   return 'guide'
 }
 
-export function updateGuidance(message: ChatMessage, status: LiveGuidanceStatus, reconciled = false): boolean {
+export function updateGuidance(message: ChatMessage, status: LiveGuidanceStatus, confirmedRetry = false): boolean {
   if (!message.guidance || message.guidance.status === 'applied' || message.guidance.status === 'returned') return false
   if (status === 'accepted' && message.guidance.status !== 'submitting'
-    && !(reconciled && message.guidance.status === 'unconfirmed')) return false
+    && !(confirmedRetry && message.guidance.status === 'unconfirmed')) return false
   if (message.guidance.status === status) return false
   message.guidance.status = status
   if (status === 'applied') message.status = 'completed'
@@ -23,126 +23,91 @@ export function updateGuidance(message: ChatMessage, status: LiveGuidanceStatus,
   return true
 }
 
-type GuidanceTarget = {
+interface GuidanceTurn {
   threadId: string
   turnId: string
   runId?: string
   process: Pick<AstraProcess, 'request'>
 }
 
-/** Submit once, or reconcile one earlier intent before retrying an unsent input. */
-export async function deliverGuidance(
-  message: ChatMessage,
-  target: GuidanceTarget,
-  messages: readonly ChatMessage[],
-  owns: (message: ChatMessage) => boolean,
-  isActive: () => boolean,
+async function requestGuidance(turn: GuidanceTurn, message: ChatMessage, retry: boolean) {
+  try {
+    const receipt = await turn.process.request('turn/guide', {
+      threadId: turn.threadId, turnId: turn.turnId, intentId: message.id, text: message.text,
+    }, 17_000)
+    if (receipt.intentId === message.id && receipt.status === 'accepted_remote' && typeof receipt.runId === 'string'
+      && receipt.runId && (!turn.runId || turn.runId === receipt.runId)
+      && Number.isSafeInteger(receipt.eventIndex) && Number(receipt.eventIndex) >= 0) {
+      turn.runId ??= receipt.runId
+      return { status: 'accepted' as const }
+    }
+  } catch (error) {
+    const data = error instanceof Error
+      ? (error.cause as { data?: { code?: string; attemptNotAdmitted?: boolean; blockingIntentId?: string; runId?: string } } | undefined)?.data
+      : undefined
+    if (typeof data?.runId === 'string' && data.runId) {
+      if (turn.runId && turn.runId !== data.runId) return { status: 'unconfirmed' as const }
+      turn.runId ??= data.runId
+    }
+    if (!retry && (data?.code === 'guidance_not_sent' || data?.attemptNotAdmitted === true)) {
+      return { status: 'returned' as const, blockedBy: data.blockingIntentId }
+    }
+    if (data?.code === 'guidance_intent_not_admitted') return { status: 'returned' as const }
+  }
+  return { status: 'unconfirmed' as const }
+}
+
+export async function submitGuidance(
+  turn: GuidanceTurn, input: ChatMessage, earlier: readonly ChatMessage[], isCurrent: () => boolean,
 ): Promise<void> {
-  if (message.guidance?.status !== 'submitting') {
-    // This delivery has not started: settlement may have marked a message
-    // waiting in the serial chain unconfirmed before the chain reached it.
-    if (message.guidance?.status === 'unconfirmed' && !isActive()) updateGuidance(message, 'returned')
+  // Earlier returned guidance can only run after this turn. Keep later inputs behind it.
+  const hasEarlierReturn = () => earlier.some((message) => message.guidance?.status === 'returned' && message.status !== 'completed')
+  if (hasEarlierReturn()) {
+    updateGuidance(input, 'returned')
     return
   }
-  if (!isActive()) {
-    updateGuidance(message, 'returned')
-    return
-  }
-  // A returned earlier input is a follow-up. Sending a later input live would
-  // reverse their order when that follow-up is eventually run.
-  let found = false
-  for (const prior of messages) {
-    if (prior === message) { found = true; break }
-    if (owns(prior) && prior.guidance?.turnId === target.turnId
-      && prior.guidance.status === 'returned' && prior.status !== 'completed') {
-      updateGuidance(message, 'returned')
-      return
-    }
-  }
-  if (!found) return
-
-  async function attempt(input: ChatMessage, retry: boolean): Promise<{ confirmed?: boolean; blocker?: string }> {
-    try {
-      const receipt = await target.process.request('turn/guide', {
-        threadId: target.threadId, turnId: target.turnId, intentId: input.id, text: input.text,
-      }, 17_000)
-      const confirmed = receipt.intentId === input.id && receipt.status === 'accepted_remote'
-        && typeof receipt.runId === 'string' && Number.isSafeInteger(receipt.eventIndex)
-        && Number(receipt.eventIndex) >= 0 && (!target.runId || target.runId === receipt.runId)
-      if (confirmed && typeof receipt.runId === 'string') target.runId ??= receipt.runId
-      if (!retry || isActive()) updateGuidance(input, confirmed ? 'accepted' : 'unconfirmed', retry)
-      return { confirmed }
-    } catch (error) {
-      const data = error instanceof Error
-        ? (error.cause as { data?: { code?: string; attemptNotAdmitted?: boolean; blockingIntentId?: string; runId?: string } } | undefined)?.data
-        : undefined
-      if (typeof data?.runId === 'string' && !target.runId) target.runId = data.runId
-      if (!retry && data?.attemptNotAdmitted === true && typeof data.blockingIntentId === 'string') {
-        return { blocker: data.blockingIntentId }
+  let result = await requestGuidance(turn, input, false)
+  if (result.blockedBy && result.blockedBy !== input.id && isCurrent()) {
+    const prior = earlier.find((message) => message.id === result.blockedBy)
+    if (prior?.guidance?.turnId === turn.turnId && prior.guidance.status === 'unconfirmed') {
+      const recovered = await requestGuidance(turn, prior, true)
+      if (recovered.status !== 'accepted' || isCurrent()) updateGuidance(prior, recovered.status, true)
+      if (recovered.status === 'accepted' && !hasEarlierReturn() && isCurrent()) {
+        result = await requestGuidance(turn, input, false)
       }
-      const returned = data?.code === 'guidance_intent_not_admitted'
-        || (!retry && (data?.code === 'guidance_not_sent' || data?.attemptNotAdmitted === true))
-      updateGuidance(input, returned ? 'returned' : 'unconfirmed')
-      return {}
     }
   }
-
-  const first = await attempt(message, false)
-  if (!first.blocker) return
-  const prior = messages.find((candidate) => candidate.id === first.blocker && owns(candidate))
-  const returned = (input: ChatMessage) => input.guidance?.status === 'returned'
-  if (prior && prior.guidance?.turnId === target.turnId && !returned(prior) && isActive()) {
-    const recovered = await attempt(prior, true)
-    if (recovered.confirmed && !returned(prior) && isActive()) {
-      const next = await attempt(message, false)
-      if (!next.blocker) return
-    }
-  }
-  // Neither rejected attempt reached the Server. Keep it as a follow-up;
-  // the earlier intent remains unconfirmed if reconciliation did not succeed.
-  updateGuidance(message, 'returned')
+  updateGuidance(input, result.status)
 }
 
-export function settleGuidance(conversation: Pick<Conversation, 'messages'>, turnId: string): void {
-  for (const message of conversation.messages) {
-    if (message.guidance?.turnId === turnId) updateGuidance(message, 'unconfirmed')
-  }
-}
-
-/** Reconcile only dispositions present in the already-fetched Run projection. */
-export function reconcileGuidanceFromEvents(
-  messages: readonly ChatMessage[],
-  turnId: string,
-  runId: string,
-  events: readonly Record<string, unknown>[],
-  owns: (message: ChatMessage) => boolean,
-): boolean {
-  const pending = messages.filter((message) => message.role === 'user' && message.guidance?.turnId === turnId
-    && message.guidance.status !== 'applied' && message.guidance.status !== 'returned' && owns(message))
-  if (pending.length === 0) return false
-  const outcomes = new Map<string, { status: 'applied' | 'returned'; index: number; content: string } | null>()
+export function reconcileGuidance(
+  message: ChatMessage, runId: string, events: readonly Record<string, unknown>[],
+): void {
+  let disposition: 'applied' | 'returned' | undefined
+  let eventIndex: number | undefined
   for (const event of events) {
+    if (event.run_id !== runId || event.intent_id !== message.id || event.delivery !== 'guide_current_run') continue
     const status = event.type === 'user_intent_applied' ? 'applied'
       : event.type === 'user_intent_returned' ? 'returned' : undefined
-    if (!status || event.status !== status || event.run_id !== runId || event.delivery !== 'guide_current_run'
-      || typeof event.intent_id !== 'string' || !event.intent_id || !Number.isSafeInteger(event.event_index)
-      || Number(event.event_index) < 0 || typeof event.content !== 'string') continue
-    const previous = outcomes.get(event.intent_id)
-    if (previous === null) continue
-    if (previous && (previous.status !== status || previous.index !== event.event_index || previous.content !== event.content)) {
-      outcomes.set(event.intent_id, null)
-    } else {
-      outcomes.set(event.intent_id, { status, index: Number(event.event_index), content: event.content })
-    }
+    if (!status) continue
+    if (event.status !== status || event.content !== message.text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '')
+      || !Number.isSafeInteger(event.event_index) || Number(event.event_index) < 0
+      || (disposition !== undefined && (disposition !== status || eventIndex !== event.event_index))) return
+    disposition = status
+    eventIndex = Number(event.event_index)
   }
-  let changed = false
-  for (const message of pending) {
-    const outcome = outcomes.get(message.id)
-    if (outcome && message.text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '') === outcome.content) {
-      changed = updateGuidance(message, outcome.status) || changed
-    }
+  if (disposition) updateGuidance(message, disposition)
+}
+
+export function settleGuidance(
+  conversation: Conversation, turnId: string, notAttempted: (message: ChatMessage) => boolean,
+  owns: (message: ChatMessage) => boolean = () => true,
+): void {
+  for (const message of conversation.messages) {
+    if (message.guidance?.turnId !== turnId || !owns(message)) continue
+    const unsent = message.guidance.status === 'submitting' && notAttempted(message)
+    updateGuidance(message, unsent ? 'returned' : 'unconfirmed')
   }
-  return changed
 }
 
 export function releaseReturnedGuidance(
@@ -158,17 +123,14 @@ export function releaseReturnedGuidance(
   if (index < 0) return false
   message.status = 'queued'
   message.queuedFollowUpToTurnId = turnId
-  // Place it among existing queued inputs in the order they were submitted.
-  const later = conversation.messages.findIndex((candidate) => candidate !== message
-    && candidate.role === 'user' && candidate.status === 'queued' && candidate.createdAt > message.createdAt)
   conversation.messages.splice(index, 1)
-  if (later < 0) conversation.messages.push(message)
-  else conversation.messages.splice(later > index ? later - 1 : later, 0, message)
+  const next = conversation.messages.findIndex((queued) => queued.status === 'queued'
+    && queued.role === 'user' && queued.createdAt > message.createdAt)
+  conversation.messages.splice(next < 0 ? conversation.messages.length : next, 0, message)
   return true
 }
 
-/** Keep follow-ups in order until all earlier delivery outcomes are known. */
-export function releaseReturnedGuidances(
+export function releaseSettledGuidance(
   conversation: Pick<Conversation, 'messages'>,
   turnId: string,
   outcome: 'completed' | 'failed' | 'interrupted',
@@ -176,11 +138,13 @@ export function releaseReturnedGuidances(
 ): boolean {
   if (outcome === 'interrupted') return false
   const pending = conversation.messages.filter((message) => owns(message) && message.guidance?.turnId === turnId)
-  for (const message of pending) {
-    if (message.guidance?.status !== 'applied' && message.guidance?.status !== 'returned') return false
-    if (message.guidance.status === 'returned' && message.queuedFollowUpToTurnId === turnId
-      && message.status !== 'queued' && message.status !== 'completed') return false
-  }
+  // A later input could have reached the source turn while an earlier return
+  // was arriving. Wait for all dispositions before releasing a follow-up.
+  if (pending.some((message) => (
+    !['applied', 'returned'].includes(message.guidance?.status ?? '')
+    || (message.guidance?.status === 'returned' && message.queuedFollowUpToTurnId === turnId
+      && message.status !== 'queued' && message.status !== 'completed')
+  ))) return false
   let queued = false
   for (const message of pending) {
     queued = releaseReturnedGuidance(conversation, message, turnId, outcome) || queued

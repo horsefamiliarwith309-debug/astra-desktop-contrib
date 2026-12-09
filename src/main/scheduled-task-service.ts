@@ -32,6 +32,13 @@ export interface ScheduledTaskStoreData {
 export interface ScheduledTaskStore {
   getCurrent(): ScheduledTaskStoreData
   save(): Promise<void>
+  saveScheduledTask(task: ScheduledTask, previous?: ScheduledTask): Promise<void>
+}
+
+export interface ScheduledTaskScope {
+  workspaceId: string
+  owner?: string
+  generation?: string
 }
 
 export interface ScheduledTaskClock {
@@ -195,6 +202,13 @@ export class ScheduledTaskService {
     return task
   }
 
+  private checkScope(scope: ScheduledTaskScope): void {
+    const auth = this.options.authScope?.()
+    if (!auth || auth.owner !== scope.owner || auth.generation !== scope.generation) {
+      throw new Error('登录状态已变更，请回到当前会话重试。')
+    }
+  }
+
   private requireWorkspace(id: string): void {
     if (!nonEmptyString(id) || !this.data.workspaces.some((workspace) => workspace.id === id)) {
       throw new Error('Scheduled task workspace does not exist.')
@@ -280,16 +294,25 @@ export class ScheduledTaskService {
     await this.options.store.save()
   }
 
-  listTasks(): ScheduledTask[] {
-    return structuredClone(this.tasks)
+  private async saveTask(task: ScheduledTask, previous?: ScheduledTask): Promise<void> {
+    this.retainRuns()
+    await this.options.store.saveScheduledTask(task, previous)
+  }
+
+  listTasks(scope?: ScheduledTaskScope): ScheduledTask[] {
+    if (scope) this.checkScope(scope)
+    return structuredClone(scope
+      ? this.tasks.filter((task) => task.workspaceId === scope.workspaceId && task.moiOwner === scope.owner)
+      : this.tasks)
   }
 
   listRuns(taskId?: string): ScheduledTaskRun[] {
     return structuredClone(this.runs.filter((run) => taskId === undefined || run.taskId === taskId))
   }
 
-  async create(input: ScheduledTaskInput, moiOwner?: string): Promise<ScheduledTask> {
+  async create(input: ScheduledTaskInput, moiOwner?: string, scope?: ScheduledTaskScope): Promise<ScheduledTask> {
     return this.enqueue(async () => {
+      if (scope) this.checkScope(scope)
       this.validateInput(input)
       const now = this.nowIso()
       const task: ScheduledTask = {
@@ -307,15 +330,18 @@ export class ScheduledTaskService {
         updatedAt: now,
         moiOwner,
       }
-      this.tasks.push(task)
-      await this.save()
+      await this.saveTask(task)
       return structuredClone(task)
     })
   }
 
-  async update(id: string, patch: ScheduledTaskPatch): Promise<ScheduledTask> {
+  async update(id: string, patch: ScheduledTaskPatch, scope?: ScheduledTaskScope): Promise<ScheduledTask> {
     return this.enqueue(async () => {
+      if (scope) this.checkScope(scope)
       const task = this.requireTask(id)
+      if (scope && (task.workspaceId !== scope.workspaceId || task.moiOwner !== scope.owner)) {
+        throw new Error('该定时任务不属于当前工作区或账号。')
+      }
       if (!isRecord(patch)) throw new Error('Scheduled task patch must be an object.')
       if (this.runs.some((run) => run.taskId === id && ACTIVE_STATUSES.has(run.status))) {
         if (EXECUTION_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(patch, field))) {
@@ -332,17 +358,16 @@ export class ScheduledTaskService {
           : { reasoningEffort: patch.reasoningEffort ?? task.reasoningEffort }),
         permissionMode: patch.permissionMode ?? task.permissionMode,
         schedule: patch.schedule ?? task.schedule,
+        enabled: patch.enabled ?? task.enabled,
       }
       this.validateInput(next)
-      const scheduleChanged = patch.schedule !== undefined
-      Object.assign(task, next)
-      if (next.reasoningEffort === undefined) delete task.reasoningEffort
-      if (patch.enabled !== undefined) task.enabled = patch.enabled
-      if (scheduleChanged || patch.enabled === true) task.nextRunAt = nextRunAfter(task.schedule, this.nowIso())
-      task.updatedAt = this.nowIso()
-      delete task.lastError
-      await this.save()
-      return structuredClone(task)
+      const updated = { ...task, ...next, enabled: next.enabled ?? task.enabled, updatedAt: this.nowIso() }
+      if (patch.schedule !== undefined || patch.enabled === true) {
+        updated.nextRunAt = nextRunAfter(updated.schedule, updated.updatedAt)
+      }
+      delete updated.lastError
+      await this.saveTask(updated, task)
+      return structuredClone(updated)
     })
   }
 
@@ -350,15 +375,14 @@ export class ScheduledTaskService {
     return this.enqueue(async () => {
       if (typeof enabled !== 'boolean') throw new Error('enabled must be a boolean.')
       const task = this.requireTask(id)
+      const updated = { ...task, enabled, updatedAt: this.nowIso() }
       if (enabled) {
         assertValidSchedule(task.schedule)
-        task.nextRunAt = nextRunAfter(task.schedule, this.nowIso())
+        updated.nextRunAt = nextRunAfter(task.schedule, updated.updatedAt)
       }
-      task.enabled = enabled
-      task.updatedAt = this.nowIso()
-      delete task.lastError
-      await this.save()
-      return structuredClone(task)
+      delete updated.lastError
+      await this.saveTask(updated, task)
+      return structuredClone(updated)
     })
   }
 
