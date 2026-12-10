@@ -10,7 +10,7 @@ import electron from 'electron'
 import { openAppNavigation, sendSelectedMessage } from './cdp-navigation.mjs'
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url))
-const root = await mkdtemp(path.join(os.tmpdir(), 'astra-review-hardening-'))
+const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'astra-review-hardening-')))
 const userData = path.join(root, 'user-data')
 const stateRoot = path.join(root, 'local-state')
 const workspace = path.join(root, 'workspace')
@@ -21,6 +21,7 @@ const threadGate = path.join(root, 'thread-gate')
 const scheduledGate = path.join(root, 'scheduled-gate')
 const sendRoutingOnly = process.argv.includes('--send-routing-only')
 const scheduledRecoveryOnly = process.argv.includes('--scheduled-recovery-only')
+const checkpointRepairOnly = process.argv.includes('--checkpoint-repair-only')
 const executable = path.join(root, 'fake-review-astra.mjs')
 await copyFile(path.join(appRoot, 'tests', 'fixtures', 'fake-review-astra.mjs'), executable)
 const evidence = path.join(appRoot, 'test-evidence')
@@ -41,7 +42,23 @@ const regenerate = {
   createdAt: now, updatedAt: now, source: 'astra',
   messages: [message('original-user', 'user', 'Fix it safely'), message('original-answer', 'assistant', 'Old answer', { input: 100, output: 20 })],
 }
-for (const conversation of [archived, regenerate]) {
+const checkpointChat = {
+  ...regenerate, id: 'repair-chat', title: 'Checkpoint repair fixture',
+  messages: [message('recovered-one', 'assistant', 'Recoverable fixture'), message('recovered-two', 'assistant', 'Other fixture')],
+}
+if (checkpointRepairOnly) {
+  const checkpointDir = path.join(userData, 'checkpoints')
+  await mkdir(checkpointDir, { recursive: true })
+  const snapshots = [{ id: 'anchor-one', text: 'Recoverable fixture' }, { id: 'anchor-two', text: 'Other fixture' }]
+  checkpointChat.checkpoints = snapshots.map(({ id }, index) => ({
+    id: `checkpoint-${index}`, conversationId: checkpointChat.id, messageId: id, label: id,
+    kind: 'manual', status: 'completed', createdAt: now, updatedAt: now,
+    messageCount: 2, messageSnapshotPath: path.join(checkpointDir, `${id}.json`),
+  }))
+  await writeFile(checkpointChat.checkpoints[0].messageSnapshotPath, JSON.stringify(message('anchor-one', 'assistant', 'Recoverable fixture')))
+}
+const conversations = checkpointRepairOnly ? [checkpointChat] : [archived, regenerate]
+for (const conversation of conversations) {
   conversation.sourcePath = path.join(conversationRoot, `${conversation.id}.json`)
   await writeFile(conversation.sourcePath, JSON.stringify({
     version: 1, source: 'astra', id: conversation.id, title: conversation.title, model: conversation.model,
@@ -50,9 +67,9 @@ for (const conversation of [archived, regenerate]) {
 }
 await writeFile(path.join(userData, 'workspace.json'), JSON.stringify({
   workspaces: [{ id: 'workspace', path: workspace, name: 'review-workspace', available: true }],
-  conversations: [archived, regenerate], collaborationTasks: [], subagents: [], works: [], scheduledTasks: [], scheduledRuns: [],
+  conversations, collaborationTasks: [], subagents: [], works: [], scheduledTasks: [], scheduledRuns: [],
   codexImport: null, fileAccessGuideCompleted: true, restrictWorkspaces: false, deletedConversationIds: [],
-  settings: { model: 'test-model', permissionMode: 'prompt', activeWorkspaceId: 'workspace', activeConversationId: archived.id, notificationsEnabled: true },
+  settings: { model: 'test-model', permissionMode: 'prompt', activeWorkspaceId: 'workspace', activeConversationId: conversations[0].id, notificationsEnabled: true },
 }))
 
 const listener = createServer()
@@ -197,7 +214,30 @@ try {
   }
 
   await waitFor(async () => (await snapshot()).auth.state === 'not_configured', 'local CLI fixture')
-  if (!sendRoutingOnly && !scheduledRecoveryOnly) {
+  if (checkpointRepairOnly) {
+    const warning = `Array.from(document.querySelectorAll('.readonly-alert')).find(alert => alert.textContent.includes('部分检查点暂不可用'))`
+    await waitFor(`Boolean((${warning})?.querySelector('button'))`, 'checkpoint repair is available')
+    await screenshot('checkpoint-repair-1440.png')
+    await screenshot('checkpoint-repair-390.png', 390, 844)
+    await send('Page.bringToFront')
+    await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+    await evaluate(`(${warning}).querySelector('button').focus()`)
+    assert(await evaluate(`document.activeElement === (${warning}).querySelector('button')`))
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36 })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36 })
+    const loaded = async () => (await snapshot()).conversations.find(({ id }) => id === checkpointChat.id)
+    await waitFor(async () => (await loaded()).messages.some(({ id }) => id === 'anchor-one'), 'first checkpoint repaired')
+    assert((await loaded()).checkpoints[1].unavailableReason)
+    assert(await evaluate(`Boolean(${warning})`))
+    await waitFor(`Boolean((${warning})?.querySelector('button:not(.ant-btn-loading)'))`, 'repair button becomes available again')
+    await writeFile(checkpointChat.checkpoints[1].messageSnapshotPath, JSON.stringify(message('anchor-two', 'assistant', 'Other fixture')))
+    await evaluate(`(${warning}).querySelector('button').click()`)
+    await waitFor(`!(${warning})`, 'all checkpoints recovered and warning removed')
+    const persisted = JSON.parse(await readFile(checkpointChat.sourcePath, 'utf8'))
+    assert.deepEqual(persisted.messages.map(({ id }) => id), ['anchor-one', 'anchor-two'])
+    console.log('PASS: keyboard repair, partial recovery, rereading a restored checkpoint snapshot, and warning removal')
+  }
+  if (!checkpointRepairOnly && !sendRoutingOnly && !scheduledRecoveryOnly) {
     const target = { workspaceId: 'workspace', conversationId: null }
     const existingIds = new Set((await snapshot()).conversations.map((entry) => entry.id))
     const prompt = '[interactive-active-run] Verify one accepted interactive turn'
@@ -233,7 +273,7 @@ try {
     await call('deleteConversations', [failedChat.id])
     console.log(JSON.stringify({ interactiveAdmissionAttempts: 4, accepted: 1, persistentAttempts: 8, rawConflictHidden: true }))
   }
-  if (!sendRoutingOnly) {
+  if (!checkpointRepairOnly && !sendRoutingOnly) {
     const prompt = '[scheduled-active-run] Verify one accepted scheduled turn'
     const task = await call('createScheduledTask', {
       name: 'Scheduled greeting', workspaceId: 'workspace', prompt, model: 'test-model', permissionMode: 'prompt',
@@ -251,8 +291,8 @@ try {
     await call('deleteConversations', [completed.conversationId])
     console.log(JSON.stringify({ scheduledAdmissionAttempts: 4, accepted: 1, recordedPrompts: 1 }))
   }
-  if (!scheduledRecoveryOnly) await testSendRouting()
-  if (!sendRoutingOnly && !scheduledRecoveryOnly) {
+  if (!checkpointRepairOnly && !scheduledRecoveryOnly) await testSendRouting()
+  if (!checkpointRepairOnly && !sendRoutingOnly && !scheduledRecoveryOnly) {
     await call('selectConversation', archived.id)
     await sendSelectedMessage(evaluate, '继续归档会话')
     await idle(archived.id)

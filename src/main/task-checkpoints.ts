@@ -100,12 +100,13 @@ export function markMissingCheckpointAnchors(conversation: Conversation): void {
 function missingCheckpointAnchorIds(conversation: Conversation): Set<string> {
   const messageIds = new Set(conversation.messages.map((message) => message.id))
   return new Set((conversation.checkpoints || [])
-    .filter((checkpoint) => checkpoint.unavailableReason && !messageIds.has(checkpoint.messageId))
+    .filter((checkpoint) => checkpoint.conversationId === conversation.id && !messageIds.has(checkpoint.messageId))
     .map((checkpoint) => checkpoint.id))
 }
 
 export async function repairTaskCheckpointAnchors(conversation: Conversation, runtimeId: string): Promise<TaskCheckpointRepairResult> {
   const before = missingCheckpointAnchorIds(conversation)
+  if (!before.size) return { repairedCount: 0, remainingCount: 0 }
   await restoreCheckpointMessageIds(conversation, runtimeId)
   markMissingCheckpointAnchors(conversation)
   const remaining = missingCheckpointAnchorIds(conversation)

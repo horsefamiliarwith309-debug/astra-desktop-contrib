@@ -200,6 +200,7 @@ const workProcesses = new Map<string, ChildProcessWithoutNullStreams>()
 const startingTurnBaselines = new Map<string, WorkspaceTreeSnapshot>()
 const interruptedTurns = new Set<string>()
 const startingTurns = new Set<string>()
+const repairingCheckpoints = new Set<string>()
 const conversationPersistence = new ConversationPersistence(store, isConversationBusy, indexConversationForSearch)
 const queuedTurnDrains = new Set<string>()
 const pendingConversationTitles = new Map<string, { messageId: string; text: string; fallbackTitle: string }>()
@@ -412,7 +413,7 @@ function runningConversationIds(): string[] {
 }
 
 function isConversationBusy(id: string): boolean {
-  return activeTurns.has(id) || startingTurns.has(id) || releasingCollaborationWorktrees.has(id)
+  return activeTurns.has(id) || startingTurns.has(id) || releasingCollaborationWorktrees.has(id) || repairingCheckpoints.has(id)
 }
 
 function runningTaskCount(): number {
@@ -604,7 +605,7 @@ async function requireRuntimeAuth(expectedRevision = authRevision): Promise<Auth
 }
 
 function authTasksRunning(): boolean {
-  return Boolean(runningTaskCount() || turnSettlements.size || pausingForQuit || conversationCreations.size
+  return Boolean(runningTaskCount() || turnSettlements.size || repairingCheckpoints.size || pausingForQuit || conversationCreations.size
     || queuedTurnDrains.size || pendingCollaborationDispatches.size || workProcesses.size || workOperations.size
     || conversationTitleGenerations.size || pendingNativeThreads || store.getCurrent().scheduledRuns.some((run) => !TERMINAL_SCHEDULED_STATUSES.has(run.status)))
 }
@@ -3537,24 +3538,36 @@ async function createManualTaskCheckpoint(conversationId: string, label?: string
 }
 
 async function performTaskCheckpointRepair(conversationId: string) {
+  const revision = authRevision
+  await requireRuntimeAuth(revision)
   await conversationPersistence.hydrate()
-  let conversation = (await store.load()).conversations.find((item) => item.id === conversationId)
-  if (!conversation) throw new Error('当前对话不存在。')
+  const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId && visibleConversation(item))
+  if (revision !== authRevision || authChange || !conversation) throw new Error('当前对话不存在。')
   if (isConversationBusy(conversationId)) throw new Error('请先停止当前任务，再修复检查点。')
-  const messages = conversation.messages
-  const hasMissingCheckpoint = conversation.checkpoints?.some((checkpoint) => (
-    checkpoint.unavailableReason && !messages.some((message) => message.id === checkpoint.messageId)
-  ))
-  if (!hasMissingCheckpoint) return { repairedCount: 0, remainingCount: 0 }
-
-  conversationPersistence.forget(conversationId)
-  await conversationPersistence.hydrate()
-  conversation = (await store.load()).conversations.find((item) => item.id === conversationId)
-  if (!conversation) throw new Error('当前对话不存在。')
-  if (isConversationBusy(conversationId)) throw new Error('请先停止当前任务，再修复检查点。')
-  const result = await repairTaskCheckpointAnchors(conversation, conversation.runtimeId || conversation.id)
-  await persistCheckpointState(conversation)
-  return result
+  if (conversation.snapshotReadError) throw new Error(conversation.snapshotReadError)
+  const queuedBeforeRepair = new Set(conversation.messages.filter((message) => message.status === 'queued').map((message) => message.id))
+  const originalMessages = [...conversation.messages]
+  repairingCheckpoints.add(conversationId)
+  try {
+    const repaired = structuredClone(conversation)
+    const result = await repairTaskCheckpointAnchors(repaired, repaired.runtimeId || repaired.id)
+    if (!result.repairedCount) return result
+    if (revision !== authRevision || !visibleConversation(conversation)
+      || !store.getCurrent().conversations.includes(conversation)) throw new Error('当前对话不存在。')
+    if (conversation.messages.length !== originalMessages.length
+      || conversation.messages.some((message, index) => message !== originalMessages[index])) {
+      throw new Error('对话内容已变更，请刷新后重试。')
+    }
+    conversation.messages = repaired.messages
+    conversation.checkpoints = repaired.checkpoints
+    await persistCheckpointState(conversation)
+    return result
+  } finally {
+    repairingCheckpoints.delete(conversationId)
+    if (conversation.messages.some((message) => message.status === 'queued' && !queuedBeforeRepair.has(message.id))) {
+      void drainQueuedMessages(conversationId).catch(console.error)
+    }
+  }
 }
 
 const taskCheckpointRepairs = new Map<string, ReturnType<typeof performTaskCheckpointRepair>>()
