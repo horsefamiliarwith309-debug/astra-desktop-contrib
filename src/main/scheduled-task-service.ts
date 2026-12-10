@@ -642,7 +642,7 @@ export class ScheduledTaskService {
 
   async clearApproval(
     approvalOrRunId: string | { id?: string; scheduledRunId?: string },
-    outcome?: 'allowed_once' | 'denied',
+    outcome?: 'allowed_once' | 'denied' | 'closed',
   ): Promise<ScheduledTaskRun | undefined> {
     return this.enqueue(async () => {
       const resolvedRunId = typeof approvalOrRunId === 'string'
@@ -654,8 +654,19 @@ export class ScheduledTaskService {
         this.approvalRunIds.delete(approvalOrRunId)
       }
       if (!resolvedRunId) return undefined
-      this.clearApprovalTimer(resolvedRunId)
       const run = this.runs.find((item) => item.id === resolvedRunId)
+      if (outcome === 'closed') {
+        // A different prompt for this run can already have arrived.
+        if ([...this.approvalRunIds.values()].includes(resolvedRunId)) return structuredClone(run)
+        this.clearApprovalTimer(resolvedRunId)
+        if (run?.status === 'waiting_approval') {
+          run.status = 'running'
+          await this.save()
+          this.notifyRun(run)
+        }
+        return structuredClone(run)
+      }
+      this.clearApprovalTimer(resolvedRunId)
       if (run && outcome && ACTIVE_STATUSES.has(run.status)) {
         run.approvalOutcome = outcome
         await this.save()

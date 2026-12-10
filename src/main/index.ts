@@ -1442,7 +1442,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     const entry = approvals.get(params.approvalId)
     if (!entry || entry.process !== current || entry.approval.conversationId !== conversationId || entry.approval.turnId !== active.turnId) return
     approvals.delete(params.approvalId)
-    void scheduledTaskService?.clearApproval(params.approvalId).catch(() => undefined)
+    void scheduledTaskService?.clearApproval(params.approvalId, 'closed').catch(console.error)
     notificationCenter.dismiss(`approval:${params.approvalId}`)
   } else if (method === 'turn/completed') {
     clearTimeout(active.budgetTimer)
@@ -4290,7 +4290,7 @@ function desktopCommands(): DesktopCommands {
           await scheduledTaskService?.clearApproval(id, decision === 'allow_once' ? 'allowed_once' : 'denied')
         }
       })
-      if (result === 'closed') void scheduledTaskService?.clearApproval(id).catch(() => undefined)
+      if (result === 'closed') void scheduledTaskService?.clearApproval(id, 'closed').catch(console.error)
       approvals.delete(id)
       notificationCenter.dismiss(`approval:${id}`)
       void broadcast()

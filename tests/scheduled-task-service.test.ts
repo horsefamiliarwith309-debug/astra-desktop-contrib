@@ -547,6 +547,23 @@ describe('approval lifecycle', () => {
     await expect(service.noteApproval(denied.id)).rejects.toThrow('does not use scheduled approval')
     pending.resolve()
   })
+
+  it('resumes after a server-closed approval without recording a user decision or closing another prompt', async () => {
+    const { service, store, clock, pending } = setup()
+    store.data.scheduledTasks = [task({ nextRunAt: clock.now().toISOString() })]
+    await service.tick()
+    const started = service.listRuns()[0]
+    await service.noteApproval({ id: 'old-prompt', scheduledRunId: started.id })
+    await service.noteApproval({ id: 'current-prompt', scheduledRunId: started.id })
+    await service.clearApproval('old-prompt', 'closed')
+    expect(service.listRuns()[0].status).toBe('waiting_approval')
+    await service.clearApproval('current-prompt', 'closed')
+    clock.advance(SCHEDULE_APPROVAL_TIMEOUT_MS * 2)
+    await flush()
+    expect(service.listRuns()[0].status).toBe('running')
+    expect(service.listRuns()[0].approvalOutcome).toBeUndefined()
+    pending.resolve()
+  })
 })
 
 describe('conversation settlement and timer lifecycle', () => {
