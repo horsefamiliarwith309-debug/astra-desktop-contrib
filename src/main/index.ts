@@ -191,6 +191,7 @@ interface ActiveTurn {
   checkpointId?: string
   scheduledTaskId?: string
   scheduledRunId?: string
+  permissionMode: TurnExecutionContext['permissionMode']
 }
 const activeTurns = new Map<string, ActiveTurn>()
 const reconnectingTurns = new Map<string, number>()
@@ -2470,7 +2471,10 @@ async function handleCollaborationRequest(request: CollaborationRequest): Promis
     if (collaborationSessions.get(origin.id) !== session || !visibleConversation(origin)) {
       throw new Error('来源对话已结束或登录状态已变更，请回到当前会话重试。')
     }
-    const scope = { workspaceId: origin.workspaceId, owner: moiOwner(observed.session), generation: observed.session?.generation }
+    const active = activeTurns.get(origin.id)
+    const allowAuto = active?.process === session.process
+      && (active.permissionMode === 'auto' || active.permissionMode === 'bypass')
+    const scope = { workspaceId: origin.workspaceId, owner: moiOwner(observed.session), generation: observed.session?.generation, allowAuto }
     const scheduler = requireScheduledTaskService()
     if (command.action === 'list') return scheduler.listTasks(scope)
     const task = command.action === 'create'
@@ -2478,12 +2482,12 @@ async function handleCollaborationRequest(request: CollaborationRequest): Promis
         ...command.input,
         ...conversationModel(origin, data.settings, models),
         workspaceId: scope.workspaceId,
-        permissionMode: 'prompt',
+        permissionMode: command.input.permissionMode,
       }, scope.owner, scope)
       : await scheduler.update(command.id, command.input, scope)
     // Persistence is authoritative even if the renderer is closing.
     void broadcast().catch(console.error)
-    return { taskId: task.id, name: task.name, enabled: task.enabled, schedule: task.schedule, nextRunAt: task.nextRunAt }
+    return { taskId: task.id, name: task.name, enabled: task.enabled, permissionMode: task.permissionMode, schedule: task.schedule, nextRunAt: task.nextRunAt }
   }
   if (request.command === 'list') {
     return data.conversations.filter((conversation) => conversation.workspaceId === origin.workspaceId && visibleConversation(conversation))
@@ -2911,6 +2915,7 @@ async function startTurn(
       checkpointId: turnCheckpointId,
       scheduledTaskId: effectiveExecution.scheduledTaskId,
       scheduledRunId: effectiveExecution.scheduledRunId,
+      permissionMode: effectiveExecution.permissionMode,
     })
     const active = activeTurns.get(conversationId)!
     if (delegatedAgent) {

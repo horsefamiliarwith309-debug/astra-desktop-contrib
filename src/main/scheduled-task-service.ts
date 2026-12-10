@@ -39,6 +39,7 @@ export interface ScheduledTaskScope {
   workspaceId: string
   owner?: string
   generation?: string
+  allowAuto?: boolean
 }
 
 export interface ScheduledTaskClock {
@@ -82,6 +83,7 @@ const ACTIVE_STATUSES = new Set<ScheduledTaskRunStatus>(['queued', 'running', 'w
 const TERMINAL_STATUSES = new Set<ScheduledTaskRunStatus>(['completed', 'failed', 'interrupted', 'skipped'])
 const PERMISSION_MODES = new Set<ScheduledTaskPermissionMode>(['plan', 'deny', 'prompt', 'auto'])
 const EXECUTION_FIELDS = ['name', 'prompt', 'workspaceId', 'model', 'reasoningEffort', 'permissionMode', 'schedule'] as const
+const scheduleAutoAuthorization = '请先在对话中手动开启自动审批或完全访问，或者在定时任务界面修改权限。'
 
 const systemClock: ScheduledTaskClock = {
   now: () => new Date(),
@@ -314,6 +316,7 @@ export class ScheduledTaskService {
     return this.enqueue(async () => {
       if (scope) this.checkScope(scope)
       this.validateInput(input)
+      if (scope && !scope.allowAuto && input.permissionMode === 'auto') throw new Error(scheduleAutoAuthorization)
       const now = this.nowIso()
       const task: ScheduledTask = {
         id: this.newId('task'),
@@ -343,6 +346,10 @@ export class ScheduledTaskService {
         throw new Error('该定时任务不属于当前工作区或账号。')
       }
       if (!isRecord(patch)) throw new Error('Scheduled task patch must be an object.')
+      if (scope && !scope.allowAuto && (patch.permissionMode ?? task.permissionMode) === 'auto'
+        && (patch.permissionMode === 'auto' || patch.prompt !== undefined || patch.schedule !== undefined || patch.enabled === true)) {
+        throw new Error(scheduleAutoAuthorization)
+      }
       if (this.runs.some((run) => run.taskId === id && ACTIVE_STATUSES.has(run.status))) {
         if (EXECUTION_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(patch, field))) {
           throw new Error('Cannot edit task execution fields while it has an active run.')

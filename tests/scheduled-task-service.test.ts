@@ -194,13 +194,16 @@ describe('ScheduledTaskService CRUD and validation', () => {
     const updated = await service.update(created.id, {
       name: 'Renamed',
       model: 'new-model',
+      permissionMode: 'auto',
       schedule: { kind: 'weekly', dayOfWeek: 0, time: '09:00' },
     })
     expect(updated.name).toBe('Renamed')
     expect(updated.model).toBe('new-model')
+    expect(updated.permissionMode).toBe('auto')
     expect(updated.nextRunAt).toBe(localIso('2026-01-04T09:00:00'))
     expect(updated.prompt).toBe(created.prompt)
     expect(updated.reasoningEffort).toBe('high')
+    expect(service.listTasks()[0].permissionMode).toBe('auto')
   })
 
   it('enables, disables, and deletes tasks with their terminal history', async () => {
@@ -261,6 +264,7 @@ describe('run launching and snapshots', () => {
     expect(Object.isFrozen(launchedTask?.schedule)).toBe(true)
     expect((launchedRun as ScheduledTaskRunSnapshot).taskSnapshot.prompt).toBe(created.prompt)
     await expect(service.update(created.id, { prompt: 'Changed' })).rejects.toThrow('active run')
+    await expect(service.update(created.id, { permissionMode: 'auto' })).rejects.toThrow('active run')
     await expect(service.delete(created.id)).rejects.toThrow('active run')
     pending.resolve()
     await flush()
