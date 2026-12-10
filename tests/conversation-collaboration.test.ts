@@ -25,8 +25,30 @@ it('accepts a short interval command and rejects malformed schedule updates', ()
       enabled: true, schedule: { kind: 'interval', everyMinutes: 60, anchorAt: now.toISOString() },
     } })
   expect(() => parseScheduleCommand(['update', 'task-1', '{"enabled":"true"}'])).toThrow('布尔值')
-  expect(() => parseScheduleCommand(['update', 'task-1', '{"permissionMode":"always"}'])).toThrow('参数支持')
+  expect(() => parseScheduleCommand(['update', 'task-1', '{"unknown":true}'])).toThrow('参数支持')
   expect(() => parseScheduleCommand(['create', '{}'])).toThrow()
+})
+
+it('accepts explicit schedule permissions and defaults new tasks to prompt', () => {
+  const schedule = { kind: 'daily', time: '09:00' } as const
+  const required = { name: 'Daily briefing', prompt: 'Report', schedule }
+  expect(parseScheduleCommand(['create', JSON.stringify(required)])).toEqual({
+    action: 'create',
+    input: { ...required, enabled: undefined, permissionMode: 'prompt' },
+  })
+  expect(parseScheduleCommand(['create', JSON.stringify({ ...required, permissionMode: 'auto' })])).toEqual({
+    action: 'create',
+    input: { ...required, enabled: undefined, permissionMode: 'auto' },
+  })
+  for (const permissionMode of ['plan', 'deny', 'prompt', 'auto'] as const) {
+    expect(parseScheduleCommand(['update', 'task-1', JSON.stringify({ permissionMode })])).toEqual({
+      action: 'update', id: 'task-1', input: { permissionMode },
+    })
+  }
+  for (const permissionMode of ['always', 'bypass', 1, null]) {
+    expect(() => parseScheduleCommand(['update', 'task-1', JSON.stringify({ permissionMode })]))
+      .toThrow('permissionMode')
+  }
 })
 
 const execute = promisify(execFile)
