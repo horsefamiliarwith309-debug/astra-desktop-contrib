@@ -80,6 +80,7 @@ import { ContextDrawer } from './ContextDrawer'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
 import { MessageReferences, MessageView } from './ChatContent'
+import { SubagentActivityRail } from './SubagentActivityRail'
 import { conversationMentionAt } from './conversation-mentions'
 import { isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
 import { buildConversationGroups, buildRecentConversationItems, buildWorkspaceConversationItems, conversationBranchDepth, recentConversationDate } from './conversation-groups'
@@ -2667,6 +2668,16 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             </div>
           )}
         </div>
+        {conversation && (
+          <SubagentActivityRail
+            key={`subagents:${conversation.id}`}
+            parentConversationId={conversation.id}
+            subagents={snapshot.subagents}
+            onOpenLink={(href) => openLink(href, activeWorkspace?.path || '')}
+            baseDirectory={activeWorkspace?.path || ''}
+            onLinkAction={handleLinkAction}
+          />
+        )}
         {showJumpToLatest && conversation && conversation.messages.length > 0 && (
           <Button className="jump-to-latest" icon={<ArrowDownOutlined />} onClick={jumpToLatest}>{ui("回到最新")}</Button>
         )}

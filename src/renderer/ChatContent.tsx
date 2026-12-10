@@ -34,6 +34,7 @@ import { formatFileSize } from '@shared/files'
 import type { LinkAction, LinkActionContext } from './links'
 import { groupConsecutiveToolSteps } from './run-step-groups'
 import { guidanceStatusLabel } from './interjection-feedback'
+import { directSubagents, subagentTone, subagentToneAssignments } from './subagent-activity'
 
 export function MessageReferences({ references }: { references: ChatMessage['conversationReferences'] }) {
   if (!references?.length) return null
@@ -119,7 +120,7 @@ function StepIcon({ step }: { step: RunStep }) {
   return <span className="run-step-kind">{icons[step.kind]}</span>
 }
 
-function SubagentActivityMessages({
+export function SubagentActivityMessages({
   subagent,
   onOpenLink,
   baseDirectory,
@@ -194,7 +195,7 @@ function SubagentActivityMessages({
   )
 }
 
-function SubagentStatusIcon({ status }: { status: SubagentStatus }) {
+export function SubagentStatusIcon({ status }: { status: SubagentStatus }) {
   if (status === 'running') return <LoadingOutlined spin />
   if (status === 'completed') return <CheckCircleFilled />
   if (status === 'failed') return <CloseCircleFilled />
@@ -262,6 +263,7 @@ function RunSteps({
   steps,
   streaming,
   status,
+  conversationId,
   subagents,
   onOpenLink,
   baseDirectory,
@@ -270,6 +272,7 @@ function RunSteps({
   steps: NonNullable<ChatMessage['steps']>
   streaming: boolean
   status: ChatMessage['status']
+  conversationId: string
   subagents?: Conversation[]
   onOpenLink: (href: string) => void
   baseDirectory?: string
@@ -291,7 +294,7 @@ function RunSteps({
   const endedAt = streaming ? now : Math.max(...steps.map((step) => new Date(step.completedAt || step.startedAt).getTime()))
   const editedFiles = new Set(steps.filter((step) => step.kind === 'edit' && step.status === 'completed').map((step) => step.detail || step.id)).size
   const current = [...steps].reverse().find((step) => step.status === 'running')
-  let subagentOrder = 0
+  const tones = subagentToneAssignments(directSubagents(subagents ?? [], conversationId))
   return (
     <div className={`run-steps ${streaming ? 'is-running' : ''}`}>
       <button className="run-steps-header" type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
@@ -305,7 +308,7 @@ function RunSteps({
             if (entry.type === 'group') return <ToolStepGroup key={entry.id} steps={entry.steps} />
             const step = entry.step
             if (step.kind === 'subagent') {
-              const tone = subagentOrder++ % 8
+              const tone = tones.get(step.subagentConversationId || '') ?? subagentTone(step.subagentConversationId || step.id)
               return (
                 <SubagentStep
                   key={step.id}
@@ -505,7 +508,7 @@ export function MessageView({
       <div className="assistant-body">
         <div className="assistant-name">{agentName || 'Astra'}</div>
         {message.steps && message.steps.length > 0 ? (
-          <RunSteps steps={message.steps} streaming={message.status === 'streaming'} status={message.status} subagents={subagents} onOpenLink={onOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
+          <RunSteps steps={message.steps} streaming={message.status === 'streaming'} status={message.status} conversationId={conversationId} subagents={subagents} onOpenLink={onOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
         ) : message.tools.length > 0 && (
           <ToolList tools={message.tools} streaming={message.status === 'streaming'} />
         )}
