@@ -85,6 +85,7 @@ const api: DesktopApi = {
   startSideTask: (id) => ipcRenderer.invoke('astra:startSideTask', id),
   compactConversation: (id) => ipcRenderer.invoke('astra:compactConversation', id),
   createTaskCheckpoint: (conversationId, label) => ipcRenderer.invoke('astra:createTaskCheckpoint', conversationId, label),
+  repairTaskCheckpoints: (conversationId) => ipcRenderer.invoke('astra:repairTaskCheckpoints', conversationId),
   resumeTaskCheckpoint: (conversationId, checkpointId, options) => ipcRenderer.invoke('astra:resumeTaskCheckpoint', conversationId, checkpointId, options),
   branchFromTaskCheckpoint: (conversationId, checkpointId) => ipcRenderer.invoke('astra:branchFromTaskCheckpoint', conversationId, checkpointId),
   branchFromMessage: (conversationId, messageId) => ipcRenderer.invoke('astra:branchFromMessage', conversationId, messageId),

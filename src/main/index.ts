@@ -72,7 +72,7 @@ import { interruptRecoveredConversationRuntime, planCollaborationRecovery } from
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
 import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from './change-set'
-import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, saveTaskCheckpointMessage } from './task-checkpoints'
+import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, repairTaskCheckpointAnchors, saveTaskCheckpointMessage } from './task-checkpoints'
 import { launchAstraWorkContinue, launchAstraWorkStart, showAstraWork } from './work'
 import { bindConversationThread, markQuietTurns, respondToApproval, resolveTurnExecutionContext, scheduledTaskExecution, TurnNotifications, type TurnExecutionContext } from './turn-execution'
 import { ScheduledTaskService } from './scheduled-task-service'
@@ -201,6 +201,7 @@ const workProcesses = new Map<string, ChildProcessWithoutNullStreams>()
 const startingTurnBaselines = new Map<string, WorkspaceTreeSnapshot>()
 const interruptedTurns = new Set<string>()
 const startingTurns = new Set<string>()
+const repairingCheckpoints = new Set<string>()
 const conversationPersistence = new ConversationPersistence(store, isConversationBusy, indexConversationForSearch)
 const queuedTurnDrains = new Set<string>()
 const pendingConversationTitles = new Map<string, { messageId: string; text: string; fallbackTitle: string }>()
@@ -413,7 +414,7 @@ function runningConversationIds(): string[] {
 }
 
 function isConversationBusy(id: string): boolean {
-  return activeTurns.has(id) || startingTurns.has(id) || releasingCollaborationWorktrees.has(id)
+  return activeTurns.has(id) || startingTurns.has(id) || releasingCollaborationWorktrees.has(id) || repairingCheckpoints.has(id)
 }
 
 function runningTaskCount(): number {
@@ -605,7 +606,7 @@ async function requireRuntimeAuth(expectedRevision = authRevision): Promise<Auth
 }
 
 function authTasksRunning(): boolean {
-  return Boolean(runningTaskCount() || turnSettlements.size || pausingForQuit || conversationCreations.size
+  return Boolean(runningTaskCount() || turnSettlements.size || repairingCheckpoints.size || pausingForQuit || conversationCreations.size
     || queuedTurnDrains.size || pendingCollaborationDispatches.size || workProcesses.size || workOperations.size
     || conversationTitleGenerations.size || pendingNativeThreads || store.getCurrent().scheduledRuns.some((run) => !TERMINAL_SCHEDULED_STATUSES.has(run.status)))
 }
@@ -3541,6 +3542,50 @@ async function createManualTaskCheckpoint(conversationId: string, label?: string
   return checkpoint
 }
 
+async function performTaskCheckpointRepair(conversationId: string) {
+  const revision = authRevision
+  await requireRuntimeAuth(revision)
+  await conversationPersistence.hydrate()
+  const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId && visibleConversation(item))
+  if (revision !== authRevision || authChange || !conversation) throw new Error('当前对话不存在。')
+  if (isConversationBusy(conversationId)) throw new Error('请先停止当前任务，再修复检查点。')
+  if (conversation.snapshotReadError) throw new Error(conversation.snapshotReadError)
+  const queuedBeforeRepair = new Set(conversation.messages.filter((message) => message.status === 'queued').map((message) => message.id))
+  const originalMessages = [...conversation.messages]
+  repairingCheckpoints.add(conversationId)
+  try {
+    const repaired = structuredClone(conversation)
+    const result = await repairTaskCheckpointAnchors(repaired, repaired.runtimeId || repaired.id)
+    if (!result.repairedCount) return result
+    if (revision !== authRevision || !visibleConversation(conversation)
+      || !store.getCurrent().conversations.includes(conversation)) throw new Error('当前对话不存在。')
+    if (conversation.messages.length !== originalMessages.length
+      || conversation.messages.some((message, index) => message !== originalMessages[index])) {
+      throw new Error('对话内容已变更，请刷新后重试。')
+    }
+    conversation.messages = repaired.messages
+    conversation.checkpoints = repaired.checkpoints
+    await persistCheckpointState(conversation)
+    return result
+  } finally {
+    repairingCheckpoints.delete(conversationId)
+    if (conversation.messages.some((message) => message.status === 'queued' && !queuedBeforeRepair.has(message.id))) {
+      void drainQueuedMessages(conversationId).catch(console.error)
+    }
+  }
+}
+
+const taskCheckpointRepairs = new Map<string, ReturnType<typeof performTaskCheckpointRepair>>()
+
+function repairTaskCheckpoints(conversationId: string): ReturnType<typeof performTaskCheckpointRepair> {
+  const pending = taskCheckpointRepairs.get(conversationId)
+  if (pending) return pending
+  const operation = performTaskCheckpointRepair(conversationId)
+    .finally(() => { taskCheckpointRepairs.delete(conversationId) })
+  taskCheckpointRepairs.set(conversationId, operation)
+  return operation
+}
+
 async function branchFromTaskCheckpoint(conversationId: string, checkpointId: string): Promise<Conversation> {
   await conversationPersistence.hydrate()
   const data = await store.load()
@@ -4262,6 +4307,7 @@ function desktopCommands(): DesktopCommands {
     startSideTask,
     compactConversation,
     createTaskCheckpoint: (conversationId, label) => createManualTaskCheckpoint(String(conversationId), label),
+    repairTaskCheckpoints: (conversationId) => repairTaskCheckpoints(String(conversationId)),
     resumeTaskCheckpoint: (conversationId, checkpointId, options) => resumeTaskCheckpoint(String(conversationId), String(checkpointId), options),
     branchFromTaskCheckpoint: (conversationId, checkpointId) => branchFromTaskCheckpoint(String(conversationId), String(checkpointId)),
     branchFromMessage,

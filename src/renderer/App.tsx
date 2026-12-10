@@ -1615,6 +1615,24 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       .finally(() => setCheckpointBusy(false))
   }, [checkpointBusy, conversation, execute, running])
 
+  const repairCheckpoints = useCallback(() => {
+    if (!conversation || running || checkpointBusy) return
+    const conversationId = conversation.id
+    setCheckpointBusy(true)
+    void execute(async () => {
+      const result = await window.astraDesktop.repairTaskCheckpoints(conversationId)
+      if (result.repairedCount > 0 && result.remainingCount === 0) {
+        message.success(ui`已修复 ${result.repairedCount} 个检查点`)
+      } else if (result.repairedCount > 0) {
+        message.warning(ui`已修复 ${result.repairedCount} 个检查点，仍有 ${result.remainingCount} 个暂不可用`)
+      } else if (result.remainingCount === 0) {
+        message.success(ui("检查点已可用"))
+      } else {
+        message.info(ui`仍有 ${result.remainingCount} 个检查点无法自动修复，请按提示手动恢复`)
+      }
+    }).finally(() => setCheckpointBusy(false))
+  }, [checkpointBusy, conversation, execute, message, running])
+
   const resumeCheckpoint = useCallback((checkpoint: TaskCheckpoint) => {
     if (!conversation || running || checkpointBusy) return
     const conversationId = conversation.id
@@ -2560,7 +2578,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             description={productText(conversation.snapshotReadError)} action={<Button onClick={() => void refresh()}>{ui("重试读取")}</Button>} />
         )}
         {missingCheckpoint && !conversation?.snapshotReadError && (
-          <Alert className="readonly-alert" type="warning" showIcon title={ui("部分检查点暂不可用")} description={productText(missingCheckpoint.unavailableReason)} />
+          <Alert
+            className="readonly-alert"
+            type="warning"
+            showIcon
+            title={ui("部分检查点暂不可用")}
+            description={productText(missingCheckpoint.unavailableReason)}
+            action={<Button loading={checkpointBusy} disabled={running} onClick={repairCheckpoints}>{ui("自动修复")}</Button>}
+          />
         )}
         {codexHistoryOnly && (
           <Alert className="readonly-alert" type="info" showIcon title={ui("Codex 历史可查看，工作目录不可用")}
