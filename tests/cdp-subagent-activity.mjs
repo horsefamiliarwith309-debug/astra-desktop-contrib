@@ -189,7 +189,7 @@ try {
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36 })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36 })
   await waitFor(() => evaluate('Boolean(document.querySelector(".subagent-detail-panel"))'), 'Enter opens details')
-  await evaluate('document.querySelector(".subagent-detail-header button").focus()')
+  await waitFor(() => evaluate('document.activeElement === document.querySelector(".subagent-detail-header button")'), 'keyboard focus enters details')
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
   await waitFor(() => evaluate('!document.querySelector(".subagent-detail-panel")'), 'Escape closes details')

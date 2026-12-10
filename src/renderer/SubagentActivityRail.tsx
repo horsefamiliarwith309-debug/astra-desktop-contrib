@@ -1,5 +1,5 @@
 import { productText, ui } from '@shared/ui-language'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Avatar, Button, Tooltip } from 'antd'
 import { CloseOutlined, RobotOutlined } from '@ant-design/icons'
 import type { Conversation, SubagentStatus } from '@shared/types'
@@ -31,6 +31,7 @@ export function SubagentActivityRail({
   const tones = useMemo(() => subagentToneAssignments(items), [items])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const buttonRefs = useRef(new Map<string, HTMLButtonElement>())
+  const closeRef = useRef<HTMLButtonElement>(null)
   const selected = items.find((item) => item.id === selectedId)
   const toneFor = (conversationId: string) => tones.get(conversationId) ?? subagentTone(conversationId)
 
@@ -46,6 +47,11 @@ export function SubagentActivityRail({
     setSelectedId(null)
     if (previousId) window.requestAnimationFrame(() => buttonRefs.current.get(previousId)?.focus())
   }
+  const closeOnEscape = (event: KeyboardEvent) => {
+    if (!selected || event.key !== 'Escape') return
+    event.stopPropagation()
+    closeDetails()
+  }
 
   return (
     <>
@@ -57,12 +63,7 @@ export function SubagentActivityRail({
           <aside
             className={`subagent-detail-panel subagent-tone-${toneFor(selected.id)}`}
             aria-label={name}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.stopPropagation()
-                closeDetails()
-              }
-            }}
+            onKeyDown={closeOnEscape}
           >
             <div className="subagent-detail-header">
               <Avatar className="subagent-rail-avatar" size={32} icon={<RobotOutlined />} aria-hidden="true" />
@@ -75,6 +76,7 @@ export function SubagentActivityRail({
               </div>
               <Tooltip title={ui("收起")}>
                 <Button
+                  ref={closeRef}
                   type="text"
                   size="small"
                   icon={<CloseOutlined />}
@@ -95,14 +97,14 @@ export function SubagentActivityRail({
           </aside>
         )
       })()}
-      <nav className="subagent-activity-rail" aria-label={ui("子智能体")}>
+      <nav className="subagent-activity-rail" aria-label={ui("子智能体")} onKeyDown={closeOnEscape}>
         {items.map((item) => {
           const metadata = item.subagent
           const name = metadata?.name.trim() || item.title.trim() || ui("子智能体")
           const status = metadata?.status
           const expanded = selectedId === item.id
           return (
-            <Tooltip key={item.id} placement="left" title={`${name} · ${status ? statusLabel(status) : ui("暂无可显示的工作记录")}`}>
+            <Tooltip key={item.id} placement="left" trigger={['hover', 'focus']} title={`${name} · ${status ? statusLabel(status) : ui("暂无可显示的工作记录")}`}>
               <button
                 ref={(element) => {
                   if (element) buttonRefs.current.set(item.id, element)
@@ -111,10 +113,13 @@ export function SubagentActivityRail({
                 id={`subagent-rail-button-${item.id}`}
                 className={`subagent-rail-button subagent-tone-${toneFor(item.id)}${expanded ? ' is-active' : ''}`}
                 type="button"
-                aria-label={ui`${expanded ? ui("收起") : ui("展开")}子智能体：${name}`}
+                aria-label={`${ui`${expanded ? ui("收起") : ui("展开")}子智能体：${name}`}${status ? ` · ${statusLabel(status)}` : ''}`}
                 aria-expanded={expanded}
                 aria-controls={expanded ? `subagent-rail-content-${item.id}` : undefined}
-                onClick={() => setSelectedId((current) => current === item.id ? null : item.id)}
+                onClick={(event) => {
+                  setSelectedId(expanded ? null : item.id)
+                  if (!expanded && event.detail === 0) window.requestAnimationFrame(() => closeRef.current?.focus())
+                }}
               >
                 <Avatar className="subagent-rail-avatar" size={32} icon={<RobotOutlined />} aria-hidden="true" />
                 {status && (
