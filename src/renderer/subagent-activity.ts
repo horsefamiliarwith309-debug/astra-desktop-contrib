@@ -19,3 +19,23 @@ export function subagentTone(conversationId: string): number {
   }
   return hash % SUBAGENT_TONE_COUNT
 }
+
+export function subagentToneAssignments(subagents: Conversation[]): Map<string, number> {
+  const assignments = new Map<string, number>()
+  const usedTones = new Set<number>()
+  for (const subagent of subagents) {
+    if (assignments.has(subagent.id)) continue
+    const preferredTone = subagentTone(subagent.id)
+    let tone = preferredTone
+    for (let offset = 0; offset < SUBAGENT_TONE_COUNT; offset += 1) {
+      const candidate = (preferredTone + offset) % SUBAGENT_TONE_COUNT
+      if (!usedTones.has(candidate)) {
+        tone = candidate
+        break
+      }
+    }
+    assignments.set(subagent.id, tone)
+    usedTones.add(tone)
+  }
+  return assignments
+}

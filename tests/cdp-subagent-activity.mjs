@@ -43,9 +43,9 @@ const agents = [
     createdAt: '2026-12-10T01:00:00.000Z',
     subagent: { name: '资料研究 Research', description: '持续展示运行中的工作进展', status: 'running', stepId: 'step-a' },
   }),
-  conversation('agent-b', '代码审阅 Reviewer', [
-    message('agent-b-user', 'user', 'REVIEW_TASK'),
-    message('agent-b-answer', 'assistant', 'REVIEW_RESULT'),
+  conversation('agent-i', '代码审阅 Reviewer', [
+    message('agent-i-user', 'user', 'REVIEW_TASK'),
+    message('agent-i-answer', 'assistant', 'REVIEW_RESULT'),
   ], {
     parentId: parent.id,
     createdAt: '2026-12-10T02:00:00.000Z',
@@ -173,7 +173,7 @@ try {
   assert.equal(await evaluate('document.querySelector(".header-title h1").textContent'), parent.title)
   results.runningProgressAndDraftPreserved = true
 
-  await clickAgent('agent-b')
+  await clickAgent('agent-i')
   assert((await detailText()).includes('REVIEW_RESULT'))
   assert(!(await detailText()).includes('SEARCH_PROGRESS'))
   assert.equal(await evaluate('document.querySelectorAll(".subagent-rail-button.is-active").length'), 1)
@@ -185,7 +185,7 @@ try {
 
   await evaluate(`${agentButton('agent-c')}.click()`)
   await waitFor(() => evaluate('!document.querySelector(".subagent-detail-panel")'), 'same avatar collapses details')
-  await evaluate(`${agentButton('agent-b')}.focus()`)
+  await evaluate(`${agentButton('agent-i')}.focus()`)
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', text: '\r', unmodifiedText: '\r', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36 })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36 })
   await waitFor(() => evaluate('Boolean(document.querySelector(".subagent-detail-panel"))'), 'Enter opens details')
@@ -193,7 +193,7 @@ try {
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
   await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
   await waitFor(() => evaluate('!document.querySelector(".subagent-detail-panel")'), 'Escape closes details')
-  await waitFor(() => evaluate('document.activeElement.id === "subagent-rail-button-agent-b"'), 'focus returns to avatar')
+  await waitFor(() => evaluate('document.activeElement.id === "subagent-rail-button-agent-i"'), 'focus returns to avatar')
   assert.equal(await evaluate('document.querySelector(".composer textarea").value'), draft)
   results.collapseKeyboardAndFocusReturn = true
 
@@ -203,7 +203,7 @@ try {
   await waitFor(() => evaluate('Boolean(document.querySelector(".subagent-detail-panel"))'), 'Space opens details')
   await evaluate(`${agentButton('agent-a')}.click()`)
   await waitFor(() => evaluate('!document.querySelector(".subagent-detail-panel")'), 'Space selection collapses')
-  await clickAgent('agent-b')
+  await clickAgent('agent-i')
   await screenshot('subagent-activity-1440', 1440, 900)
   await screenshot('subagent-activity-390', 390, 844)
   results.keyboardSpaceAndResponsiveScreenshots = true

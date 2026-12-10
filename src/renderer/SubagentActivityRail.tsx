@@ -4,7 +4,7 @@ import { Avatar, Button, Tooltip } from 'antd'
 import { CloseOutlined, RobotOutlined } from '@ant-design/icons'
 import type { Conversation, SubagentStatus } from '@shared/types'
 import { SubagentActivityMessages, SubagentStatusIcon } from './ChatContent'
-import { directSubagents, subagentTone } from './subagent-activity'
+import { directSubagents, subagentTone, subagentToneAssignments } from './subagent-activity'
 import type { LinkAction, LinkActionContext } from './links'
 
 function statusLabel(status: SubagentStatus): string {
@@ -28,9 +28,11 @@ export function SubagentActivityRail({
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
 }) {
   const items = useMemo(() => directSubagents(subagents, parentConversationId), [subagents, parentConversationId])
+  const tones = useMemo(() => subagentToneAssignments(items), [items])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const buttonRefs = useRef(new Map<string, HTMLButtonElement>())
   const selected = items.find((item) => item.id === selectedId)
+  const toneFor = (conversationId: string) => tones.get(conversationId) ?? subagentTone(conversationId)
 
   useEffect(() => setSelectedId(null), [parentConversationId])
   useEffect(() => {
@@ -53,7 +55,7 @@ export function SubagentActivityRail({
         const status = metadata?.status
         return (
           <aside
-            className={`subagent-detail-panel subagent-tone-${subagentTone(selected.id)}`}
+            className={`subagent-detail-panel subagent-tone-${toneFor(selected.id)}`}
             aria-label={name}
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
@@ -107,7 +109,7 @@ export function SubagentActivityRail({
                   else buttonRefs.current.delete(item.id)
                 }}
                 id={`subagent-rail-button-${item.id}`}
-                className={`subagent-rail-button subagent-tone-${subagentTone(item.id)}${expanded ? ' is-active' : ''}`}
+                className={`subagent-rail-button subagent-tone-${toneFor(item.id)}${expanded ? ' is-active' : ''}`}
                 type="button"
                 aria-label={ui`${expanded ? ui("收起") : ui("展开")}子智能体：${name}`}
                 aria-expanded={expanded}

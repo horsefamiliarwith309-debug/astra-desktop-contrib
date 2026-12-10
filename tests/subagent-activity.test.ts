@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Conversation } from '@shared/types'
-import { directSubagents, SUBAGENT_TONE_COUNT, subagentTone } from '../src/renderer/subagent-activity'
+import { directSubagents, SUBAGENT_TONE_COUNT, subagentTone, subagentToneAssignments } from '../src/renderer/subagent-activity'
 
 function subagent(id: string, parentId: string | undefined, createdAt: string): Conversation {
   return {
@@ -66,5 +66,22 @@ describe('subagentTone', () => {
       expect(subagentTone(id)).toBeGreaterThanOrEqual(0)
       expect(subagentTone(id)).toBeLessThan(SUBAGENT_TONE_COUNT)
     }
+  })
+})
+
+describe('subagentToneAssignments', () => {
+  it('resolves reachable hash collisions and keeps existing assignments stable when a later agent arrives', () => {
+    const first = subagent('agent-a', 'main', '2026-12-10T01:00:00.000Z')
+    const colliding = subagent('agent-i', 'main', '2026-12-10T02:00:00.000Z')
+    const later = subagent('agent-b', 'main', '2026-12-10T03:00:00.000Z')
+    expect(subagentTone(first.id)).toBe(subagentTone(colliding.id))
+
+    const initial = subagentToneAssignments([first, colliding])
+    expect(initial.get(first.id)).not.toBe(initial.get(colliding.id))
+
+    const extended = subagentToneAssignments([first, colliding, later])
+    expect(extended.get(first.id)).toBe(initial.get(first.id))
+    expect(extended.get(colliding.id)).toBe(initial.get(colliding.id))
+    expect(new Set(extended.values()).size).toBe(3)
   })
 })
