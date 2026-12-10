@@ -408,6 +408,11 @@ export type TaskCheckpointResumeOptions = {
   restoreFiles?: boolean
 }
 
+export type TaskCheckpointRepairResult = {
+  repairedCount: number
+  remainingCount: number
+}
+
 export type WorkStatus = 'running' | 'waiting' | 'paused' | 'ready_for_review' | 'completed' | 'failed' | 'blocked' | 'unknown'
 export type WorkActivity = 'working' | 'waiting' | 'paused' | 'idle' | 'unknown'
 export type WorkTaskStatus = 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'blocked' | 'cancelled' | 'unknown'
@@ -1116,6 +1121,7 @@ export type DesktopApi = {
   startSideTask(id: string): Promise<Conversation>
   compactConversation(id: string): Promise<void>
   createTaskCheckpoint(conversationId: string, label?: string): Promise<TaskCheckpoint>
+  repairTaskCheckpoints(conversationId: string): Promise<TaskCheckpointRepairResult>
   resumeTaskCheckpoint(conversationId: string, checkpointId: string, options?: TaskCheckpointResumeOptions): Promise<Conversation>
   branchFromTaskCheckpoint(conversationId: string, checkpointId: string): Promise<Conversation>
   branchFromMessage(conversationId: string, messageId: string): Promise<Conversation>

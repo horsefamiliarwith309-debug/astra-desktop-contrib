@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { app } from 'electron'
-import type { ChatMessage, Conversation, TaskCheckpoint } from '@shared/types'
+import type { ChatMessage, Conversation, TaskCheckpoint, TaskCheckpointRepairResult } from '@shared/types'
 
 export const MAX_TASK_CHECKPOINTS = 80
 
@@ -94,6 +94,24 @@ export function markMissingCheckpointAnchors(conversation: Conversation): void {
   for (const checkpoint of conversation.checkpoints || []) {
     if (!ids.has(checkpoint.messageId)) checkpoint.unavailableReason ||= missingCheckpointAnchor
     else if (checkpoint.unavailableReason === missingCheckpointAnchor) delete checkpoint.unavailableReason
+  }
+}
+
+function missingCheckpointAnchorIds(conversation: Conversation): Set<string> {
+  const messageIds = new Set(conversation.messages.map((message) => message.id))
+  return new Set((conversation.checkpoints || [])
+    .filter((checkpoint) => checkpoint.unavailableReason && !messageIds.has(checkpoint.messageId))
+    .map((checkpoint) => checkpoint.id))
+}
+
+export async function repairTaskCheckpointAnchors(conversation: Conversation, runtimeId: string): Promise<TaskCheckpointRepairResult> {
+  const before = missingCheckpointAnchorIds(conversation)
+  await restoreCheckpointMessageIds(conversation, runtimeId)
+  markMissingCheckpointAnchors(conversation)
+  const remaining = missingCheckpointAnchorIds(conversation)
+  return {
+    repairedCount: [...before].filter((id) => !remaining.has(id)).length,
+    remainingCount: remaining.size,
   }
 }
 

@@ -72,7 +72,7 @@ import { interruptRecoveredConversationRuntime, planCollaborationRecovery } from
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
 import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from './change-set'
-import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, saveTaskCheckpointMessage } from './task-checkpoints'
+import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, repairTaskCheckpointAnchors, saveTaskCheckpointMessage } from './task-checkpoints'
 import { launchAstraWorkContinue, launchAstraWorkStart, showAstraWork } from './work'
 import { bindConversationThread, markQuietTurns, respondToApproval, resolveTurnExecutionContext, scheduledTaskExecution, TurnNotifications, type TurnExecutionContext } from './turn-execution'
 import { ScheduledTaskService } from './scheduled-task-service'
@@ -3536,6 +3536,38 @@ async function createManualTaskCheckpoint(conversationId: string, label?: string
   return checkpoint
 }
 
+async function performTaskCheckpointRepair(conversationId: string) {
+  await conversationPersistence.hydrate()
+  let conversation = (await store.load()).conversations.find((item) => item.id === conversationId)
+  if (!conversation) throw new Error('当前对话不存在。')
+  if (isConversationBusy(conversationId)) throw new Error('请先停止当前任务，再修复检查点。')
+  const messages = conversation.messages
+  const hasMissingCheckpoint = conversation.checkpoints?.some((checkpoint) => (
+    checkpoint.unavailableReason && !messages.some((message) => message.id === checkpoint.messageId)
+  ))
+  if (!hasMissingCheckpoint) return { repairedCount: 0, remainingCount: 0 }
+
+  conversationPersistence.forget(conversationId)
+  await conversationPersistence.hydrate()
+  conversation = (await store.load()).conversations.find((item) => item.id === conversationId)
+  if (!conversation) throw new Error('当前对话不存在。')
+  if (isConversationBusy(conversationId)) throw new Error('请先停止当前任务，再修复检查点。')
+  const result = await repairTaskCheckpointAnchors(conversation, conversation.runtimeId || conversation.id)
+  await persistCheckpointState(conversation)
+  return result
+}
+
+const taskCheckpointRepairs = new Map<string, ReturnType<typeof performTaskCheckpointRepair>>()
+
+function repairTaskCheckpoints(conversationId: string): ReturnType<typeof performTaskCheckpointRepair> {
+  const pending = taskCheckpointRepairs.get(conversationId)
+  if (pending) return pending
+  const operation = performTaskCheckpointRepair(conversationId)
+    .finally(() => { taskCheckpointRepairs.delete(conversationId) })
+  taskCheckpointRepairs.set(conversationId, operation)
+  return operation
+}
+
 async function branchFromTaskCheckpoint(conversationId: string, checkpointId: string): Promise<Conversation> {
   await conversationPersistence.hydrate()
   const data = await store.load()
@@ -4257,6 +4289,7 @@ function desktopCommands(): DesktopCommands {
     startSideTask,
     compactConversation,
     createTaskCheckpoint: (conversationId, label) => createManualTaskCheckpoint(String(conversationId), label),
+    repairTaskCheckpoints: (conversationId) => repairTaskCheckpoints(String(conversationId)),
     resumeTaskCheckpoint: (conversationId, checkpointId, options) => resumeTaskCheckpoint(String(conversationId), String(checkpointId), options),
     branchFromTaskCheckpoint: (conversationId, checkpointId) => branchFromTaskCheckpoint(String(conversationId), String(checkpointId)),
     branchFromMessage,
