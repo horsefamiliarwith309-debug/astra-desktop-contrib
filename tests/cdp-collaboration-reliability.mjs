@@ -389,10 +389,15 @@ async function verifyScheduling() {
   assert.equal(created.enabled, false)
   assert.equal(created.permissionMode, 'prompt')
   assert.equal(created.schedule.everyMinutes, 30)
-  const autoCreated = await issueCommand(['create', JSON.stringify({
+  const autoCreateCommand = ['create', JSON.stringify({
     name: 'Fixture auto schedule', prompt: 'Check with explicit full access', enabled: false,
     permissionMode: 'auto', schedule: { kind: 'daily', time: '09:00' },
-  })])
+  })]
+  const denied = await issueCommand(autoCreateCommand)
+  assert.match(denied.error, /手动开启自动审批/)
+  assert.equal((await snapshot()).scheduledTasks.length, 1)
+  await evaluate('window.astraDesktop.updateSettings({permissionMode: "auto"})')
+  const autoCreated = await issueCommand(autoCreateCommand)
   assert.equal(autoCreated.permissionMode, 'auto')
   const listed = await issueCommand(['list'])
   assert.equal(listed.find((task) => task.id === created.taskId).permissionMode, 'prompt')
@@ -405,6 +410,8 @@ async function verifyScheduling() {
   const onDisk = async () => JSON.parse(await readFile(saved, 'utf8')).scheduledTasks.find((task) => task.id === updated.taskId)
   assert.equal((await onDisk()).nextRunAt, updated.nextRunAt)
   assert.equal((await onDisk()).permissionMode, 'auto')
+  await evaluate('window.astraDesktop.updateSettings({permissionMode: "prompt"})')
+  assert.match((await issueCommand(['update', autoCreated.taskId, '{"enabled":true}'])).error, /手动开启自动审批/)
   await stop()
   await launch()
   await waitFor(`window.astraDesktop.getSnapshot().then((value) => value.scheduledTasks.some((task) => task.id === ${JSON.stringify(updated.taskId)}

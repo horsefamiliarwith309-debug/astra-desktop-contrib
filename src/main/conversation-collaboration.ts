@@ -37,7 +37,7 @@ export function collaborationInstructions(): string {
     '查询：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule list',
     '新建：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule create \'{"name":"每小时检查","prompt":"检查并汇报","schedule":{"kind":"interval","everyMinutes":60}}\'',
     '更新（先查询 ID）：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule update <taskId> \'{"enabled":true,"schedule":{"kind":"interval","everyMinutes":60}}\'',
-    '权限（仅在用户明确要求时修改）：新建或更新可指定 {"permissionMode":"auto"}（完全访问）或 {"permissionMode":"prompt"}（逐次审批），也支持 plan 和 deny；未指定时新建任务默认 prompt。',
+    '权限（仅在用户明确要求时修改）：新建或更新支持 {"permissionMode":"auto"}（自动审批）或 {"permissionMode":"prompt"}（逐次审批），也支持 plan 和 deny。新建默认 prompt。设置 auto、重新启用或修改现有 auto 任务的内容或排程，需要用户先为当前对话手动开启自动审批或完全访问。服务端审批规则仍然适用。',
     '也支持每天 {"kind":"daily","time":"09:00"} 和每周 {"kind":"weekly","dayOfWeek":1,"time":"09:00"}（周日为 0）。新任务默认启用，间隔任务可指定带时区的 anchorAt。只在成功返回后报告设置结果，说明 taskId、启用状态和 nextRunAt。超时后先查询，确认未提交再重试。',
     '</conversation_collaboration>',
   ].join('\n')
