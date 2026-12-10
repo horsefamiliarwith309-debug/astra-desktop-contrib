@@ -36,9 +36,16 @@ export async function respondToApproval(
   approvalId: string,
   decision: 'allow_once' | 'always' | 'deny',
   afterAccepted?: () => Promise<void>,
-): Promise<void> {
-  await process.request('approval/respond', { approvalId, decision })
+): Promise<'accepted' | 'closed'> {
+  try {
+    await process.request('approval/respond', { approvalId, decision })
+  } catch (error) {
+    const cause = error instanceof Error ? error.cause as { data?: { code?: unknown } } | undefined : undefined
+    if (cause?.data?.code === 'approval_closed') return 'closed'
+    throw error
+  }
   await afterAccepted?.()
+  return 'accepted'
 }
 
 export function resolveTurnExecutionContext(

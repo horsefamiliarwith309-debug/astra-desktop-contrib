@@ -62,6 +62,14 @@ describe('approval response ordering', () => {
     await respondToApproval(process, 'approval-1', 'allow_once', afterAccepted)
     expect(afterAccepted).toHaveBeenCalledOnce()
   })
+
+  it('recognizes a closed approval without recording an approval decision', async () => {
+    const closed = new Error('approval is no longer pending', { cause: { data: { code: 'approval_closed' } } })
+    const process = { request: vi.fn().mockRejectedValue(closed) }
+    const afterAccepted = vi.fn()
+    await expect(respondToApproval(process, 'approval-1', 'allow_once', afterAccepted)).resolves.toBe('closed')
+    expect(afterAccepted).not.toHaveBeenCalled()
+  })
 })
 
 describe('bindConversationThread', () => {
