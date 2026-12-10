@@ -34,6 +34,7 @@ import { formatFileSize } from '@shared/files'
 import type { LinkAction, LinkActionContext } from './links'
 import { groupConsecutiveToolSteps } from './run-step-groups'
 import { guidanceStatusLabel } from './interjection-feedback'
+import { subagentTone } from './subagent-activity'
 
 export function MessageReferences({ references }: { references: ChatMessage['conversationReferences'] }) {
   if (!references?.length) return null
@@ -119,7 +120,7 @@ function StepIcon({ step }: { step: RunStep }) {
   return <span className="run-step-kind">{icons[step.kind]}</span>
 }
 
-function SubagentActivityMessages({
+export function SubagentActivityMessages({
   subagent,
   onOpenLink,
   baseDirectory,
@@ -194,7 +195,7 @@ function SubagentActivityMessages({
   )
 }
 
-function SubagentStatusIcon({ status }: { status: SubagentStatus }) {
+export function SubagentStatusIcon({ status }: { status: SubagentStatus }) {
   if (status === 'running') return <LoadingOutlined spin />
   if (status === 'completed') return <CheckCircleFilled />
   if (status === 'failed') return <CloseCircleFilled />
@@ -291,7 +292,6 @@ function RunSteps({
   const endedAt = streaming ? now : Math.max(...steps.map((step) => new Date(step.completedAt || step.startedAt).getTime()))
   const editedFiles = new Set(steps.filter((step) => step.kind === 'edit' && step.status === 'completed').map((step) => step.detail || step.id)).size
   const current = [...steps].reverse().find((step) => step.status === 'running')
-  let subagentOrder = 0
   return (
     <div className={`run-steps ${streaming ? 'is-running' : ''}`}>
       <button className="run-steps-header" type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
@@ -305,7 +305,7 @@ function RunSteps({
             if (entry.type === 'group') return <ToolStepGroup key={entry.id} steps={entry.steps} />
             const step = entry.step
             if (step.kind === 'subagent') {
-              const tone = subagentOrder++ % 8
+              const tone = subagentTone(step.subagentConversationId || step.id)
               return (
                 <SubagentStep
                   key={step.id}
