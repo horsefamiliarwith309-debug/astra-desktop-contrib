@@ -1,18 +1,19 @@
 export interface PendingConversationSelection {
   id: string
   request: number
-  completed: boolean
+  acknowledgedRevision?: number
 }
 
 export function beginPendingConversationSelection(id: string, request: number): PendingConversationSelection {
-  return { id, request, completed: false }
+  return { id, request }
 }
 
 export function completePendingConversationSelection(
   current: PendingConversationSelection | null,
   request: number,
+  revision: number,
 ): PendingConversationSelection | null {
-  return current?.request === request ? { ...current, completed: true } : current
+  return current?.request === request ? { ...current, acknowledgedRevision: revision } : current
 }
 
 export function failPendingConversationSelection(
@@ -24,7 +25,9 @@ export function failPendingConversationSelection(
 
 export function clearAcknowledgedConversationSelection(
   current: PendingConversationSelection | null,
-  activeConversationId: string | null,
+  snapshotRevision: number,
 ): PendingConversationSelection | null {
-  return current?.completed && current.id === activeConversationId ? null : current
+  // A newer navigation may already have superseded the requested conversation.
+  return current?.acknowledgedRevision !== undefined && snapshotRevision >= current.acknowledgedRevision
+    ? null : current
 }

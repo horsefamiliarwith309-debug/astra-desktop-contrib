@@ -340,7 +340,7 @@ function resolveConversationTarget(target: ConversationTarget): Conversation | n
   return conversation
 }
 
-async function snapshot(publish = false): Promise<DesktopSnapshot> {
+async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: number }> {
   const data = await store.load()
   conversationBrowsers?.hideOther(selectedConversationTarget())
   await conversationPersistence.recoverImportedWorkspaces()
@@ -4304,7 +4304,7 @@ function desktopCommands(): DesktopCommands {
       conversation.unread = false
       notificationCenter.markConversationRead(id)
       await store.save()
-      await broadcast()
+      return (await snapshot(true)).revision
     },
     openNotification: (id) => notificationCenter.open(String(id)),
     markAllNotificationsRead: async () => notificationCenter.clear(),

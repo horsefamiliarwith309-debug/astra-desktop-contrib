@@ -12,12 +12,14 @@ const temporary = await mkdtemp('/tmp/astra-chat-performance-')
 const userData = path.join(temporary, 'user-data')
 const localState = path.join(temporary, 'local-state')
 const workspace = path.join(temporary, 'workspace')
+const otherWorkspace = path.join(temporary, 'other-workspace')
 const snapshots = path.join(userData, 'conversations', 'astra')
 const evidence = path.join(repo, 'test-evidence', 'chat-performance')
 await Promise.all([
   mkdir(snapshots, { recursive: true }),
   mkdir(localState, { recursive: true }),
   mkdir(workspace, { recursive: true }),
+  mkdir(otherWorkspace, { recursive: true }),
   mkdir(evidence, { recursive: true }),
 ])
 
@@ -64,7 +66,10 @@ for (const item of [longConversation, targetA, targetB]) {
   await writeFile(item.sourcePath, JSON.stringify({ version: 1, ...item }))
 }
 await writeFile(path.join(userData, 'workspace.json'), JSON.stringify({
-  workspaces: [{ id: 'w', path: workspace, name: 'Performance QA' }],
+  workspaces: [
+    { id: 'w', path: workspace, name: 'Performance QA' },
+    { id: 'w2', path: otherWorkspace, name: 'Empty Workspace' },
+  ],
   conversations: [longConversation, targetA, targetB].map((item) => ({ ...item, messages: [] })),
   subagents: [],
   collaborationTasks: [],
@@ -188,6 +193,7 @@ try {
   await send('Runtime.enable')
   await send('Page.enable')
   await send('Page.bringToFront')
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
   await send('Performance.enable')
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
   try {
@@ -278,10 +284,23 @@ try {
   assert.equal(await activeId(), 'chat-b')
   const rapidFinal = await activeId()
 
+  step = 'workspace-supersedes-selection'
+  await evaluate(`(async () => {
+    document.querySelector('[data-conversation-id="chat-a"] .conversation-select').click();
+    // Queue the workspace activation after the selection IPC starts but before its snapshot.
+    await Promise.resolve();
+    await window.astraDesktop.activateWorkspace('w2');
+  })()`)
+  await waitFor('document.querySelector(".header-subtitle")?.textContent.includes("Empty Workspace")')
+  await waitFor('!document.querySelector(".conversation-selection-loading") && !document.querySelector(".composer-input")?.disabled', 3_000)
+  await screenshot('workspace-after-selection')
+  await evaluate("window.astraDesktop.activateWorkspace('w')")
+  await waitFor('document.querySelector(".header-subtitle")?.textContent.includes("Performance QA")')
+
   step = 'failed-selection'
   const temporaryWrite = path.join(userData, 'workspace.json.tmp')
   await mkdir(temporaryWrite)
-  await clickConversation('长会话性能验收')
+  await clickConversation('切换目标 A')
   await waitFor('document.querySelector(".error-alert")?.textContent.includes("EISDIR")')
   await waitFor('!document.querySelector(".conversation-selection-loading")')
   assert.equal(await evaluate('document.querySelector(".composer-input").disabled'), false)
@@ -303,6 +322,7 @@ try {
     repeatedCurrentSelectionRecovered: true,
     immediateSelectionFeedback: true,
     rapidSelectionFinal: rapidFinal,
+    workspaceSupersessionRecovered: true,
     failedSelectionRecovered: true,
     desktopOverflow: false,
     narrowOverflow: false,

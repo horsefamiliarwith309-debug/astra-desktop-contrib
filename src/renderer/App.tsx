@@ -1010,7 +1010,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
   const [notificationTarget, setNotificationTarget] = useState<NotificationTarget | null>(null)
   const [pendingSelection, setPendingSelection] = useState<PendingConversationSelection | null>(null)
-  const pendingConversationId = pendingSelection?.id ?? null
+  const pendingConversationId = clearAcknowledgedConversationSelection(pendingSelection, snapshot?.revision ?? 0)?.id ?? null
   const [messageWindow, setMessageWindow] = useState<{ conversationId: string; visibleCount: number; messageCount: number } | null>(null)
   const [automation, setAutomation] = useState<AutomationState>({ mode: 'idle', activeApp: '', lastAction: '', error: '' })
   const [automationBusy, setAutomationBusy] = useState(false)
@@ -1121,8 +1121,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     return grouped
   }, [conversation?.checkpoints])
   useEffect(() => {
-    setPendingSelection((current) => clearAcknowledgedConversationSelection(current, conversation?.id ?? null))
-  }, [conversation?.id, pendingSelection])
+    setPendingSelection((current) => clearAcknowledgedConversationSelection(current, snapshot?.revision ?? 0))
+  }, [snapshot?.revision, pendingSelection?.acknowledgedRevision])
   const displayedConversationId = view === 'chat' && !settingsOpen && !workspaceCreatorOpen && !paletteOpen && !navigationOpen
     ? conversation?.id ?? null
     : null
@@ -1142,7 +1142,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setComposerFocusRequest(null)
       return
     }
-    if (navigationOpen || navigationClosingForFocus || conversation?.id !== request.conversationId) return
+    if (pendingConversationId || navigationOpen || navigationClosingForFocus || conversation?.id !== request.conversationId) return
     const frame = window.requestAnimationFrame(() => {
       if (request.navigation !== composerNavigationRef.current) return
       setComposerFocusRequest(null)
@@ -1157,7 +1157,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       }
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [composerFocusRequest, conversation?.id, conversationReadOnly, navigationClosingForFocus, navigationOpen, paletteOpen, settingsOpen, snapshot?.authRevision, view, workspaceCreatorOpen])
+  }, [composerFocusRequest, conversation?.id, conversationReadOnly, navigationClosingForFocus, navigationOpen, paletteOpen, pendingConversationId, settingsOpen, snapshot?.authRevision, view, workspaceCreatorOpen])
   const missingCheckpoint = conversation?.checkpoints?.find((checkpoint) => (
     checkpoint.unavailableReason && !conversation.messages.some((item) => item.id === checkpoint.messageId)
   ))
@@ -1494,8 +1494,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     const select = async () => {
       if (request !== selectionRequestRef.current) return
       try {
-        await window.astraDesktop.selectConversation(id)
-        setPendingSelection((current) => completePendingConversationSelection(current, request))
+        const revision = await window.astraDesktop.selectConversation(id)
+        setPendingSelection((current) => completePendingConversationSelection(current, request, revision))
       } catch (cause) {
         setPendingSelection((current) => failPendingConversationSelection(current, request))
         throw cause
