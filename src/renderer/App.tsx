@@ -1,6 +1,6 @@
 import { ui } from '@shared/ui-language'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type TouchEvent, type WheelEvent } from 'react'
-import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Grid, Input, Listy, Modal, Progress, Select, Skeleton, Tabs, Tag, Tooltip, type MenuProps } from 'antd'
+import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Grid, Image, Input, Listy, Modal, Progress, Select, Skeleton, Tabs, Tag, Tooltip, type MenuProps } from 'antd'
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -2916,7 +2916,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                   const kind = classifyFile(file.name, file.mimeType)?.kind
                   return (
                     <figure key={`${file.name}-${index}`} className={kind === 'image' ? 'is-image' : 'is-file'} title={file.name}>
-                      {kind === 'image' ? <img src={file.dataUrl} alt={file.name} /> : (
+                      {kind === 'image' ? (
+                        <Image rootClassName="attachment-image-preview" src={file.dataUrl} alt={file.name} preview={{ destroyOnClose: true }} />
+                      ) : (
                         <div className="file-preview-copy"><FileTextOutlined /><span>{file.name}</span><small>{formatFileSize(file.size)}</small></div>
                       )}
                       <Button type="text" size="small" danger icon={<CloseOutlined />} aria-label={ui`移除文件 ${file.name}`} onClick={() => setPendingFiles((current) => current.filter((_item, itemIndex) => itemIndex !== index))} />

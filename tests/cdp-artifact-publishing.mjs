@@ -170,6 +170,7 @@ try {
     const logs = existsSync(artifactLog) ? await readFile(artifactLog, 'utf8') : ''
     assert.fail(`Timed out waiting for ${description}\n${output}\n${logs}`)
   }
+  await send('Page.bringToFront')
   const attachments = (id) => evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => {
     const conversation = snapshot.conversations.find((item) => item.id === ${JSON.stringify(id)});
     return conversation?.messages.flatMap((message) => message.attachments || []) || [];
@@ -269,9 +270,67 @@ try {
     const image = preview && preview.querySelector('img');
     return preview && image && image.complete && image.naturalWidth === 64;
   })()`, 'native image preview')
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' })
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
   await waitFor(`!document.querySelector('.ant-image-preview')`, 'preview close')
+
+  const composerImages = [
+    { name: 'composer-a.png', dataUrl: `data:image/png;base64,${pixelsA.toString('base64')}` },
+    { name: 'composer-b.png', dataUrl: `data:image/png;base64,${pixelsB.toString('base64')}` },
+  ]
+  const composerDraft = 'image preview draft'
+  const messageCount = await evaluate(`document.querySelectorAll('[data-message-id]').length`)
+  await evaluate(`(() => {
+    const input = document.querySelector('.composer-input');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, ${JSON.stringify(composerDraft)});
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const data = new DataTransfer();
+    for (const item of ${JSON.stringify(composerImages)}) {
+      const bytes = Uint8Array.from(atob(item.dataUrl.split(',')[1]), (character) => character.charCodeAt(0));
+      data.items.add(new File([bytes], item.name, { type: 'image/png' }));
+    }
+    const fileInput = document.querySelector('.composer input[type=file]');
+    fileInput.files = data.files;
+    fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`)
+  await waitFor(`(() => {
+    const images = [...document.querySelectorAll('.attachment-preview .attachment-image-preview img')];
+    return images.length === 2 && images.every((image) => image.complete && image.naturalWidth === 64);
+  })()`, 'composer image attachments')
+  await evaluate(`document.querySelectorAll('.attachment-preview .attachment-image-preview img')[1].click()`)
+  await waitFor(`(() => {
+    const image = document.querySelector('.ant-image-preview-img');
+    return image && image.src === ${JSON.stringify(composerImages[1].dataUrl)} && image.complete && image.naturalWidth === 64;
+  })()`, 'clicked composer image preview')
+  assert(await evaluate(`document.documentElement.scrollWidth <= 1440`))
+  const composerDesktop = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  await writeFile(path.join(evidence, 'composer-preview-1440.png'), Buffer.from(composerDesktop.data, 'base64'))
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
+  await waitFor(`!document.querySelector('.ant-image-preview')`, 'composer preview close')
+  assert.equal(await evaluate(`document.querySelector('.composer-input').value`), composerDraft)
+  assert.equal(await evaluate(`document.querySelectorAll('.attachment-preview .attachment-image-preview').length`), 2)
+  assert.equal(await evaluate(`document.querySelectorAll('[data-message-id]').length`), messageCount)
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  await evaluate(`document.querySelectorAll('.attachment-preview .attachment-image-preview img')[1].click()`)
+  await waitFor(`document.querySelector('.ant-image-preview-img')?.complete && document.querySelector('.ant-image-preview-img')?.naturalWidth === 64`, 'mobile composer image preview')
+  assert(await evaluate(`document.documentElement.scrollWidth <= 390`))
+  const composerMobile = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  await writeFile(path.join(evidence, 'composer-preview-390.png'), Buffer.from(composerMobile.data, 'base64'))
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
+  await waitFor(`!document.querySelector('.ant-image-preview')`, 'mobile composer preview close')
+  await evaluate(`document.querySelector('.attachment-preview figure:last-child button').click()`)
+  await waitFor(`document.querySelectorAll('.attachment-preview .attachment-image-preview').length === 1`, 'remove second composer image')
+  await evaluate(`document.querySelector('.attachment-preview figure button').click()`)
+  await waitFor(`!document.querySelector('.attachment-preview')`, 'remove remaining composer image')
+  await evaluate(`(() => {
+    const input = document.querySelector('.composer-input');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`)
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
 
   await evaluate(`document.querySelector('.assistant-message button[aria-label^="下载附件"]').click()`)
   await waitFor(async () => {
@@ -313,13 +372,10 @@ try {
   for (const size of [[1440, 900], [390, 844]]) {
     const [width, height] = size
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-    await new Promise((resolve) => setTimeout(resolve, 650))
-    const layout = await evaluate(`(() => {
-      const drawer = document.querySelector('.conversation-artifacts-drawer');
-      const rect = drawer?.getBoundingClientRect();
-      return { x: rect?.x, right: rect?.right, viewport: innerWidth };
-    })()`)
-    assert(layout.x >= -2 && layout.right <= layout.viewport + 2, JSON.stringify(layout))
+    await waitFor(`(() => {
+      const rect = document.querySelector('.conversation-artifacts-drawer')?.getBoundingClientRect();
+      return rect && rect.width > 0 && rect.x >= -2 && rect.right <= innerWidth + 2;
+    })()`, `artifact drawer inside ${width} px viewport after animation`)
     assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
     const screenshot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
     await writeFile(path.join(evidence, `artifacts-${width}.png`), Buffer.from(screenshot.data, 'base64'))
@@ -366,6 +422,8 @@ try {
       'real automation-cli publish through active Astra processes',
       'two conversations receive only their own attachments',
       'real Electron image protocol decode and preview',
+      'composer preview selects the clicked image and preserves draft, attachments and messages',
+      'composer preview works at 1440x900 and 390x844 without root horizontal overflow',
       'PNG, JPEG, WebP and GIF publish and preview with original bytes',
       'assistant reply streams to its own message after publishing',
       'real saveDocumentAs IPC downloads byte-identical PNG',
