@@ -1,6 +1,6 @@
 import { productText, ui } from '@shared/ui-language'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Avatar, Button, Tooltip } from 'antd'
+import { Avatar, Button, Modal, Select, Tooltip } from 'antd'
 import { CloseOutlined, RobotOutlined } from '@ant-design/icons'
 import type { Conversation, SubagentStatus } from '@shared/types'
 import { SubagentActions } from './SubagentActions'
@@ -13,6 +13,10 @@ function statusLabel(status: SubagentStatus): string {
   if (status === 'completed') return ui("已完成")
   if (status === 'failed') return ui("失败")
   return ui("已停止")
+}
+
+function subagentName(conversation: Conversation): string {
+  return conversation.subagent?.name.trim() || conversation.title.trim() || ui("子智能体")
 }
 
 export function SubagentActivityRail({
@@ -39,12 +43,18 @@ export function SubagentActivityRail({
   const items = useMemo(() => directSubagents(subagents, parentConversationId), [subagents, parentConversationId])
   const tones = useMemo(() => subagentToneAssignments(items), [items])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [comparisonId, setComparisonId] = useState<string | null>(null)
   const buttonRefs = useRef(new Map<string, HTMLButtonElement>())
   const closeRef = useRef<HTMLButtonElement>(null)
   const selected = items.find((item) => item.id === selectedId)
+  const comparisonOptions = items.filter((item) => item.id !== selectedId)
+  const comparison = comparisonOptions.find((item) => item.id === comparisonId)
   const toneFor = (conversationId: string) => tones.get(conversationId) ?? subagentTone(conversationId)
 
-  useEffect(() => setSelectedId(null), [parentConversationId])
+  useEffect(() => {
+    setSelectedId(null)
+    setComparisonId(null)
+  }, [parentConversationId])
   useEffect(() => {
     if (selectedId && !items.some((item) => item.id === selectedId)) setSelectedId(null)
   }, [items, selectedId])
@@ -54,6 +64,7 @@ export function SubagentActivityRail({
   const closeDetails = () => {
     const previousId = selectedId
     setSelectedId(null)
+    setComparisonId(null)
     if (previousId) window.requestAnimationFrame(() => buttonRefs.current.get(previousId)?.focus())
   }
   const closeOnEscape = (event: KeyboardEvent) => {
@@ -66,7 +77,7 @@ export function SubagentActivityRail({
     <>
       {selected && (() => {
         const metadata = selected.subagent
-        const name = metadata?.name.trim() || selected.title.trim() || ui("子智能体")
+        const name = subagentName(selected)
         const status = metadata?.status
         const result = metadata?.result?.trim()
           || [...selected.messages].reverse().find((item) => item.role === 'assistant' && item.status !== 'streaming' && item.text.trim())?.text.trim()
@@ -111,6 +122,11 @@ export function SubagentActivityRail({
                 retryTarget={retryTargets?.[selected.id]}
                 onAct={(action) => window.astraDesktop.actOnSubagent(parentConversationId, selected.id, action)} onOpen={onOpenRetry} />
             )}
+            {comparisonOptions.length > 0 && (
+              <div className="subagent-compare-actions">
+                <Button onClick={() => setComparisonId(comparisonOptions[0].id)}>{ui("对照结果")}</Button>
+              </div>
+            )}
             <div className="subagent-inline-content subagent-detail-content" id={`subagent-rail-content-${selected.id}`}>
               <SubagentActivityMessages
                 subagent={selected}
@@ -122,10 +138,62 @@ export function SubagentActivityRail({
           </aside>
         )
       })()}
+      {selected && (
+        <Modal
+          title={ui("对照子智能体结果")}
+          open={Boolean(comparison)}
+          destroyOnHidden
+          onCancel={() => setComparisonId(null)}
+          width={960}
+          footer={<Button className="subagent-compare-close" onClick={() => setComparisonId(null)}>{ui("关闭")}</Button>}
+        >
+          {comparison && (
+            <>
+              <label className="subagent-compare-picker">
+                <span>{ui("对照对象")}</span>
+                <Select
+                  aria-label={ui("对照对象")}
+                  value={comparison.id}
+                  options={comparisonOptions.map((item) => ({ label: subagentName(item), value: item.id }))}
+                  onChange={setComparisonId}
+                />
+              </label>
+              <div className="subagent-compare-grid">
+                {[selected, comparison].map((item) => {
+                  const status = item.subagent?.status
+                  return (
+                    <section className="subagent-compare-column" aria-label={subagentName(item)} key={item.id}>
+                      <div className="subagent-detail-header">
+                        <div className="subagent-detail-heading">
+                          <strong title={subagentName(item)}>{subagentName(item)}</strong>
+                          {status && (
+                            <span className={`subagent-step-state subagent-state-${status}`}>
+                              <SubagentStatusIcon status={status} />{statusLabel(status)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <SubagentActivityMessages
+                        subagent={item}
+                        onOpenLink={(href) => {
+                          setComparisonId(null)
+                          onOpenLink(href)
+                        }}
+                        baseDirectory={baseDirectory}
+                        onLinkAction={onLinkAction}
+                      />
+                    </section>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </Modal>
+      )}
       <nav className="subagent-activity-rail" aria-label={ui("子智能体")} onKeyDown={closeOnEscape}>
         {items.map((item) => {
           const metadata = item.subagent
-          const name = metadata?.name.trim() || item.title.trim() || ui("子智能体")
+          const name = subagentName(item)
           const status = metadata?.status
           const expanded = selectedId === item.id
           return (
@@ -142,6 +210,7 @@ export function SubagentActivityRail({
                 aria-expanded={expanded}
                 aria-controls={expanded ? `subagent-rail-content-${item.id}` : undefined}
                 onClick={(event) => {
+                  setComparisonId(null)
                   setSelectedId(expanded ? null : item.id)
                   if (!expanded && event.detail === 0) window.requestAnimationFrame(() => closeRef.current?.focus())
                 }}

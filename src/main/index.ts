@@ -61,7 +61,7 @@ import { readCapabilityCenter } from './capability-center'
 import { appendThinkingDetail, completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
 import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection } from './subagents'
 import { controlSubagent } from './subagent-control'
-import { attachmentRoot, isAttachmentPath, publishImageAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
+import { attachmentRoot, isAttachmentPath, publishFileAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { withFilePrompt } from './file-policy'
 import { fileAccessSnapshot, inspectDocumentsAccess, openFilesAndFoldersSettings } from './file-access'
 import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, workspaceDefinition } from './workspace-policy'
@@ -379,7 +379,13 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
     astraPath: executable,
     models,
     workspaces: orderWorkspaces(data.workspaces),
+    taskTemplates: data.taskTemplates
+      .filter((item) => item.owner === moiOwner(auth.session) && data.workspaces.some((workspace) => workspace.id === item.workspaceId))
+      .map(({ owner: _owner, ...item }) => item),
     conversations: snapshotConversations(conversations, activeConversationId),
+    messageBookmarks: data.messageBookmarks.filter((item) => item.owner === moiOwner(auth.session)).map(({ owner: _owner, ...item }) => ({
+      ...item, unavailable: !visibleIds.has(item.conversationId),
+    })),
     unclaimedConversationCount: auth.session ? data.conversations.filter(isUnclaimedAstraHistory).length : 0,
     subagents: snapshotConversations(children, activeConversationId,
       (conversation) => Boolean(activeConversationId && conversation.parentId === activeConversationId)),
@@ -4274,6 +4280,64 @@ function desktopCommands(): DesktopCommands {
       await broadcast()
     },
     actOnSubagent,
+    saveTaskTemplate: async (workspaceId, id, input) => {
+      const data = await store.load()
+      if (!data.workspaces.some((item) => item.id === workspaceId)) throw new Error('工作区已不存在。')
+      const owner = moiOwner(auth.session)
+      const saved = id === null ? undefined : data.taskTemplates.find((item) =>
+        item.id === id && item.owner === owner && item.workspaceId === workspaceId)
+      if (id !== null && !saved) throw new Error('找不到任务模板。')
+      const name = typeof input?.name === 'string' ? input.name.trim() : ''
+      const steps = typeof input?.steps === 'string' ? input.steps.trim() : ''
+      const roles = typeof input?.roles === 'string' ? input.roles.trim() : ''
+      const deliverables = typeof input?.deliverables === 'string' ? input.deliverables.trim() : ''
+      if (!name || name.length > 80 || !steps || steps.length > 4000 || roles.length > 1000 || deliverables.length > 1000
+        || (input?.access !== 'read-only' && input?.access !== 'workspace')) throw new Error('任务模板内容无效。')
+      const entry = { id: saved?.id ?? crypto.randomUUID(), owner, workspaceId, name, steps, roles, deliverables, access: input.access }
+      if (saved) Object.assign(saved, entry)
+      else data.taskTemplates.push(entry)
+      await store.save()
+      await broadcast()
+    },
+    deleteTaskTemplate: async (workspaceId, id) => {
+      const data = await store.load()
+      const owner = moiOwner(auth.session)
+      data.taskTemplates = data.taskTemplates.filter((item) =>
+        item.id !== id || item.owner !== owner || item.workspaceId !== workspaceId)
+      await store.save()
+      await broadcast()
+    },
+    setMessageBookmark: async (conversationId, messageId, saved) => {
+      const data = await store.load()
+      await conversationPersistence.hydrate()
+      const owner = moiOwner(auth.session)
+      const match = (item: (typeof data.messageBookmarks)[number]) =>
+        item.owner === owner && item.conversationId === conversationId && item.messageId === messageId
+      if (saved === false) data.messageBookmarks = data.messageBookmarks.filter((item) => !match(item))
+      else if (saved === true && !data.messageBookmarks.some(match)) {
+        const conversation = data.conversations.find((item) => item.id === conversationId && visibleConversation(item))
+        const message = conversation?.messages.find((item) => item.id === messageId)
+        if (!conversation || !message?.text.trim() || message.status === 'streaming' || message.status === 'queued') {
+          throw new Error('找不到可收藏的消息。')
+        }
+        data.messageBookmarks.unshift({
+          conversationId, messageId, owner, conversationTitle: conversation.title,
+          preview: message.text.replace(/\s+/g, ' ').trim().slice(0, 220), createdAt: new Date().toISOString(),
+        })
+      }
+      await store.save()
+      await broadcast()
+    },
+    readMessageBookmark: async (conversationId, messageId) => {
+      const data = await store.load()
+      await conversationPersistence.hydrate()
+      const owner = moiOwner(auth.session)
+      const saved = data.messageBookmarks.find((item) => item.owner === owner && item.conversationId === conversationId && item.messageId === messageId)
+      const conversation = saved && data.conversations.find((item) => item.id === conversationId && visibleConversation(item))
+      const message = conversation && conversation.messages.find((item) => item.id === messageId)
+      if (!conversation || !message) throw new Error('收藏的原消息已不可用。')
+      return `[引用消息 · ${conversation.title} · ${messageId}]\n${message.text.slice(0, 8000)}${message.text.length > 8000 ? '\n[内容较长，已截断]' : ''}`
+    },
     newConversation: () => createConversation(),
     getWorkspaceBriefing,
     getUsageSummary,
@@ -4571,12 +4635,12 @@ async function publishConversationArtifact(conversationId: string, sourcePath: s
   if (!conversation) throw new Error('发布目标会话不存在或已关闭。')
   const workspace = workspaceForConversation(conversation)
   if (workspace.available === false) throw new Error('发布目标会话的项目目录不存在。')
-  const attachment = await publishImageAttachment(workspace.path, sourcePath)
+  const attachment = await publishFileAttachment(workspace.path, sourcePath)
   const now = new Date().toISOString()
   const message: ChatMessage = {
     id: crypto.randomUUID(),
     role: 'assistant',
-    text: `已发布图片附件：${attachment.name}`,
+    text: attachment.kind === 'image' ? `已发布图片附件：${attachment.name}` : `已发布文件附件：${attachment.name}`,
     createdAt: now,
     status: 'completed',
     tools: [],

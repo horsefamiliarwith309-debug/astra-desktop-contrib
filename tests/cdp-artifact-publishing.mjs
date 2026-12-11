@@ -177,7 +177,7 @@ try {
   const messages = (id) => evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => (
     snapshot.conversations.find((item) => item.id === ${JSON.stringify(id)})?.messages || []
   ))`)
-  const publish = async (id, sourcePath) => {
+  const publish = async (id, sourcePath, expectedReply = '图片已发布。') => {
     if (id) await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(id)})`)
     const result = await evaluate(`window.astraDesktop.sendMessage(${JSON.stringify(`[publish-artifact] ${sourcePath}`)}, [], {
       workspaceId: 'workspace', conversationId: ${JSON.stringify(id)},
@@ -193,7 +193,7 @@ try {
     await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(conversationId)})`)
     await waitFor(async () => {
       const reply = (await messages(conversationId)).findLast((message) => message.role === 'assistant' && !message.attachments?.length)
-      return reply?.status === 'completed' && reply.text === '图片已发布。'
+      return reply?.status === 'completed' && reply.text === expectedReply
     }, `${sourcePath} assistant reply separate from the attachment`)
     return conversationId
   }
@@ -296,11 +296,45 @@ try {
   const logs = (await readFile(artifactLog, 'utf8')).trim().split('\n').map((line) => JSON.parse(line))
   assert.deepEqual(logs.slice(0, 2).map((entry) => entry.result.conversationId), [conversationA, conversationB])
   assert.equal(logs[2].ok, false)
-  assert.match(logs[2].error, /只能发布当前工作区或 Astra Desktop 自动化目录中的图片/)
+  assert.match(logs[2].error, /只能发布当前工作区或 Astra Desktop 自动化目录中的文件/)
   assert.equal((await attachments(conversationB)).length, 1)
   const rawPathError = await evaluate(`window.astraDesktop.readDocument(${JSON.stringify(outside)}).then(() => '', (error) => String(error))`)
   assert.match(rawPathError, /只能预览当前工作区内的文档/)
 
+  const report = path.join(workspace, '回归报告.md')
+  const testLog = path.join(workspace, '测试结果.log')
+  await writeFile(report, '# 回归报告\n全部路径通过。\n')
+  await writeFile(testLog, 'PASS 3 checks\n')
+  await publish(conversationA, path.basename(report), '文件已发布。')
+  await publish(conversationA, path.basename(testLog), '文件已发布。')
+  const artifactButton = `document.querySelector('button[aria-label="会话成果"]')`
+  await evaluate(`${artifactButton}.click()`)
+  await waitFor('document.querySelectorAll(".conversation-artifact").length === 3', 'three current conversation artifacts')
+  for (const size of [[1440, 900], [390, 844]]) {
+    const [width, height] = size
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    await new Promise((resolve) => setTimeout(resolve, 650))
+    const layout = await evaluate(`(() => {
+      const drawer = document.querySelector('.conversation-artifacts-drawer');
+      const rect = drawer?.getBoundingClientRect();
+      return { x: rect?.x, right: rect?.right, viewport: innerWidth };
+    })()`)
+    assert(layout.x >= -2 && layout.right <= layout.viewport + 2, JSON.stringify(layout))
+    assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
+    const screenshot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+    await writeFile(path.join(evidence, `artifacts-${width}.png`), Buffer.from(screenshot.data, 'base64'))
+  }
+  assert(await evaluate('document.querySelector(".conversation-artifacts-list").textContent.includes("回归报告.md")'))
+  assert(await evaluate('document.querySelector(".conversation-artifacts-list").textContent.includes("测试结果.log")'))
+  const source = (await messages(conversationA)).find((item) => item.attachments?.some((file) => file.name === '回归报告.md'))
+  await evaluate('[...document.querySelectorAll(".conversation-artifact")].find((row) => row.textContent.includes("回归报告.md")).querySelector("button:last-child").click()')
+  await waitFor(`document.getElementById("message-${source.id}")?.classList.contains("notification-focus")`, 'source message highlighted')
+  await evaluate(`window.astraDesktop.selectConversation(${JSON.stringify(conversationB)})`)
+  await waitFor(`window.astraDesktop.getSnapshot().then((s) => s.settings.activeConversationId === ${JSON.stringify(conversationB)})`, 'other conversation selected')
+  await evaluate(`${artifactButton}.click()`)
+  await waitFor('document.querySelectorAll(".conversation-artifact").length === 1', 'other conversation has one artifact')
+  assert(await evaluate('!document.querySelector(".conversation-artifacts-list").textContent.includes("回归报告.md")'))
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
   const browserImages = await evaluate(`(() => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 2;

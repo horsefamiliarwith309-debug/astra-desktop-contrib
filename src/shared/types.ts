@@ -82,6 +82,18 @@ export interface Workspace {
   shape?: WorkspaceShape
 }
 
+export interface WorkspaceTaskTemplate {
+  id: string
+  workspaceId: string
+  name: string
+  steps: string
+  roles: string
+  access: 'read-only' | 'workspace'
+  deliverables: string
+}
+
+export type WorkspaceTaskTemplateInput = Omit<WorkspaceTaskTemplate, 'id' | 'workspaceId'>
+
 export type WorkspaceMetadataPatch = {
   name?: string
   pinned?: boolean
@@ -126,6 +138,15 @@ export interface ToolCall {
 }
 
 export type LiveGuidanceStatus = 'submitting' | 'accepted' | 'applied' | 'returned' | 'unconfirmed'
+
+export interface MessageBookmark {
+  conversationId: string
+  messageId: string
+  conversationTitle: string
+  preview: string
+  createdAt: string
+  unavailable?: boolean
+}
 
 export type ChatMessage = {
   id: string
@@ -1011,7 +1032,9 @@ export interface DesktopSnapshot {
   astraPath: string
   models: ModelInfo[]
   workspaces: Workspace[]
+  taskTemplates?: WorkspaceTaskTemplate[]
   conversations: Conversation[]
+  messageBookmarks?: MessageBookmark[]
   subagents: Conversation[]
   subagentRetryTargets?: Record<string, string>
   controllableSubagentIds?: string[]
@@ -1049,6 +1072,10 @@ export interface DesktopSnapshot {
 }
 
 export type DesktopApi = {
+  saveTaskTemplate(workspaceId: string, id: string | null, input: WorkspaceTaskTemplateInput): Promise<void>
+  deleteTaskTemplate(workspaceId: string, id: string): Promise<void>
+  setMessageBookmark(conversationId: string, messageId: string, saved: boolean): Promise<void>
+  readMessageBookmark(conversationId: string, messageId: string): Promise<string>
   getSnapshot(): Promise<DesktopSnapshot>
   refreshSnapshot(): Promise<void>
   requestDocumentsAccess(): Promise<FileAccessSnapshot>
