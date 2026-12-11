@@ -76,6 +76,7 @@ import { ApprovalCard } from './ApprovalCard'
 import { AutomationBar } from './AutomationBar'
 import { BrowserPanel } from './BrowserPanel'
 import { ContextDrawer } from './ContextDrawer'
+import { ConversationArtifacts } from './ConversationArtifacts'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
 import { SubagentActivityRail } from './SubagentActivityRail'
@@ -112,7 +113,7 @@ import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
 import { VoicePermissionModal } from './VoicePermissionModal'
 import { interjectionFeedbackLabel, type ComposerInterjectionFeedback } from './interjection-feedback'
-import { insertVoiceTranscript } from './voice-input'
+import { voiceTranscriptInsertion } from './voice-input'
 import { createAntTheme } from './theme'
 import './styles.css'
 
@@ -1005,10 +1006,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [codexImporting, setCodexImporting] = useState(false)
   const [codexImportProgress, setCodexImportProgress] = useState<CodexImportProgress | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
+  const [artifactConversationId, setArtifactConversationId] = useState<string | null>(null)
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
-  const [notificationTarget, setNotificationTarget] = useState<NotificationTarget | null>(null)
+  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean }) | null>(null)
   const [pendingSelection, setPendingSelection] = useState<PendingConversationSelection | null>(null)
   const pendingConversationId = clearAcknowledgedConversationSelection(pendingSelection, snapshot?.revision ?? 0)?.id ?? null
   const [messageWindow, setMessageWindow] = useState<{ conversationId: string; visibleCount: number; messageCount: number } | null>(null)
@@ -1226,6 +1228,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const setDraft = useCallback((value: string | ((current: string) => string)) => {
     updateDraft((current) => ({ ...current, text: typeof value === 'function' ? value(current.text) : value }))
   }, [updateDraft])
+  const addDiffCommentDraft = useCallback((text: string) => {
+    setDraft((current) => [current, text].filter(Boolean).join('\n\n'))
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }, [setDraft])
   const setPendingFiles = useCallback((value: FileAttachmentInput[] | ((current: FileAttachmentInput[]) => FileAttachmentInput[])) => {
     updateDraft((current) => ({ ...current, files: typeof value === 'function' ? value(current.files) : value }))
   }, [updateDraft])
@@ -1374,6 +1380,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setDispatchTarget(null)
     setReferenceOpen(false)
     setContextOpen(false)
+    setArtifactConversationId(null)
     setRenameTarget(null)
     setGroupTarget(null)
     setNotificationTarget(null)
@@ -1474,6 +1481,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setNotificationTarget({ conversationId: conversation.id, messageId })
   }, [conversation])
 
+  const revealOriginalDiff = useCallback((messageId: string) => {
+    if (conversation?.messages.some((item) => item.id === messageId && item.changes)) {
+      setNotificationTarget({ conversationId: conversation.id, messageId, openDiff: true })
+    }
+  }, [conversation])
+
   useEffect(() => {
     if (!notificationTarget || notificationTarget.conversationId !== conversation?.id) return
     if (notificationTarget.messageId) {
@@ -1497,6 +1510,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setShowJumpToLatest(true)
       element.scrollIntoView({ behavior: 'instant', block: 'center' })
       element.classList.add('notification-focus')
+      if (notificationTarget.openDiff) element.querySelector<HTMLButtonElement>('.change-summary-actions button')?.click()
       window.setTimeout(() => element.classList.remove('notification-focus'), 1800)
       setNotificationTarget(null)
     })
@@ -2657,6 +2671,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </span>
               </Button>
             </Tooltip>
+            {conversation && !pendingConversationId && (
+              <Tooltip title={ui("会话成果")}>
+                <Button type="text" icon={<InboxOutlined />} aria-label={ui("会话成果")}
+                  onClick={() => setArtifactConversationId(conversation.id)} />
+              </Tooltip>
+            )}
             <Tooltip title={ui("命令面板（⌘K）")}><Button type="text" className="header-command-button" icon={<MacCommandOutlined />} aria-label={ui("打开命令面板")} onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteActiveIndex(0) }} /></Tooltip>
             <Dropdown
               menu={{
@@ -2784,6 +2804,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 onRegenerateMessage={regenerateMessage}
                 bookmarkedIds={bookmarkedIds}
                 onBookmarkMessage={bookmarkMessage}
+                onDiffCommentDraft={conversationReadOnly ? undefined : addDiffCommentDraft}
+                onRevealDiff={revealOriginalDiff}
                 onBranchMessage={branchFromMessage}
                 canRetry={!running && !messageActionBusy}
                 submittingFirstId={submittingFirstId}
@@ -3068,8 +3090,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     const textarea = inputRef.current?.resizableTextArea?.textArea
                     const start = textarea?.selectionStart ?? draft.length
                     const end = textarea?.selectionEnd ?? start
-                    setDraft((current) => insertVoiceTranscript(current, text, start, end))
-                    window.requestAnimationFrame(() => inputRef.current?.focus())
+                    let caret = start
+                    setDraft((current) => {
+                      const insertion = voiceTranscriptInsertion(current, text, start, end)
+                      caret = insertion.caret
+                      return insertion.text
+                    })
+                    window.requestAnimationFrame(() => {
+                      const input = inputRef.current
+                      input?.focus()
+                      input?.resizableTextArea?.textArea.setSelectionRange(caret, caret)
+                    })
                   }}
                 />
                 <div className="composer-context">{activeWorkspace ? <WorkspaceIcon workspace={activeWorkspace} size="composer" /> : <FolderOutlined />}<span>{activeWorkspace?.name || ui("选择项目")}</span></div>
@@ -3143,6 +3174,16 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           </>
         )}
         {browserOpen && view === 'chat' && <BrowserPanel key={composerKey} target={conversationTarget} onClose={() => setBrowserOpen(false)} />}
+        {view === 'chat' && conversation && artifactConversationId === conversation.id && !pendingConversationId && (
+          <ConversationArtifacts
+            conversation={conversation}
+            onClose={() => setArtifactConversationId(null)}
+            onReveal={(id) => {
+              setArtifactConversationId(null)
+              requireMessageForNavigation(id)
+            }}
+          />
+        )}
         {view === 'chat' && (documentPreview || documentLoading || documentError) && (
           <DocumentPanel
             document={documentPreview}

@@ -450,6 +450,8 @@ export const MessageView = memo(function MessageView({
   onBranchCheckpoint,
   onEditMessage,
   onRegenerateMessage,
+  onDiffCommentDraft,
+  onRevealDiff,
   onBranchMessage,
   onBookmarkMessage,
   bookmarked,
@@ -469,6 +471,8 @@ export const MessageView = memo(function MessageView({
   onEditMessage?: (message: ChatMessage) => void
   bookmarked?: boolean
   onBookmarkMessage?: (messageId: string, saved: boolean) => void
+  onDiffCommentDraft?: (text: string) => void
+  onRevealDiff?: (id: string) => void
   onRegenerateMessage?: (message: ChatMessage) => void
   onBranchMessage?: (message: ChatMessage) => void
   canRetry?: boolean
@@ -507,6 +511,9 @@ export const MessageView = memo(function MessageView({
             </div>
           )}
           {message.text && <div className="user-bubble">{message.text}</div>}
+          {onRevealDiff && [...new Set(Array.from(message.text.matchAll(/^\[Diff ref: ([\w-]+)\]$/gm), ([, id]) => id))].map((id) => (
+            <Button type="link" key={id} onClick={() => onRevealDiff(id)}>{ui("回到原始 Diff")}</Button>
+          ))}
           {message.guidance && (
             <div role="status" className="message-guidance-status" data-guidance-status={message.guidance.status}>
               <Tag className="message-guidance-tag" color={guidanceColor}>
@@ -531,7 +538,7 @@ export const MessageView = memo(function MessageView({
         ) : message.tools.length > 0 && (
           <ToolList tools={message.tools} streaming={message.status === 'streaming'} />
         )}
-        {message.changes && <ChangeSummaryCard conversationId={conversationId} changeSet={message.changes} />}
+        {message.changes && <ChangeSummaryCard conversationId={conversationId} changeSet={message.changes} onCommentDraft={onDiffCommentDraft} />}
         {Boolean(checkpoints?.length) && (
           <TaskCheckpointCard
             checkpoints={checkpoints!}
