@@ -60,6 +60,7 @@ import { CapabilityEventStore } from './capability-events'
 import { readCapabilityCenter } from './capability-center'
 import { appendThinkingDetail, completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
 import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection } from './subagents'
+import { controlSubagent } from './subagent-control'
 import { attachmentRoot, isAttachmentPath, publishFileAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { withFilePrompt } from './file-policy'
 import { fileAccessSnapshot, inspectDocumentsAccess, openFilesAndFoldersSettings } from './file-access'
@@ -193,6 +194,7 @@ interface ActiveTurn {
   scheduledRunId?: string
   permissionMode: TurnExecutionContext['permissionMode']
 }
+const pendingSubagentActions = new Set<string>()
 const activeTurns = new Map<string, ActiveTurn>()
 const reconnectingTurns = new Map<string, number>()
 const recoveryOperations = new Set<ActiveTurn>()
@@ -358,6 +360,10 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
   }
   const conversations = data.conversations.filter(visibleConversation)
   const visibleIds = new Set(conversations.map((conversation) => conversation.id))
+  const children = data.subagents.filter((conversation) => Boolean(conversation.parentId && visibleIds.has(conversation.parentId)))
+  const retryTargets = data.collaborationTasks.filter((task) => task.retryOf && visibleIds.has(task.originConversationId) && visibleIds.has(task.targetConversationId))
+    .filter((task) => task.id === subagentRetryRequestId(task.retryOf!))
+    .map((task) => [task.retryOf!, task.targetConversationId])
   const scheduledTasks = data.scheduledTasks.filter((task) => task.moiOwner === moiOwner(auth.session))
   const activeConversationId = data.settings.activeConversationId && visibleIds.has(data.settings.activeConversationId)
     ? data.settings.activeConversationId
@@ -381,8 +387,10 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
       ...item, unavailable: !visibleIds.has(item.conversationId),
     })),
     unclaimedConversationCount: auth.session ? data.conversations.filter(isUnclaimedAstraHistory).length : 0,
-    subagents: snapshotConversations(data.subagents.filter((conversation) => Boolean(conversation.parentId && visibleIds.has(conversation.parentId))), activeConversationId,
+    subagents: snapshotConversations(children, activeConversationId,
       (conversation) => Boolean(activeConversationId && conversation.parentId === activeConversationId)),
+    controllableSubagentIds: auth.state === 'signed_in' ? children.filter((child) => canControlSubagent(child)).map((child) => child.id) : [],
+    subagentRetryTargets: Object.fromEntries(retryTargets),
     works: data.works.filter((work) => work.moiOwner === moiOwner(auth.session)),
     scheduledTasks,
     scheduledRuns: data.scheduledRuns.filter((run) => scheduledTasks.some((task) => task.id === run.taskId)),
@@ -613,7 +621,7 @@ async function requireRuntimeAuth(expectedRevision = authRevision): Promise<Auth
 
 function authTasksRunning(): boolean {
   return Boolean(runningTaskCount() || turnSettlements.size || repairingCheckpoints.size || pausingForQuit || conversationCreations.size
-    || queuedTurnDrains.size || pendingCollaborationDispatches.size || workProcesses.size || workOperations.size
+    || pendingSubagentActions.size || queuedTurnDrains.size || pendingCollaborationDispatches.size || workProcesses.size || workOperations.size
     || conversationTitleGenerations.size || pendingNativeThreads || store.getCurrent().scheduledRuns.some((run) => !TERMINAL_SCHEDULED_STATUSES.has(run.status)))
 }
 
@@ -1187,6 +1195,62 @@ async function createSubagentConversation(
   await conversationPersistence.save(subagent)
   await store.save()
   return subagent
+}
+
+function subagentRetryRequestId(childId: string): string {
+  return `subagent-retry-${childId}`
+}
+
+function canControlSubagent(child: Conversation): boolean {
+  const run = child.parentId ? activeTurns.get(child.parentId) : undefined
+  const metadata = child.subagent
+  return Boolean(run?.runId && !run.scheduledRunId && !interruptedTurns.has(run.conversationId)
+    && !recoveryOperations.has(run) && metadata?.status === 'running' && metadata.runId && metadata.parentRunId === run.runId)
+}
+
+const actOnSubagent: DesktopCommands['actOnSubagent'] = async (parentId, childId, action) => {
+  if (!action || (action.action !== 'guide' && action.action !== 'stop' && action.action !== 'retry')) {
+    throw new Error('子智能体操作无效。')
+  }
+  if (pendingSubagentActions.has(childId)) throw new Error('这个子智能体已有操作正在处理。')
+  pendingSubagentActions.add(childId)
+  try {
+    const revision = authRevision
+    await conversationPersistence.hydrate()
+    const { session } = await requireRuntimeAuth(revision)
+    const data = store.getCurrent()
+    const parent = data.conversations.find((item) => item.id === parentId && visibleConversation(item))
+    const child = parent && data.subagents.find((item) => item.id === childId && item.parentId === parent.id
+      && item.workspaceId === parent.workspaceId && item.moiOwner === parent.moiOwner)
+    const metadata = child?.subagent
+    if (!parent || !child || !metadata || parent.scheduledRunId) throw new Error('找不到所选会话的子智能体。')
+    if (action.action === 'retry') {
+      if (metadata.status !== 'failed' && metadata.status !== 'stopped') throw new Error('这项任务尚未失败或停止。')
+      if (action.scope !== 'read-only' && action.scope !== 'worktree') throw new Error('任务工作区模式无效。')
+      const instruction = child.messages.find((item) => item.role === 'user' && item.text.trim())?.text.trim()
+      if (!instruction) throw new Error('原任务指令不可用，无法重跑。')
+      const task = await dispatchConversationInstruction(parent.id, null, instruction, subagentRetryRequestId(child.id), child.id, action.scope)
+      return { status: 'retried', conversationId: task.targetConversationId }
+    }
+    const turn = activeTurns.get(parent.id)
+    if (!session || !turn?.runId || !metadata.runId || !canControlSubagent(child)) {
+      throw new Error('当前 Astra 运行时无法操作这个子智能体。')
+    }
+    if (action.action === 'guide' && (typeof action.intentId !== 'string' || !/^[0-9a-f-]{36}$/i.test(action.intentId)
+      || typeof action.text !== 'string' || !action.text.trim() || action.text.length > 8000)) {
+      throw new Error('补充指令内容无效。')
+    }
+    const status = await controlSubagent({
+      executable, session, sessionId: turn.threadId, parentRunId: turn.runId, runId: metadata.runId, command: action,
+      isCurrent: () => !authChange && revision === authRevision && activeTurns.get(parent.id) === turn && canControlSubagent(child),
+    })
+    if (revision === authRevision && status !== 'accepted' && data.subagents.includes(child)) {
+      await syncConversationSubagents(parent.id).catch(() => undefined)
+    }
+    return { status }
+  } finally {
+    pendingSubagentActions.delete(childId)
+  }
 }
 
 function hasRunningSubagents(conversationId: string): boolean {
@@ -4215,6 +4279,7 @@ function desktopCommands(): DesktopCommands {
       await store.save()
       await broadcast()
     },
+    actOnSubagent,
     saveTaskTemplate: async (workspaceId, id, input) => {
       const data = await store.load()
       if (!data.workspaces.some((item) => item.id === workspaceId)) throw new Error('工作区已不存在。')

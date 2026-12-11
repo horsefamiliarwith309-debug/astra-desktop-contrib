@@ -100,6 +100,7 @@ const api: DesktopApi = {
   updateQueuedMessage: (conversationId, messageId, text) => ipcRenderer.invoke('astra:updateQueuedMessage', conversationId, messageId, text),
   cancelQueuedMessage: (conversationId, messageId) => ipcRenderer.invoke('astra:cancelQueuedMessage', conversationId, messageId),
   flushQueuedMessages: (conversationId) => ipcRenderer.invoke('astra:flushQueuedMessages', conversationId),
+  actOnSubagent: (parentId, childId, action) => ipcRenderer.invoke('astra:actOnSubagent', parentId, childId, action),
   interrupt: (conversationId) => ipcRenderer.invoke('astra:interrupt', conversationId),
   respondApproval: (id, decision) => ipcRenderer.invoke('astra:respondApproval', id, decision),
   getAutomationState: () => ipcRenderer.invoke('astra:getAutomationState'),

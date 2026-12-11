@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Avatar, Button, Modal, Select, Tooltip } from 'antd'
 import { CloseOutlined, RobotOutlined } from '@ant-design/icons'
 import type { Conversation, SubagentStatus } from '@shared/types'
+import { SubagentActions } from './SubagentActions'
 import { SubagentActivityMessages, SubagentStatusIcon } from './ChatContent'
 import { directSubagents, subagentTone, subagentToneAssignments } from './subagent-activity'
 import type { LinkAction, LinkActionContext } from './links'
@@ -22,12 +23,20 @@ export function SubagentActivityRail({
   parentConversationId,
   subagents,
   onOpenLink,
+  onReferenceResult,
+  controllableIds,
+  retryTargets,
+  onOpenRetry,
   baseDirectory,
   onLinkAction,
 }: {
   parentConversationId: string
   subagents: Conversation[]
   onOpenLink: (href: string) => void
+  onReferenceResult?: (text: string) => void
+  controllableIds?: string[]
+  retryTargets?: Record<string, string>
+  onOpenRetry?: (conversationId: string) => void
   baseDirectory?: string
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
 }) {
@@ -70,6 +79,8 @@ export function SubagentActivityRail({
         const metadata = selected.subagent
         const name = subagentName(selected)
         const status = metadata?.status
+        const result = metadata?.result?.trim()
+          || [...selected.messages].reverse().find((item) => item.role === 'assistant' && item.status !== 'streaming' && item.text.trim())?.text.trim()
         return (
           <aside
             className={`subagent-detail-panel subagent-tone-${toneFor(selected.id)}`}
@@ -97,6 +108,20 @@ export function SubagentActivityRail({
               </Tooltip>
             </div>
             {metadata?.description && <div className="subagent-detail-description">{productText(metadata.description)}</div>}
+            {status === 'completed' && result && onReferenceResult && (
+              <div className="subagent-result-actions">
+                <Button onClick={() => {
+                  const excerpt = result.length > 8000 ? `${result.slice(0, 8000)}\n${ui("[内容较长，已截断]")}` : result
+                  onReferenceResult(ui`[子智能体结果 · ${name}]\n${excerpt}`)
+                  setSelectedId(null)
+                }}>{ui("引用结果到主会话")}</Button>
+              </div>
+            )}
+            {onOpenRetry && (status === 'running' || status === 'failed' || status === 'stopped') && (
+              <SubagentActions key={selected.id} child={selected} canControl={Boolean(controllableIds?.includes(selected.id))}
+                retryTarget={retryTargets?.[selected.id]}
+                onAct={(action) => window.astraDesktop.actOnSubagent(parentConversationId, selected.id, action)} onOpen={onOpenRetry} />
+            )}
             {comparisonOptions.length > 0 && (
               <div className="subagent-compare-actions">
                 <Button onClick={() => setComparisonId(comparisonOptions[0].id)}>{ui("对照结果")}</Button>
