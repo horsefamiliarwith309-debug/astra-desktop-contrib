@@ -208,6 +208,13 @@ try {
   await screenshot('subagent-activity-390', 390, 844)
   results.keyboardSpaceAndResponsiveScreenshots = true
 
+  await evaluate('document.querySelector(".subagent-result-actions button").click()')
+  await waitFor(() => evaluate('document.querySelector(".composer textarea").value.includes("REVIEW_RESULT")'), 'result added to main draft')
+  const quotedDraft = await evaluate('document.querySelector(".composer textarea").value')
+  assert(quotedDraft.startsWith(draft) && quotedDraft.includes('代码审阅 Reviewer'))
+  assert(!quotedDraft.includes('FAILURE_RESULT'))
+  results.quotePreservesExistingDraft = true
+
   await call('selectConversation', other.id)
   await waitFor(() => evaluate('document.querySelector(".header-title h1")?.textContent === "另一个主会话"'), 'other conversation')
   assert(await evaluate('document.querySelectorAll(".subagent-activity-rail .subagent-rail-button").length === 1'))

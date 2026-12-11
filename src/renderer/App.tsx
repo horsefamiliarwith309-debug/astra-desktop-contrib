@@ -2794,6 +2794,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             parentConversationId={conversation.id}
             subagents={snapshot.subagents}
             onOpenLink={(href) => openLink(href, activeWorkspace?.path || '')}
+            onReferenceResult={conversationReadOnly ? undefined : (text) => {
+              setDraft((current) => [current, text].filter(Boolean).join('\n\n'))
+              requestAnimationFrame(() => inputRef.current?.focus())
+            }}
             baseDirectory={activeWorkspace?.path || ''}
             onLinkAction={handleLinkAction}
           />

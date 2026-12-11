@@ -1480,3 +1480,5 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .desktop-version-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sidebar-update-hint { color: var(--color-muted); font-size: 11px; }
 .update-confirm-notes { max-height: 240px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-muted); }
+
+.subagent-result-actions { padding: 8px 12px; border-bottom: 1px solid var(--color-border); }

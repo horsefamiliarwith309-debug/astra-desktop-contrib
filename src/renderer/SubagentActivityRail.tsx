@@ -18,12 +18,14 @@ export function SubagentActivityRail({
   parentConversationId,
   subagents,
   onOpenLink,
+  onReferenceResult,
   baseDirectory,
   onLinkAction,
 }: {
   parentConversationId: string
   subagents: Conversation[]
   onOpenLink: (href: string) => void
+  onReferenceResult?: (text: string) => void
   baseDirectory?: string
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
 }) {
@@ -59,6 +61,8 @@ export function SubagentActivityRail({
         const metadata = selected.subagent
         const name = metadata?.name.trim() || selected.title.trim() || ui("子智能体")
         const status = metadata?.status
+        const result = metadata?.result?.trim()
+          || [...selected.messages].reverse().find((item) => item.role === 'assistant' && item.status !== 'streaming' && item.text.trim())?.text.trim()
         return (
           <aside
             className={`subagent-detail-panel subagent-tone-${toneFor(selected.id)}`}
@@ -86,6 +90,15 @@ export function SubagentActivityRail({
               </Tooltip>
             </div>
             {metadata?.description && <div className="subagent-detail-description">{productText(metadata.description)}</div>}
+            {status === 'completed' && result && onReferenceResult && (
+              <div className="subagent-result-actions">
+                <Button onClick={() => {
+                  const excerpt = result.length > 8000 ? `${result.slice(0, 8000)}\n${ui("[内容较长，已截断]")}` : result
+                  onReferenceResult(ui`[子智能体结果 · ${name}]\n${excerpt}`)
+                  setSelectedId(null)
+                }}>{ui("引用结果到主会话")}</Button>
+              </div>
+            )}
             <div className="subagent-inline-content subagent-detail-content" id={`subagent-rail-content-${selected.id}`}>
               <SubagentActivityMessages
                 subagent={selected}
