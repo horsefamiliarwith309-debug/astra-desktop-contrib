@@ -4,9 +4,9 @@ export function messageWindowStart(total: number, visibleCount: number): number 
   return Math.max(0, total - Math.max(MESSAGE_PAGE_SIZE, visibleCount))
 }
 
-export function messageCountThroughIndex(total: number, index: number): number | null {
+export function messagePageEnd(total: number, index: number): number | null {
   if (index < 0 || index >= total) return null
-  return Math.max(MESSAGE_PAGE_SIZE, total - index)
+  return Math.min(total, (Math.floor(index / MESSAGE_PAGE_SIZE) + 1) * MESSAGE_PAGE_SIZE)
 }
 
 export function nextVisibleMessageCount(total: number, visibleCount: number): number {

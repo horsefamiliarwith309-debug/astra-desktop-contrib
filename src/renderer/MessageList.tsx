@@ -1,11 +1,10 @@
-import { memo, useMemo } from 'react'
+import { memo, useMemo, type KeyboardEvent } from 'react'
 import { Button, Tooltip } from 'antd'
-import { ArrowRightOutlined, ArrowUpOutlined, CloseOutlined, CopyOutlined, EditOutlined, FileTextOutlined } from '@ant-design/icons'
+import { ArrowDownOutlined, ArrowRightOutlined, ArrowUpOutlined, CloseOutlined, CopyOutlined, EditOutlined, FileTextOutlined } from '@ant-design/icons'
 import { ui } from '@shared/ui-language'
 import type { ChatMessage, Conversation, TaskCheckpoint } from '@shared/types'
 import type { LinkAction, LinkActionContext } from './links'
 import { MessageReferences, MessageView } from './ChatContent'
-import { messageWindowStart } from './message-window'
 
 function QueuedMessageView({
   message,
@@ -42,10 +41,18 @@ function QueuedMessageView({
   )
 }
 
+function onPageButtonKeyDown(event: KeyboardEvent<HTMLElement>, activate: () => void) {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  if (!event.repeat) activate()
+}
+
 export const MessageList = memo(function MessageList({
   conversation,
-  visibleCount,
+  start,
+  end,
   onLoadEarlier,
+  onLoadLater,
   onOpenLink,
   baseDirectory,
   onLinkAction,
@@ -64,8 +71,10 @@ export const MessageList = memo(function MessageList({
   onCancelQueued,
 }: {
   conversation: Conversation
-  visibleCount: number
+  start: number
+  end: number
   onLoadEarlier: () => void
+  onLoadLater: () => void
   onOpenLink: (href: string, baseDirectory?: string) => void
   baseDirectory: string
   onLinkAction: (action: LinkAction, context: LinkActionContext) => void
@@ -84,8 +93,7 @@ export const MessageList = memo(function MessageList({
   onCancelQueued: (conversationId: string, messageId: string) => void
 }) {
   const messages = conversation.messages
-  const start = messageWindowStart(messages.length, visibleCount)
-  const visibleMessages = useMemo(() => messages.slice(start), [messages, start])
+  const visibleMessages = useMemo(() => messages.slice(start, end), [messages, start, end])
   return (
     <>
       {start > 0 && (
@@ -94,11 +102,7 @@ export const MessageList = memo(function MessageList({
             type="text"
             icon={<ArrowUpOutlined />}
             onClick={onLoadEarlier}
-            onKeyDown={(event) => {
-              if (event.key !== 'Enter' && event.key !== ' ') return
-              event.preventDefault()
-              onLoadEarlier()
-            }}
+            onKeyDown={(event) => onPageButtonKeyDown(event, onLoadEarlier)}
             aria-label={ui("加载更早消息")}
           >
             {ui`加载更早消息（还有 ${start} 条）`}
@@ -138,6 +142,18 @@ export const MessageList = memo(function MessageList({
           />
         )
       })}
+      {end < messages.length && (
+        <div className="message-list-load-later">
+          <Button
+            type="text"
+            icon={<ArrowDownOutlined />}
+            onClick={onLoadLater}
+            onKeyDown={(event) => onPageButtonKeyDown(event, onLoadLater)}
+          >
+            {ui("加载较新的消息")}
+          </Button>
+        </div>
+      )}
     </>
   )
 })

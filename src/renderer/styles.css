@@ -347,6 +347,7 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 [data-message-id], [data-approval-id] { scroll-margin: 96px; }
 .message-list { width: min(100%, 824px); margin: 0 auto; padding: 32px 24px 40px; }
 .message-list-load-earlier { display: flex; justify-content: center; margin: 0 0 20px; }
+.message-list-load-later { display: flex; justify-content: center; margin: 0 0 40px; }
 .user-message { display: flex; justify-content: flex-end; margin: 0 0 28px 48px; }
 .message-guidance-status { max-width: 100%; }
 .message-guidance-tag { margin-inline-end: 0; white-space: normal; }

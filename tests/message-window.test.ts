@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MESSAGE_PAGE_SIZE, messageCountThroughIndex, messageWindowStart, nextVisibleMessageCount } from '../src/renderer/message-window'
+import { MESSAGE_PAGE_SIZE, messagePageEnd, messageWindowStart, nextVisibleMessageCount } from '../src/renderer/message-window'
 
 describe('message window', () => {
   it('keeps the initial mount bounded to the latest page', () => {
@@ -14,11 +14,11 @@ describe('message window', () => {
     expect(nextVisibleMessageCount(20, MESSAGE_PAGE_SIZE)).toBe(20)
   })
 
-  it('expands far enough to reveal a navigation target and rejects stale ids', () => {
-    expect(messageCountThroughIndex(200, 159)).toBe(41)
-    expect(messageCountThroughIndex(200, 160)).toBe(MESSAGE_PAGE_SIZE)
-    expect(messageCountThroughIndex(200, 0)).toBe(200)
-    expect(messageCountThroughIndex(200, -1)).toBeNull()
-    expect(messageCountThroughIndex(200, 200)).toBeNull()
+  it('bounds jumps to a page containing the navigation target', () => {
+    expect(messagePageEnd(600, 0)).toBe(MESSAGE_PAGE_SIZE)
+    expect(messagePageEnd(600, 40)).toBe(80)
+    expect(messagePageEnd(601, 600)).toBe(601)
+    expect(messagePageEnd(600, -1)).toBeNull()
+    expect(messagePageEnd(600, 600)).toBeNull()
   })
 })
