@@ -76,6 +76,7 @@ import { ApprovalCard } from './ApprovalCard'
 import { AutomationBar } from './AutomationBar'
 import { BrowserPanel } from './BrowserPanel'
 import { ContextDrawer } from './ContextDrawer'
+import { WorkspaceTaskTemplates } from './WorkspaceTaskTemplates'
 import { ConversationArtifacts } from './ConversationArtifacts'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
@@ -1006,6 +1007,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [codexImporting, setCodexImporting] = useState(false)
   const [codexImportProgress, setCodexImportProgress] = useState<CodexImportProgress | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
+  const [taskTemplateTarget, setTaskTemplateTarget] = useState<string | null>(null)
   const [artifactConversationId, setArtifactConversationId] = useState<string | null>(null)
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
@@ -1380,6 +1382,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setDispatchTarget(null)
     setReferenceOpen(false)
     setContextOpen(false)
+    setTaskTemplateTarget(null)
     setArtifactConversationId(null)
     setRenameTarget(null)
     setGroupTarget(null)
@@ -2671,6 +2674,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </span>
               </Button>
             </Tooltip>
+            {activeWorkspace && !conversationReadOnly && !pendingConversationId && (
+              <Tooltip title={ui("工作区任务模板")}>
+                <Button type="text" icon={<BookOutlined />} aria-label={ui("工作区任务模板")}
+                  onClick={() => setTaskTemplateTarget(composerKey)} />
+              </Tooltip>
+            )}
             {conversation && !pendingConversationId && (
               <Tooltip title={ui("会话成果")}>
                 <Button type="text" icon={<InboxOutlined />} aria-label={ui("会话成果")}
@@ -3174,6 +3183,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           </>
         )}
         {browserOpen && view === 'chat' && <BrowserPanel key={composerKey} target={conversationTarget} onClose={() => setBrowserOpen(false)} />}
+        {view === 'chat' && activeWorkspace && taskTemplateTarget === composerKey && !pendingConversationId && (
+          <WorkspaceTaskTemplates
+            key={composerKey}
+            workspaceId={activeWorkspace.id}
+            workspaceName={activeWorkspace.name}
+            templates={(snapshot.taskTemplates ?? []).filter((item) => item.workspaceId === activeWorkspace.id)}
+            onClose={() => setTaskTemplateTarget(null)}
+            onUse={(request) => {
+              setDraft((current) => [current, request].filter(Boolean).join('\n\n'))
+              setTaskTemplateTarget(null)
+              requestAnimationFrame(() => inputRef.current?.focus())
+            }}
+          />
+        )}
         {view === 'chat' && conversation && artifactConversationId === conversation.id && !pendingConversationId && (
           <ConversationArtifacts
             conversation={conversation}

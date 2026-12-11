@@ -373,6 +373,9 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
     astraPath: executable,
     models,
     workspaces: orderWorkspaces(data.workspaces),
+    taskTemplates: data.taskTemplates
+      .filter((item) => item.owner === moiOwner(auth.session) && data.workspaces.some((workspace) => workspace.id === item.workspaceId))
+      .map(({ owner: _owner, ...item }) => item),
     conversations: snapshotConversations(conversations, activeConversationId),
     messageBookmarks: data.messageBookmarks.filter((item) => item.owner === moiOwner(auth.session)).map(({ owner: _owner, ...item }) => ({
       ...item, unavailable: !visibleIds.has(item.conversationId),
@@ -4209,6 +4212,33 @@ function desktopCommands(): DesktopCommands {
       data.settings = { ...data.settings, ...input }
       setUiLanguage(data.settings.uiLanguage)
       notificationCenter.setPreferences(data.settings)
+      await store.save()
+      await broadcast()
+    },
+    saveTaskTemplate: async (workspaceId, id, input) => {
+      const data = await store.load()
+      if (!data.workspaces.some((item) => item.id === workspaceId)) throw new Error('工作区已不存在。')
+      const owner = moiOwner(auth.session)
+      const saved = id === null ? undefined : data.taskTemplates.find((item) =>
+        item.id === id && item.owner === owner && item.workspaceId === workspaceId)
+      if (id !== null && !saved) throw new Error('找不到任务模板。')
+      const name = typeof input?.name === 'string' ? input.name.trim() : ''
+      const steps = typeof input?.steps === 'string' ? input.steps.trim() : ''
+      const roles = typeof input?.roles === 'string' ? input.roles.trim() : ''
+      const deliverables = typeof input?.deliverables === 'string' ? input.deliverables.trim() : ''
+      if (!name || name.length > 80 || !steps || steps.length > 4000 || roles.length > 1000 || deliverables.length > 1000
+        || (input?.access !== 'read-only' && input?.access !== 'workspace')) throw new Error('任务模板内容无效。')
+      const entry = { id: saved?.id ?? crypto.randomUUID(), owner, workspaceId, name, steps, roles, deliverables, access: input.access }
+      if (saved) Object.assign(saved, entry)
+      else data.taskTemplates.push(entry)
+      await store.save()
+      await broadcast()
+    },
+    deleteTaskTemplate: async (workspaceId, id) => {
+      const data = await store.load()
+      const owner = moiOwner(auth.session)
+      data.taskTemplates = data.taskTemplates.filter((item) =>
+        item.id !== id || item.owner !== owner || item.workspaceId !== workspaceId)
       await store.save()
       await broadcast()
     },
