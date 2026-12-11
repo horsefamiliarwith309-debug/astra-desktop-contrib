@@ -27,7 +27,7 @@ export function activeMessageNavigationItem(
   atLatest = false,
 ): string | undefined {
   if (atLatest && items.length > 0) return items[items.length - 1].id
-  let active = items[0]?.id
+  let active = items.find((item) => positions.has(item.id))?.id ?? items[0]?.id
   for (const item of items) {
     const top = positions.get(item.id)
     if (top === undefined || top > readingOffset) break

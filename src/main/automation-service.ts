@@ -16,8 +16,8 @@ export class AutomationService {
     throwIfAborted(signal)
     switch (action) {
       case 'publish_artifact':
-        if (!conversationId) throw new Error('发布图片必须关联当前会话。')
-        return this.publishArtifact(conversationId, requiredString(args.path, '图片路径', 4096, false))
+        if (!conversationId) throw new Error('发布文件必须关联当前会话。')
+        return this.publishArtifact(conversationId, requiredString(args.path, '文件路径', 4096, false))
       case 'browser_open':
         return this.browserForConversation(conversationId).open(optionalUrl(args.url), signal, { visible: false })
       case 'browser_navigate':

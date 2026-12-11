@@ -1,5 +1,5 @@
 import { productText, ui } from '@shared/ui-language'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { App as AntApp, Button, Image, Tag, Tooltip } from 'antd'
 import {
   BranchesOutlined,
@@ -422,7 +422,7 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
   )
 }
 
-export function MessageView({
+export const MessageView = memo(function MessageView({
   message,
   onOpenLink,
   baseDirectory,
@@ -440,7 +440,7 @@ export function MessageView({
   canRetry,
 }: {
   message: ChatMessage
-  onOpenLink: (href: string) => void
+  onOpenLink: (href: string, baseDirectory?: string) => void
   baseDirectory?: string
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
   subagents?: Conversation[]
@@ -456,6 +456,7 @@ export function MessageView({
   canRetry?: boolean
 }) {
   const { message: antMessage } = AntApp.useApp()
+  const handleOpenLink = useCallback((href: string) => onOpenLink(href, baseDirectory), [onOpenLink, baseDirectory])
   if (message.role === 'system') {
     return (
       <div className={`system-message system-${message.status || 'info'}`} role="status" id={`message-${message.id}`} data-message-id={message.id}>
@@ -508,7 +509,7 @@ export function MessageView({
       <div className="assistant-body">
         <div className="assistant-name">{agentName || 'Astra'}</div>
         {message.steps && message.steps.length > 0 ? (
-          <RunSteps steps={message.steps} streaming={message.status === 'streaming'} status={message.status} conversationId={conversationId} subagents={subagents} onOpenLink={onOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
+          <RunSteps steps={message.steps} streaming={message.status === 'streaming'} status={message.status} conversationId={conversationId} subagents={subagents} onOpenLink={handleOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
         ) : message.tools.length > 0 && (
           <ToolList tools={message.tools} streaming={message.status === 'streaming'} />
         )}
@@ -522,7 +523,7 @@ export function MessageView({
           />
         )}
         {message.text ? (
-          <MarkdownContent content={message.text} onOpenLink={onOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
+          <MarkdownContent content={message.text} onOpenLink={handleOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
         ) : message.status === 'streaming' ? (
           <div className="thinking-indicator" role="status" aria-live="polite" aria-label={ui("Astra 正在思考")}>
             <span /><span /><span /><em>{ui("正在思考")}</em>
@@ -561,4 +562,4 @@ export function MessageView({
       </div>
     </article>
   )
-}
+})

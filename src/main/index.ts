@@ -60,7 +60,7 @@ import { CapabilityEventStore } from './capability-events'
 import { readCapabilityCenter } from './capability-center'
 import { appendThinkingDetail, completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
 import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection } from './subagents'
-import { attachmentRoot, isAttachmentPath, publishImageAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
+import { attachmentRoot, isAttachmentPath, publishFileAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { withFilePrompt } from './file-policy'
 import { fileAccessSnapshot, inspectDocumentsAccess, openFilesAndFoldersSettings } from './file-access'
 import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, workspaceDefinition } from './workspace-policy'
@@ -340,7 +340,7 @@ function resolveConversationTarget(target: ConversationTarget): Conversation | n
   return conversation
 }
 
-async function snapshot(publish = false): Promise<DesktopSnapshot> {
+async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: number }> {
   const data = await store.load()
   conversationBrowsers?.hideOther(selectedConversationTarget())
   await conversationPersistence.recoverImportedWorkspaces()
@@ -4304,7 +4304,7 @@ function desktopCommands(): DesktopCommands {
       conversation.unread = false
       notificationCenter.markConversationRead(id)
       await store.save()
-      await broadcast()
+      return (await snapshot(true)).revision
     },
     openNotification: (id) => notificationCenter.open(String(id)),
     markAllNotificationsRead: async () => notificationCenter.clear(),
@@ -4506,12 +4506,12 @@ async function publishConversationArtifact(conversationId: string, sourcePath: s
   if (!conversation) throw new Error('发布目标会话不存在或已关闭。')
   const workspace = workspaceForConversation(conversation)
   if (workspace.available === false) throw new Error('发布目标会话的项目目录不存在。')
-  const attachment = await publishImageAttachment(workspace.path, sourcePath)
+  const attachment = await publishFileAttachment(workspace.path, sourcePath)
   const now = new Date().toISOString()
   const message: ChatMessage = {
     id: crypto.randomUUID(),
     role: 'assistant',
-    text: `已发布图片附件：${attachment.name}`,
+    text: attachment.kind === 'image' ? `已发布图片附件：${attachment.name}` : `已发布文件附件：${attachment.name}`,
     createdAt: now,
     status: 'completed',
     tools: [],

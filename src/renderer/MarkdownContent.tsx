@@ -1,5 +1,5 @@
 import { ui } from '@shared/ui-language'
-import { Children, isValidElement, useEffect, useState, type ReactNode } from 'react'
+import { Children, isValidElement, memo, useEffect, useState, type ReactNode } from 'react'
 import { Dropdown, Image, type MenuProps } from 'antd'
 import { CopyOutlined, DownloadOutlined, FileTextOutlined, FolderOpenOutlined, GlobalOutlined, LinkOutlined } from '@ant-design/icons'
 import ReactMarkdown from 'react-markdown'
@@ -14,7 +14,7 @@ function textContent(node: ReactNode): string {
   return ''
 }
 
-export function MarkdownContent({
+export const MarkdownContent = memo(function MarkdownContent({
   content,
   onOpenLink,
   baseDirectory = '',
@@ -141,4 +141,4 @@ export function MarkdownContent({
       </ReactMarkdown>
     </div>
   )
-}
+})

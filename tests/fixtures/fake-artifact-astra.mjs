@@ -63,7 +63,7 @@ input.on('line', (line) => {
           timeout: 30_000,
         })
         log({ ok: true, sourcePath, ...context, result: JSON.parse(stdout) })
-        complete(turnId, '图片已发布。')
+        complete(turnId, /\.(png|jpe?g|webp|gif)$/i.test(sourcePath) ? '图片已发布。' : '文件已发布。')
       } catch (error) {
         log({ ok: false, sourcePath, ...context, error: String(error.stderr || error.stdout || error.message) })
         complete(turnId, '图片发布失败。')
