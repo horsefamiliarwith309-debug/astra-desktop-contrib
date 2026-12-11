@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { Alert, Button, Drawer, Pagination, Spin } from 'antd'
 import { CheckCircleFilled, CodeOutlined, DownOutlined, RightOutlined } from '@ant-design/icons'
 import type { WorkspaceChangeSet, WorkspaceReviewFile, WorkspaceReviewPage } from '@shared/types'
-import { CodeBlock } from './CodeBlock'
+import { DiffCommentEditor } from './DiffCommentEditor'
 
 function actionErrorMessage(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error)
@@ -20,7 +20,7 @@ const fileUnavailableLabels: Record<NonNullable<WorkspaceReviewFile['unavailable
   unreadable: '无法保存该文件的 Diff。',
 }
 
-function FileReview({ conversationId, changeSet }: { conversationId: string; changeSet: WorkspaceChangeSet }) {
+function FileReview({ conversationId, changeSet, onDraft }: { conversationId: string; changeSet: WorkspaceChangeSet; onDraft?: (text: string) => void }) {
   const [filePage, setFilePage] = useState(1)
   const [file, setFile] = useState<WorkspaceReviewFile | null>(null)
   const [chunk, setChunk] = useState(1)
@@ -100,7 +100,7 @@ function FileReview({ conversationId, changeSet }: { conversationId: string; cha
         </>
       )}
       {current?.patch !== undefined && (
-        <CodeBlock key={request} code={current.patch} language="diff" className="change-review-diff" />
+        <DiffCommentEditor key={request} patch={current.patch} path={file?.path} sourceMessageId={changeSet.messageId} onDraft={onDraft} />
       )}
     </div>
   )
@@ -109,9 +109,11 @@ function FileReview({ conversationId, changeSet }: { conversationId: string; cha
 export function ChangeSummaryCard({
   conversationId,
   changeSet,
+  onCommentDraft,
 }: {
   conversationId: string
   changeSet: WorkspaceChangeSet
+  onCommentDraft?: (text: string) => void
 }) {
   const [expanded, setExpanded] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
@@ -141,6 +143,10 @@ export function ChangeSummaryCard({
     }
   }
 
+  const draft = onCommentDraft && ((text: string) => {
+    onCommentDraft(text)
+    setReviewOpen(false)
+  })
   return (
     <section className={`change-summary-card${changeSet.undoneAt ? ' is-undone' : ''}`} aria-label={ui("任务期间的工作区变化")}>
       <div className="change-summary-main">
@@ -185,9 +191,9 @@ export function ChangeSummaryCard({
       <div className="change-summary-footer">{ui("包含任务运行期间工作区内的全部变化。")}</div>
       <Drawer title={ui("审阅改动")} open={reviewOpen} onClose={() => setReviewOpen(false)} size="min(720px, 100vw)" className="change-review-drawer" styles={{ body: { padding: 16 } }}>
         {changeSet.fileReview ? (
-          reviewOpen && <FileReview conversationId={conversationId} changeSet={changeSet} />
+          reviewOpen && <FileReview conversationId={conversationId} changeSet={changeSet} onDraft={draft} />
         ) : (
-          <CodeBlock code={patch || ui("没有可显示的 Diff。")} language={patch ? 'diff' : ''} className="change-review-diff" />
+          reviewOpen && <DiffCommentEditor patch={patch} sourceMessageId={changeSet.messageId} onDraft={draft} />
         )}
       </Drawer>
     </section>

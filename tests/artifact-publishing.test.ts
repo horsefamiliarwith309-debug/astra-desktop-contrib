@@ -31,7 +31,7 @@ describe('publish_artifact automation action', () => {
     )
 
     await expect(service.execute('publish_artifact', { path: '/tmp/image.png' })).rejects.toThrow('必须关联当前会话')
-    await expect(service.execute('publish_artifact', { path: '' }, undefined, 'conversation-a')).rejects.toThrow('图片路径无效')
+    await expect(service.execute('publish_artifact', { path: '' }, undefined, 'conversation-a')).rejects.toThrow('文件路径无效')
     expect(publish).not.toHaveBeenCalled()
   })
 })
