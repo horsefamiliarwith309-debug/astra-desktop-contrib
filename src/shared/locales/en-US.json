@@ -2056,5 +2056,12 @@
   "子智能体已结束，请查看最终状态。": "The subagent has finished. Check the final status.",
   "引用结果到主会话": "Quote result in main conversation",
   "[子智能体结果 · {0}]\n{1}": "[Subagent result · {0}]\n{1}",
-  "[内容较长，已截断]": "[Long content, truncated]"
+  "[内容较长，已截断]": "[Long content, truncated]",
+  "接收端已结束，未确认接收": "Recipient finished, receipt unconfirmed",
+  "投递被拒绝": "Delivery rejected",
+  "无法确认投递": "Delivery unconfirmed",
+  "交接记录": "Handoff log",
+  "同批智能体": "This group",
+  "接收端已收到": "Received by the target runtime",
+  "已入队，未确认接收": "Queued, receipt unconfirmed"
 }

@@ -621,6 +621,15 @@ export interface WorkspaceBriefing {
   project: ProjectKnowledge
 }
 
+export type SubagentHandoff = {
+  id: string
+  from: string
+  to: string
+  received: boolean
+  unavailable?: 'rejected' | 'unconfirmed' | 'finished'
+  summary?: string
+}
+
 export type SubagentAction =
   | { action: 'guide'; intentId: string; text: string }
   | { action: 'stop' }
@@ -637,6 +646,7 @@ export type SubagentMetadata = {
   stepId: string
   runId?: string
   parentRunId?: string
+  handoffs?: SubagentHandoff[]
   result?: string
   error?: string
 }

@@ -1,4 +1,4 @@
-import type { ChatMessage, Conversation, RunStep, SubagentStatus, ToolCall } from '@shared/types'
+import type { ChatMessage, Conversation, RunStep, SubagentHandoff, SubagentStatus, ToolCall } from '@shared/types'
 import { stepDefinitionForTool } from './run-steps'
 
 export type AstraRunSummary = {
@@ -178,6 +178,83 @@ export function parseAstraSessionInspection(value: unknown): AstraSessionInspect
   return { runs, messages, messagesByRunId, eventsByRunId }
 }
 
+export function subagentHandoffs(inspection: AstraSessionInspection, runId: string, parentRunId: string): SubagentHandoff[] {
+  const batch = new Map(inspection.runs.filter((run) => run.parentRunId === parentRunId).map((run) => [run.runId, run]))
+  if (!batch.has(runId)) return []
+  const result = new Map<string, SubagentHandoff>()
+  const terminal = (id: string) => {
+    const child = batch.get(id)
+    return child && subagentStatus(child.status) !== 'running'
+  }
+  const eventArray = (observer: string) => (inspection.eventsByRunId.get(observer) ?? []).map((event) =>
+    typeof event.event_type === 'string' ? { ...record(event.data), type: event.event_type } : event)
+  const label = (party: JsonRecord, fallback: string) => {
+    const id = typeof party.run_id === 'string' ? party.run_id : fallback
+    return batch.get(id)?.name || (typeof party.agent_id === 'string' ? party.agent_id : id)
+  }
+  for (const observer of [parentRunId, ...batch.keys()]) {
+    for (const event of eventArray(observer)) {
+      if (event.type !== 'agent_communication' || event.schema_version !== 'astra.agent_communication.v1') continue
+      const from = record(event.from)
+      const target = record(event.to)
+      const to = target.kind === 'direct' ? record(target.address) : {}
+      const direction = event.direction
+      const id = event.message_id
+      if (typeof id !== 'string' || !id || (direction !== 'received' && direction !== 'sent')) continue
+      const fromRun = from.run_id
+      const toRun = to.run_id
+      const direct = typeof fromRun === 'string' && typeof toRun === 'string'
+        && (batch.has(fromRun) || fromRun === parentRunId) && (batch.has(toRun) || toRun === parentRunId)
+        && (fromRun === runId || toRun === runId)
+      const broadcast = target.kind === 'broadcast' && target.delegation_id === parentRunId
+        && (fromRun === runId || (direction === 'received' && observer === runId))
+      if (!direct && !broadcast) continue
+      const key = `${id}:${String(toRun ?? (direction === 'received' ? observer : 'broadcast'))}`
+      const previous = result.get(key)
+      const received = direction === 'received' || previous?.received === true
+      const summary = typeof event.summary === 'string' ? event.summary.slice(0, 1000) : undefined
+      result.set(key, {
+        id: key,
+        from: label(from, ''),
+        to: direct ? label(to, '') : direction === 'received' ? label(record(event.observed_by), observer) : '',
+        received,
+        ...(!received && typeof toRun === 'string' && terminal(toRun) ? { unavailable: 'finished' } : {}),
+        summary: summary ?? previous?.summary,
+      })
+    }
+  }
+  // Rejected delivery never enters the mailbox. Only typed tool receipts supply
+  // that evidence; the absence of a received event only means unconfirmed.
+  const events = eventArray(runId)
+  const requests = new Map(events.flatMap((event) => {
+    const args = record(event.args ?? event.arguments)
+    const id = event.request_id ?? event.call_id ?? event.tool_call_id
+    return event.type === 'tool_request' && args.action === 'send_message' && typeof id === 'string' && typeof args.to === 'string'
+      ? [[id, args.to] as const] : []
+  }))
+  for (const event of events) {
+    if (event.type !== 'tool_call_end' && event.type !== 'tool_result') continue
+    const id = event.request_id ?? event.call_id ?? event.tool_call_id
+    const to = typeof id === 'string' ? requests.get(id) : undefined
+    if (!to) continue
+    let receipt = record(event.result ?? event.output)
+    if (typeof (event.result ?? event.output) === 'string') {
+      try { receipt = record(JSON.parse(String(event.result ?? event.output))) } catch { continue }
+    }
+    if (receipt.action !== 'send_message' || receipt.success !== false) continue
+    const unavailable = receipt.status === 'rejected' ? 'rejected' : 'unconfirmed'
+    result.set(`tool:${id}`, {
+      id: `tool:${id}`,
+      from: batch.get(runId)?.name ?? runId,
+      to: batch.get(to.split('@').at(-1) ?? '')?.name ?? to,
+      received: false,
+      unavailable,
+      summary: typeof receipt.reason === 'string' ? receipt.reason.slice(0, 1000) : undefined,
+    })
+  }
+  return [...result.values()].slice(-50)
+}
+
 export function subagentStatus(value: string): SubagentStatus {
   const status = value.toLowerCase()
   if (['completed', 'complete', 'succeeded', 'success', 'finished'].includes(status)) return 'completed'
@@ -187,7 +264,7 @@ export function subagentStatus(value: string): SubagentStatus {
 }
 
 export function isSubagentControlAction(description: string): boolean {
-  return /^(?:Agent:\s*(?:wait|get_result|list|send_message|run_chain)\b|Send message:)/i.test(description.trim())
+  return /^(?:Agent:\s*(?:wait|get_result|list|send_message|run_chain)\b|Send message:|Get agent result:|Running chain:)/i.test(description.trim())
 }
 
 export function messagesForRun(inspection: AstraSessionInspection, runId: string): ChatMessage[] {
