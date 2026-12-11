@@ -1,7 +1,8 @@
 import { app, protocol, WebContentsView } from 'electron'
 import { mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { MAX_FILE_ATTACHMENTS, MAX_IMAGE_BYTES } from '@shared/constants'
+import { MAX_FILE_ATTACHMENTS, MAX_FILE_BYTES, MAX_IMAGE_BYTES } from '@shared/constants'
+import { classifyFile } from '@shared/files'
 import type { FileAttachment, FileAttachmentInput } from '@shared/types'
 import { analyzeDocument } from './document-analysis'
 import { attachmentProtocolUrl, parseFileDataUrl, parseImageDataUrl, sanitizeAttachmentName } from './file-policy'
@@ -115,16 +116,17 @@ async function canDecodeImage(dataUrl: string): Promise<boolean> {
   }
 }
 
-/** Copy an existing local image into the attachment store after enforcing path and decode boundaries. */
-export async function publishImageAttachment(workspacePath: string, sourcePath: string): Promise<FileAttachment> {
-  if (!sourcePath.trim()) throw new Error('请提供要发布的图片路径。')
+/** Copy an authorized output into the conversation attachment store. */
+export async function publishFileAttachment(workspacePath: string, sourcePath: string): Promise<FileAttachment> {
+  if (!sourcePath.trim()) throw new Error('请提供要发布的文件路径。')
   let resolved: string
   try {
     resolved = await realpath(path.resolve(workspacePath, sourcePath))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`图片不存在：${sourcePath}`)
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`文件不存在：${sourcePath}`)
     throw error
   }
+  const file = classifyFile(resolved)
   const allowedRoots = await Promise.all([workspacePath, automationRoot()].map(async (root) => {
     try {
       return await realpath(root)
@@ -133,19 +135,21 @@ export async function publishImageAttachment(workspacePath: string, sourcePath: 
     }
   }))
   if (!allowedRoots.some((root) => root && isPathInside(root, resolved))) {
-    throw new Error('只能发布当前工作区或 Astra Desktop 自动化目录中的图片。')
+    throw new Error('只能发布当前工作区或 Astra Desktop 自动化目录中的文件。')
   }
   const info = await stat(resolved)
   if (!info.isFile()) throw new Error('发布目标不是文件。')
-  if (info.size > MAX_IMAGE_BYTES) throw new Error('单张图片不能超过 5 MB。')
-  const extension = path.extname(resolved).slice(1).toLowerCase()
-  const mimeType = MIME_TYPES[extension]
-  if (!mimeType) throw new Error('仅支持发布 PNG、JPEG、WebP 和 GIF 图片。')
+  if (!file) throw new Error('此文件类型暂不支持发布。')
+  const maxBytes = file.kind === 'image' ? MAX_IMAGE_BYTES : MAX_FILE_BYTES
+  if (info.size > maxBytes) throw new Error(`发布文件超过 ${maxBytes / 1024 / 1024} MB。`)
+  const { mimeType } = file
   const buffer = await readFile(resolved)
   const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`
-  parseImageDataUrl(dataUrl)
-  if (!await canDecodeImage(dataUrl)) {
-    throw new Error('图片无法解码，请提供有效的 PNG、JPEG、WebP 或 GIF 文件。')
+  if (file.kind === 'image') {
+    parseImageDataUrl(dataUrl)
+    if (!await canDecodeImage(dataUrl)) {
+      throw new Error('图片无法解码，请提供有效的 PNG、JPEG、WebP 或 GIF 文件。')
+    }
   }
   const [attachment] = await saveFileAttachments([{
     name: path.basename(resolved),
