@@ -112,7 +112,7 @@ import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
 import { VoicePermissionModal } from './VoicePermissionModal'
 import { interjectionFeedbackLabel, type ComposerInterjectionFeedback } from './interjection-feedback'
-import { insertVoiceTranscript } from './voice-input'
+import { voiceTranscriptInsertion } from './voice-input'
 import { createAntTheme } from './theme'
 import './styles.css'
 
@@ -3024,8 +3024,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     const textarea = inputRef.current?.resizableTextArea?.textArea
                     const start = textarea?.selectionStart ?? draft.length
                     const end = textarea?.selectionEnd ?? start
-                    setDraft((current) => insertVoiceTranscript(current, text, start, end))
-                    window.requestAnimationFrame(() => inputRef.current?.focus())
+                    let caret = start
+                    setDraft((current) => {
+                      const insertion = voiceTranscriptInsertion(current, text, start, end)
+                      caret = insertion.caret
+                      return insertion.text
+                    })
+                    window.requestAnimationFrame(() => {
+                      const input = inputRef.current
+                      input?.focus()
+                      input?.resizableTextArea?.textArea.setSelectionRange(caret, caret)
+                    })
                   }}
                 />
                 <div className="composer-context">{activeWorkspace ? <WorkspaceIcon workspace={activeWorkspace} size="composer" /> : <FolderOutlined />}<span>{activeWorkspace?.name || ui("选择项目")}</span></div>
