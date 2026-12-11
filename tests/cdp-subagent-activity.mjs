@@ -215,6 +215,51 @@ try {
   await screenshot('subagent-activity-390', 390, 844)
   results.keyboardSpaceAndResponsiveScreenshots = true
 
+  const compare = 'document.querySelector(".subagent-compare-actions button")'
+  await evaluate(`${compare}.focus(); ${compare}.click()`)
+  await waitFor(() => evaluate('document.querySelectorAll(".subagent-compare-column").length === 2'), 'two comparison columns')
+  const compareColumns = () => evaluate('[...document.querySelectorAll(".subagent-compare-column")].map(column => column.textContent)')
+  let columns = await compareColumns()
+  assert(columns[0].includes('REVIEW_RESULT') && columns[0].includes('已完成'))
+  assert(columns[1].includes('SEARCH_PROGRESS') && columns[1].includes('失败'))
+  assert(!columns.some((column) => column.includes('OTHER_PARENT_ONLY')))
+
+  const captureComparison = async (width, height, filename, sideBySide) => {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    const boxes = await evaluate(`[...document.querySelectorAll('.subagent-compare-column')].map(column => {
+      const rect = column.getBoundingClientRect()
+      return { x: rect.x, y: rect.y, right: rect.right }
+    })`)
+    assert(boxes.every((box) => box.x >= 0 && box.right <= width))
+    assert.equal(boxes[0].y === boxes[1].y, sideBySide)
+    const image = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+    await writeFile(path.join(evidence, filename), Buffer.from(image.data, 'base64'))
+  }
+  await captureComparison(1440, 900, 'subagent-compare-1440.png', true)
+  await captureComparison(390, 844, 'subagent-compare-390.png', false)
+  await evaluate('document.querySelector(".subagent-compare-picker [role=combobox]").focus()')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 })
+  await waitFor(() => evaluate('document.querySelector(".subagent-compare-picker [role=combobox]").getAttribute("aria-expanded") === "true"'), 'keyboard opens comparison picker')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40 })
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await waitFor(async () => (await compareColumns())[1]?.includes('SYNTHETIC_FAILURE'), 'failed comparison selected via keyboard')
+  columns = await compareColumns()
+  assert(columns[0].includes('REVIEW_RESULT') && columns[1].includes('FAILURE_RESULT'))
+  await evaluate('document.querySelector(".subagent-compare-close").click()')
+  await waitFor(() => evaluate('!document.querySelector(".subagent-compare-column")?.getClientRects().length'), 'comparison closes')
+  assert.equal(await evaluate('document.querySelector(".composer textarea").value'), draft)
+  assert((await detailText()).includes('REVIEW_RESULT'))
+  results.comparisonResponsiveKeyboardAndDraft = true
+
+  await evaluate('document.querySelector(".subagent-result-actions button").click()')
+  await waitFor(() => evaluate('document.querySelector(".composer textarea").value.includes("REVIEW_RESULT")'), 'result added to main draft')
+  const quotedDraft = await evaluate('document.querySelector(".composer textarea").value')
+  assert(quotedDraft.startsWith(draft) && quotedDraft.includes('代码审阅 Reviewer'))
+  assert(!quotedDraft.includes('FAILURE_RESULT'))
+  results.quotePreservesExistingDraft = true
+
   await call('selectConversation', other.id)
   await waitFor(() => evaluate('document.querySelector(".header-title h1")?.textContent === "另一个主会话"'), 'other conversation')
   assert(await evaluate('document.querySelectorAll(".subagent-activity-rail .subagent-rail-button").length === 1'))
@@ -234,7 +279,7 @@ try {
   await writeFile(path.join(evidence, 'result.json'), JSON.stringify({
     results,
     environment: 'Isolated synthetic Electron; no real account, credentials, or private conversations',
-    screenshots: ['subagent-activity-1440.png', 'subagent-activity-390.png'],
+    screenshots: ['subagent-activity-1440.png', 'subagent-activity-390.png', 'subagent-compare-1440.png', 'subagent-compare-390.png'],
   }, null, 2))
   console.log(JSON.stringify({ ok: true, results, evidence }, null, 2))
 } finally {

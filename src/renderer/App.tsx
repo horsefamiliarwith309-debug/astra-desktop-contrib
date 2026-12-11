@@ -76,6 +76,8 @@ import { ApprovalCard } from './ApprovalCard'
 import { AutomationBar } from './AutomationBar'
 import { BrowserPanel } from './BrowserPanel'
 import { ContextDrawer } from './ContextDrawer'
+import { WorkspaceTaskTemplates } from './WorkspaceTaskTemplates'
+import { ConversationArtifacts } from './ConversationArtifacts'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
 import { SubagentActivityRail } from './SubagentActivityRail'
@@ -112,7 +114,7 @@ import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
 import { VoicePermissionModal } from './VoicePermissionModal'
 import { interjectionFeedbackLabel, type ComposerInterjectionFeedback } from './interjection-feedback'
-import { insertVoiceTranscript } from './voice-input'
+import { voiceTranscriptInsertion } from './voice-input'
 import { createAntTheme } from './theme'
 import './styles.css'
 
@@ -1005,10 +1007,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [codexImporting, setCodexImporting] = useState(false)
   const [codexImportProgress, setCodexImportProgress] = useState<CodexImportProgress | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
+  const [taskTemplateTarget, setTaskTemplateTarget] = useState<string | null>(null)
+  const [artifactConversationId, setArtifactConversationId] = useState<string | null>(null)
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
-  const [notificationTarget, setNotificationTarget] = useState<NotificationTarget | null>(null)
+  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean }) | null>(null)
   const [pendingSelection, setPendingSelection] = useState<PendingConversationSelection | null>(null)
   const pendingConversationId = clearAcknowledgedConversationSelection(pendingSelection, snapshot?.revision ?? 0)?.id ?? null
   const [messageWindow, setMessageWindow] = useState<{ conversationId: string; visibleCount: number; messageCount: number } | null>(null)
@@ -1226,6 +1230,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const setDraft = useCallback((value: string | ((current: string) => string)) => {
     updateDraft((current) => ({ ...current, text: typeof value === 'function' ? value(current.text) : value }))
   }, [updateDraft])
+  const addDiffCommentDraft = useCallback((text: string) => {
+    setDraft((current) => [current, text].filter(Boolean).join('\n\n'))
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }, [setDraft])
   const setPendingFiles = useCallback((value: FileAttachmentInput[] | ((current: FileAttachmentInput[]) => FileAttachmentInput[])) => {
     updateDraft((current) => ({ ...current, files: typeof value === 'function' ? value(current.files) : value }))
   }, [updateDraft])
@@ -1374,6 +1382,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setDispatchTarget(null)
     setReferenceOpen(false)
     setContextOpen(false)
+    setTaskTemplateTarget(null)
+    setArtifactConversationId(null)
     setRenameTarget(null)
     setGroupTarget(null)
     setNotificationTarget(null)
@@ -1474,6 +1484,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setNotificationTarget({ conversationId: conversation.id, messageId })
   }, [conversation])
 
+  const revealOriginalDiff = useCallback((messageId: string) => {
+    if (conversation?.messages.some((item) => item.id === messageId && item.changes)) {
+      setNotificationTarget({ conversationId: conversation.id, messageId, openDiff: true })
+    }
+  }, [conversation])
+
   useEffect(() => {
     if (!notificationTarget || notificationTarget.conversationId !== conversation?.id) return
     if (notificationTarget.messageId) {
@@ -1497,6 +1513,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setShowJumpToLatest(true)
       element.scrollIntoView({ behavior: 'instant', block: 'center' })
       element.classList.add('notification-focus')
+      if (notificationTarget.openDiff) element.querySelector<HTMLButtonElement>('.change-summary-actions button')?.click()
       window.setTimeout(() => element.classList.remove('notification-focus'), 1800)
       setNotificationTarget(null)
     })
@@ -1984,6 +2001,32 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
   }, [paletteQuery])
 
+  const bookmarkedIds = useMemo(() => new Set((snapshot?.messageBookmarks ?? [])
+    .filter((item) => item.conversationId === conversation?.id)
+    .map((item) => item.messageId)), [snapshot?.messageBookmarks, conversation?.id])
+  const bookmarkMessage = useCallback((messageId: string, saved: boolean) => {
+    if (conversation) void execute(() => window.astraDesktop.setMessageBookmark(conversation.id, messageId, saved))
+  }, [conversation?.id, execute])
+  const openBookmark = useCallback((conversationId: string, messageId: string, reference = false) => {
+    const revision = accountRevisionRef.current
+    setView('chat')
+    setNavigationOpen(false)
+    void execute(async () => {
+      const text = await window.astraDesktop.readMessageBookmark(conversationId, messageId)
+      if (revision !== accountRevisionRef.current) return
+      if (reference) {
+        const target = await window.astraDesktop.newConversation()
+        if (revision !== accountRevisionRef.current) return
+        updateDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }), conversationTargetKey({
+          workspaceId: target.workspaceId, conversationId: target.id,
+        }))
+      } else {
+        await requestConversationSelection(conversationId)
+        if (revision === accountRevisionRef.current) setNotificationTarget({ conversationId, messageId })
+      }
+    })
+  }, [execute, requestConversationSelection, updateDraft])
+
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const query = paletteQuery.trim().toLocaleLowerCase()
     const commands: PaletteItem[] = [
@@ -2107,12 +2150,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           run: () => selectConversationById(item.id),
         } satisfies PaletteItem
       })
-    return [...secretMatches, ...commandMatches, ...conversationMatches]
+    const bookmarks = (snapshot?.messageBookmarks ?? []).filter((item) =>
+      matchText(`${ui("收藏消息")} ${item.preview} ${item.conversationTitle}`)).slice(0, 12).flatMap((item) => {
+        const key = `bookmark:${item.conversationId}:${item.messageId}`
+        const description = `${item.conversationTitle} · ${item.preview}`
+        const section = ui("收藏消息")
+        if (item.unavailable) return [{
+          id: key, section, icon: <StarFilled />, label: ui("移除不可用的收藏"), detail: description,
+          run: () => void execute(() => window.astraDesktop.setMessageBookmark(item.conversationId, item.messageId, false)),
+        }]
+        return [
+          { id: key, section, icon: <StarFilled />, label: item.preview, detail: item.conversationTitle, run: () => openBookmark(item.conversationId, item.messageId) },
+          { id: `${key}:reference`, section, icon: <LinkOutlined />, label: ui("引用收藏消息并新建会话"), detail: description, run: () => openBookmark(item.conversationId, item.messageId, true) },
+        ]
+      })
+    return [...secretMatches, ...bookmarks, ...commandMatches, ...conversationMatches]
   }, [
     applyPromptTemplate,
     conversation,
     exportConversation,
     newConversation,
+    openBookmark,
+    execute,
     openImportView,
     openUsageView,
     openWorkView,
@@ -2615,6 +2674,18 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </span>
               </Button>
             </Tooltip>
+            {activeWorkspace && !conversationReadOnly && !pendingConversationId && (
+              <Tooltip title={ui("工作区任务模板")}>
+                <Button type="text" icon={<BookOutlined />} aria-label={ui("工作区任务模板")}
+                  onClick={() => setTaskTemplateTarget(composerKey)} />
+              </Tooltip>
+            )}
+            {conversation && !pendingConversationId && (
+              <Tooltip title={ui("会话成果")}>
+                <Button type="text" icon={<InboxOutlined />} aria-label={ui("会话成果")}
+                  onClick={() => setArtifactConversationId(conversation.id)} />
+              </Tooltip>
+            )}
             <Tooltip title={ui("命令面板（⌘K）")}><Button type="text" className="header-command-button" icon={<MacCommandOutlined />} aria-label={ui("打开命令面板")} onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteActiveIndex(0) }} /></Tooltip>
             <Dropdown
               menu={{
@@ -2740,6 +2811,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 onBranchCheckpoint={branchCheckpoint}
                 onEditMessage={openMessageEdit}
                 onRegenerateMessage={regenerateMessage}
+                bookmarkedIds={bookmarkedIds}
+                onBookmarkMessage={bookmarkMessage}
+                onDiffCommentDraft={conversationReadOnly ? undefined : addDiffCommentDraft}
+                onRevealDiff={revealOriginalDiff}
                 onBranchMessage={branchFromMessage}
                 canRetry={!running && !messageActionBusy}
                 submittingFirstId={submittingFirstId}
@@ -2794,6 +2869,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             parentConversationId={conversation.id}
             subagents={snapshot.subagents}
             onOpenLink={(href) => openLink(href, activeWorkspace?.path || '')}
+            controllableIds={snapshot.controllableSubagentIds}
+            retryTargets={snapshot.subagentRetryTargets}
+            onOpenRetry={conversationReadOnly ? undefined : selectConversationById}
+            onReferenceResult={conversationReadOnly ? undefined : (text) => {
+              setDraft((current) => [current, text].filter(Boolean).join('\n\n'))
+              requestAnimationFrame(() => inputRef.current?.focus())
+            }}
             baseDirectory={activeWorkspace?.path || ''}
             onLinkAction={handleLinkAction}
           />
@@ -3024,8 +3106,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     const textarea = inputRef.current?.resizableTextArea?.textArea
                     const start = textarea?.selectionStart ?? draft.length
                     const end = textarea?.selectionEnd ?? start
-                    setDraft((current) => insertVoiceTranscript(current, text, start, end))
-                    window.requestAnimationFrame(() => inputRef.current?.focus())
+                    let caret = start
+                    setDraft((current) => {
+                      const insertion = voiceTranscriptInsertion(current, text, start, end)
+                      caret = insertion.caret
+                      return insertion.text
+                    })
+                    window.requestAnimationFrame(() => {
+                      const input = inputRef.current
+                      input?.focus()
+                      input?.resizableTextArea?.textArea.setSelectionRange(caret, caret)
+                    })
                   }}
                 />
                 <div className="composer-context">{activeWorkspace ? <WorkspaceIcon workspace={activeWorkspace} size="composer" /> : <FolderOutlined />}<span>{activeWorkspace?.name || ui("选择项目")}</span></div>
@@ -3099,6 +3190,30 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           </>
         )}
         {browserOpen && view === 'chat' && <BrowserPanel key={composerKey} target={conversationTarget} onClose={() => setBrowserOpen(false)} />}
+        {view === 'chat' && activeWorkspace && taskTemplateTarget === composerKey && !pendingConversationId && (
+          <WorkspaceTaskTemplates
+            key={composerKey}
+            workspaceId={activeWorkspace.id}
+            workspaceName={activeWorkspace.name}
+            templates={(snapshot.taskTemplates ?? []).filter((item) => item.workspaceId === activeWorkspace.id)}
+            onClose={() => setTaskTemplateTarget(null)}
+            onUse={(request) => {
+              setDraft((current) => [current, request].filter(Boolean).join('\n\n'))
+              setTaskTemplateTarget(null)
+              requestAnimationFrame(() => inputRef.current?.focus())
+            }}
+          />
+        )}
+        {view === 'chat' && conversation && artifactConversationId === conversation.id && !pendingConversationId && (
+          <ConversationArtifacts
+            conversation={conversation}
+            onClose={() => setArtifactConversationId(null)}
+            onReveal={(id) => {
+              setArtifactConversationId(null)
+              requireMessageForNavigation(id)
+            }}
+          />
+        )}
         {view === 'chat' && (documentPreview || documentLoading || documentError) && (
           <DocumentPanel
             document={documentPreview}
