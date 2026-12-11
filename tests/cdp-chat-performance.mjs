@@ -36,7 +36,8 @@ await writeFile(path.join(localState, 'auth.json'), JSON.stringify({
 
 const now = Date.now()
 const iso = new Date(now).toISOString()
-const messages = Array.from({ length: 120 }, (_, index) => ({
+const historyLength = 600
+const messages = Array.from({ length: historyLength }, (_, index) => ({
   id: `m-${index}`,
   role: index % 2 === 0 ? 'user' : 'assistant',
   text: index % 2 === 0
@@ -44,7 +45,7 @@ const messages = Array.from({ length: 120 }, (_, index) => ({
     : `历史回答 ${index}，包含 **Markdown** 内容。${index % 20 === 1 ? '\n\n```ts\nconst answer = ' + index + '\n```' : ''}`,
   status: 'completed',
   tools: [],
-  createdAt: new Date(now - (120 - index) * 1000).toISOString(),
+  createdAt: new Date(now - (historyLength - index) * 1000).toISOString(),
 }))
 const conversation = (id, title, contents) => ({
   id,
@@ -60,8 +61,8 @@ const conversation = (id, title, contents) => ({
   messages: contents,
 })
 const longConversation = conversation('chat-long', '长会话性能验收', messages)
-const targetA = conversation('chat-a', '切换目标 A', [messages[118]])
-const targetB = conversation('chat-b', '切换目标 B', [messages[119]])
+const targetA = conversation('chat-a', '切换目标 A', [messages.at(-2)])
+const targetB = conversation('chat-b', '切换目标 B', [messages.at(-1)])
 for (const item of [longConversation, targetA, targetB]) {
   await writeFile(item.sourcePath, JSON.stringify({ version: 1, ...item }))
 }
@@ -209,7 +210,7 @@ try {
   }
   await new Promise((resolve) => setTimeout(resolve, 500))
   assert.equal(await evaluate('document.querySelectorAll(".message-list [data-message-id]").length'), 40)
-  assert.equal(await evaluate('document.querySelectorAll(".message-navigation-item").length'), 60)
+  assert.equal(await evaluate('document.querySelectorAll(".message-navigation-item").length'), historyLength / 2)
   assert.equal(await evaluate('document.body.scrollWidth <= window.innerWidth'), true)
   await screenshot('long-conversation-window')
 
@@ -228,7 +229,7 @@ try {
   const scriptStarted = await metricValue('ScriptDuration')
   for (let index = 0; index < 16; index += 1) await setInput(`输入性能验收 ${index}`)
   await new Promise((resolve) => setTimeout(resolve, 300))
-  const inputScriptMs = (await metricValue('ScriptDuration')) - scriptStarted
+  const inputScriptMs = ((await metricValue('ScriptDuration')) - scriptStarted) * 1_000
   assert.equal(await evaluate('document.querySelector(".composer-input").value'), '输入性能验收 15')
   assert.equal(await evaluate('window.__performanceMutations'), 0)
   await evaluate('window.__performanceObserver.disconnect()')
@@ -252,9 +253,42 @@ try {
   assert(Math.abs(firstAfterTop - firstBefore.top) <= 3, `Prepend moved the reading anchor by ${firstAfterTop - firstBefore.top}px`)
 
   step = 'hidden-navigation'
-  await evaluate('document.querySelector(\'a[href="#message-m-0"]\').click()')
-  await waitFor('document.querySelectorAll(".message-list [data-message-id]").length === 120')
+  const firstMountedId = () => evaluate('document.querySelector(".message-list [data-message-id]")?.dataset.messageId')
+  await evaluate(`document.querySelector('a[href="#message-m-0"]').click()`)
+  await waitFor('Boolean(document.getElementById("message-m-0")?.classList.contains("notification-focus"))')
+  assert.equal(await evaluate('document.querySelectorAll(".message-list [data-message-id]").length'), 40)
+  assert.equal(await evaluate('Boolean(document.getElementById("message-m-599"))'), false)
+  await waitFor(`(() => {
+    const target = document.getElementById('message-m-0').getBoundingClientRect();
+    const viewport = document.querySelector('.chat-scroll').getBoundingClientRect();
+    return target.top >= viewport.top && target.bottom <= viewport.bottom;
+  })()`)
+  await screenshot('history-target')
+  await evaluate('document.querySelector(".message-list-load-later button").scrollIntoView({ block: "center" })')
+  await screenshot('history-load-later')
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+  await evaluate('document.querySelector(".message-list-load-later button").scrollIntoView({ block: "center" })')
+  assert.equal(await evaluate('document.body.scrollWidth <= window.innerWidth'), true)
+  await screenshot('history-narrow')
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await evaluate('document.querySelector(".message-list-load-later button").focus()')
+  assert.equal(await evaluate('document.activeElement === document.querySelector(".message-list-load-later button")'), true)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36, modifiers: 0 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36, modifiers: 0 })
+  await waitFor('Boolean(document.getElementById("message-m-40"))')
+  assert.equal(await firstMountedId(), 'm-40')
+  await evaluate('document.querySelector(".message-list-load-earlier button").click()')
   await waitFor('Boolean(document.getElementById("message-m-0"))')
+  assert.equal(await firstMountedId(), 'm-0')
+  assert.equal(await evaluate('document.querySelectorAll(".message-list [data-message-id]").length'), 40)
+  await evaluate('document.querySelector(".jump-to-latest").click()')
+  await waitFor('Boolean(document.getElementById("message-m-599"))')
+  assert.equal(await firstMountedId(), 'm-560')
+  await waitFor(`(() => {
+    const scroll = document.querySelector('.chat-scroll');
+    return scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight <= 2;
+  })()`)
+  assert.equal(await evaluate('document.querySelector(".composer-input").value'), '输入性能验收 15')
 
   step = 'repeat-current-selection'
   await clickConversation('长会话性能验收')
@@ -315,7 +349,9 @@ try {
   const result = {
     initialMountedMessages: 40,
     afterOneEarlierPage: 80,
-    afterHiddenNavigation: 120,
+    historyLength,
+    afterHiddenNavigation: 40,
+    historicalPagingAndReturnToLatest: true,
     readingAnchorDeltaPx: firstAfterTop - firstBefore.top,
     inputAndSidebarMutations: 0,
     inputScriptDurationMs: Math.round(inputScriptMs * 1000) / 1000,

@@ -103,7 +103,7 @@ import { NotificationButton, NotificationSettings } from './NotificationCenter'
 import { CompletionSoundSettings } from './CompletionSoundSettings'
 import { MessageNavigation } from './MessageNavigation'
 import { MessageList } from './MessageList'
-import { MESSAGE_PAGE_SIZE, messageCountThroughIndex, nextVisibleMessageCount } from './message-window'
+import { MESSAGE_PAGE_SIZE, messagePageEnd, messageWindowStart, nextVisibleMessageCount } from './message-window'
 import { beginPendingConversationSelection, clearAcknowledgedConversationSelection, completePendingConversationSelection, failPendingConversationSelection, type PendingConversationSelection } from './conversation-selection'
 import { createCompletionSoundPlayer } from './completion-sound-player'
 import { observeMessageCompletions, type MessageCompletionState } from './message-completion'
@@ -1012,9 +1012,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [pendingSelection, setPendingSelection] = useState<PendingConversationSelection | null>(null)
   const pendingConversationId = clearAcknowledgedConversationSelection(pendingSelection, snapshot?.revision ?? 0)?.id ?? null
   const [messageWindow, setMessageWindow] = useState<{ conversationId: string; visibleCount: number; messageCount: number } | null>(null)
+  const [historicalPage, setHistoricalPage] = useState<{ conversationId: string; end: number } | null>(null)
   const [automation, setAutomation] = useState<AutomationState>({ mode: 'idle', activeApp: '', lastAction: '', error: '' })
   const [automationBusy, setAutomationBusy] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const historicalPageScroll = useRef<'top' | 'bottom' | null>(null)
   const messagePrependRef = useRef<{ conversationId: string; scrollHeight: number } | null>(null)
   const followLatestRef = useRef(true)
   const documentRequestRef = useRef(0)
@@ -1110,6 +1112,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const visibleMessageCount = conversation && messageWindow?.conversationId === conversation.id
     ? Math.min(conversation.messages.length, messageWindow.visibleCount + Math.max(0, conversation.messages.length - messageWindow.messageCount))
     : MESSAGE_PAGE_SIZE
+  const totalMessages = conversation?.messages.length ?? 0
+  const historicalEnd = historicalPage?.conversationId === conversation?.id ? historicalPage?.end : undefined
+  const browsingHistory = historicalEnd !== undefined && historicalEnd < totalMessages
+  const messageEnd = browsingHistory ? historicalEnd : totalMessages
+  const messageStart = messageWindowStart(messageEnd, browsingHistory ? MESSAGE_PAGE_SIZE : visibleMessageCount)
   const checkpointsByMessageId = useMemo(() => {
     const grouped = new Map<string, TaskCheckpoint[]>()
     for (const checkpoint of conversation?.checkpoints || []) {
@@ -1383,9 +1390,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     const element = scrollRef.current
     if (!element) return
     const atLatest = element.scrollHeight - element.scrollTop - element.clientHeight <= 72
-    followLatestRef.current = atLatest
-    setShowJumpToLatest(!atLatest && element.scrollHeight > element.clientHeight)
-  }, [])
+    followLatestRef.current = atLatest && !browsingHistory
+    setShowJumpToLatest(browsingHistory || (!atLatest && element.scrollHeight > element.clientHeight))
+  }, [browsingHistory])
 
   const handleChatWheel = useCallback((event: WheelEvent<HTMLDivElement>) => {
     const element = scrollRef.current
@@ -1400,6 +1407,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }, [])
 
   useEffect(() => {
+    setHistoricalPage(null)
     followLatestRef.current = true
     setShowJumpToLatest(false)
     const element = scrollRef.current
@@ -1413,8 +1421,31 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
   }, [conversation?.messages, conversation?.messages.length, conversation?.updatedAt, running, approval])
 
+  const openAdjacentHistoryPage = useCallback((direction: 'earlier' | 'later') => {
+    if (!conversation) return
+    followLatestRef.current = false
+    historicalPageScroll.current = direction === 'earlier' ? 'bottom' : 'top'
+    const end = direction === 'earlier' ? messageStart : messageEnd + MESSAGE_PAGE_SIZE
+    setHistoricalPage(end < totalMessages ? { conversationId: conversation.id, end } : null)
+    setMessageWindow(null)
+  }, [conversation, messageEnd, messageStart, totalMessages])
+
+  useLayoutEffect(() => {
+    const edge = historicalPageScroll.current
+    if (!edge) return
+    historicalPageScroll.current = null
+    const element = scrollRef.current
+    if (element) element.scrollTo({ top: edge === 'bottom' ? element.scrollHeight : 0, behavior: 'instant' })
+  }, [messageEnd])
+
+  const loadLaterMessages = useCallback(() => openAdjacentHistoryPage('later'), [openAdjacentHistoryPage])
+
   const loadEarlierMessages = useCallback(() => {
     if (!conversation) return
+    if (browsingHistory) {
+      openAdjacentHistoryPage('earlier')
+      return
+    }
     const element = scrollRef.current
     if (element) messagePrependRef.current = { conversationId: conversation.id, scrollHeight: element.scrollHeight }
     followLatestRef.current = false
@@ -1423,7 +1454,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       visibleCount: nextVisibleMessageCount(conversation.messages.length, visibleMessageCount),
       messageCount: conversation.messages.length,
     })
-  }, [conversation, visibleMessageCount])
+  }, [browsingHistory, conversation, openAdjacentHistoryPage, visibleMessageCount])
 
   useLayoutEffect(() => {
     const pending = messagePrependRef.current
@@ -1447,9 +1478,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     if (!notificationTarget || notificationTarget.conversationId !== conversation?.id) return
     if (notificationTarget.messageId) {
       const index = conversation.messages.findIndex((item) => item.id === notificationTarget.messageId)
-      const requiredCount = messageCountThroughIndex(conversation.messages.length, index)
-      if (requiredCount !== null && requiredCount > visibleMessageCount) {
-        setMessageWindow({ conversationId: conversation.id, visibleCount: requiredCount, messageCount: conversation.messages.length })
+      if (index >= 0 && (index < messageStart || index >= messageEnd)) {
+        const end = messagePageEnd(totalMessages, index)
+        followLatestRef.current = false
+        setHistoricalPage(end !== null && end < totalMessages ? { conversationId: conversation.id, end } : null)
+        setMessageWindow(null)
         return
       }
     }
@@ -1462,19 +1495,25 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       if (!element) return
       followLatestRef.current = false
       setShowJumpToLatest(true)
-      element.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      element.scrollIntoView({ behavior: 'instant', block: 'center' })
       element.classList.add('notification-focus')
       window.setTimeout(() => element.classList.remove('notification-focus'), 1800)
       setNotificationTarget(null)
     })
     return () => cancelAnimationFrame(frame)
-  }, [notificationTarget, conversation, visibleMessageCount, approval?.id])
+  }, [notificationTarget, conversation, messageStart, messageEnd, totalMessages, approval?.id, view])
 
   const jumpToLatest = useCallback(() => {
     followLatestRef.current = true
     setShowJumpToLatest(false)
+    if (browsingHistory) {
+      historicalPageScroll.current = 'bottom'
+      setHistoricalPage(null)
+      setMessageWindow(null)
+      return
+    }
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
-  }, [])
+  }, [browsingHistory])
 
   const execute = useCallback(async (action: () => Promise<unknown>, success?: string) => {
     setError('')
@@ -2687,8 +2726,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             <div className="message-list">
               <MessageList
                 conversation={conversation}
-                visibleCount={visibleMessageCount}
+                start={messageStart}
+                end={messageEnd}
                 onLoadEarlier={loadEarlierMessages}
+                onLoadLater={loadLaterMessages}
                 onOpenLink={openLink}
                 baseDirectory={activeWorkspace?.path || ''}
                 onLinkAction={handleLinkAction}
@@ -2757,7 +2798,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             onLinkAction={handleLinkAction}
           />
         )}
-        {showJumpToLatest && conversation && conversation.messages.length > 0 && (
+        {(showJumpToLatest || browsingHistory) && totalMessages > 0 && (
           <Button className="jump-to-latest" icon={<ArrowDownOutlined />} onClick={jumpToLatest}>{ui("回到最新")}</Button>
         )}
         </div>
