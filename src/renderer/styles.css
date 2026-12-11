@@ -1482,3 +1482,9 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .update-confirm-notes { max-height: 240px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-muted); }
 
 .subagent-result-actions { padding: 8px 12px; border-bottom: 1px solid var(--color-border); }
+
+.subagent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--color-border); }
+.subagent-actions > span, .subagent-action-form p { color: var(--color-muted); font-size: 12px; margin: 0; }
+.subagent-action-form { flex: 1 0 100%; min-width: 0; display: grid; gap: 8px; }
+.subagent-action-form label { display: grid; gap: 4px; }
+.subagent-action-form > button { justify-self: start; }

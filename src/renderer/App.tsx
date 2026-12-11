@@ -2794,6 +2794,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             parentConversationId={conversation.id}
             subagents={snapshot.subagents}
             onOpenLink={(href) => openLink(href, activeWorkspace?.path || '')}
+            controllableIds={snapshot.controllableSubagentIds}
+            retryTargets={snapshot.subagentRetryTargets}
+            onOpenRetry={conversationReadOnly ? undefined : selectConversationById}
             onReferenceResult={conversationReadOnly ? undefined : (text) => {
               setDraft((current) => [current, text].filter(Boolean).join('\n\n'))
               requestAnimationFrame(() => inputRef.current?.focus())

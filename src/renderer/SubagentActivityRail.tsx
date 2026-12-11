@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Avatar, Button, Tooltip } from 'antd'
 import { CloseOutlined, RobotOutlined } from '@ant-design/icons'
 import type { Conversation, SubagentStatus } from '@shared/types'
+import { SubagentActions } from './SubagentActions'
 import { SubagentActivityMessages, SubagentStatusIcon } from './ChatContent'
 import { directSubagents, subagentTone, subagentToneAssignments } from './subagent-activity'
 import type { LinkAction, LinkActionContext } from './links'
@@ -19,6 +20,9 @@ export function SubagentActivityRail({
   subagents,
   onOpenLink,
   onReferenceResult,
+  controllableIds,
+  retryTargets,
+  onOpenRetry,
   baseDirectory,
   onLinkAction,
 }: {
@@ -26,6 +30,9 @@ export function SubagentActivityRail({
   subagents: Conversation[]
   onOpenLink: (href: string) => void
   onReferenceResult?: (text: string) => void
+  controllableIds?: string[]
+  retryTargets?: Record<string, string>
+  onOpenRetry?: (conversationId: string) => void
   baseDirectory?: string
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
 }) {
@@ -98,6 +105,11 @@ export function SubagentActivityRail({
                   setSelectedId(null)
                 }}>{ui("引用结果到主会话")}</Button>
               </div>
+            )}
+            {onOpenRetry && (status === 'running' || status === 'failed' || status === 'stopped') && (
+              <SubagentActions key={selected.id} child={selected} canControl={Boolean(controllableIds?.includes(selected.id))}
+                retryTarget={retryTargets?.[selected.id]}
+                onAct={(action) => window.astraDesktop.actOnSubagent(parentConversationId, selected.id, action)} onOpen={onOpenRetry} />
             )}
             <div className="subagent-inline-content subagent-detail-content" id={`subagent-rail-content-${selected.id}`}>
               <SubagentActivityMessages

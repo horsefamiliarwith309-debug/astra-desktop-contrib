@@ -600,6 +600,15 @@ export interface WorkspaceBriefing {
   project: ProjectKnowledge
 }
 
+export type SubagentAction =
+  | { action: 'guide'; intentId: string; text: string }
+  | { action: 'stop' }
+  | { action: 'retry'; scope: 'read-only' | 'worktree' }
+
+export type SubagentActionResult =
+  | { status: 'accepted' | 'stopping' | 'stopped' }
+  | { status: 'retried'; conversationId: string }
+
 export type SubagentMetadata = {
   name: string
   description: string
@@ -1004,6 +1013,8 @@ export interface DesktopSnapshot {
   workspaces: Workspace[]
   conversations: Conversation[]
   subagents: Conversation[]
+  subagentRetryTargets?: Record<string, string>
+  controllableSubagentIds?: string[]
   works?: WorkRecord[]
   scheduledTasks?: ScheduledTask[]
   scheduledRuns?: ScheduledTaskRun[]
@@ -1145,6 +1156,7 @@ export type DesktopApi = {
   listConversationChangeFiles(conversationId: string, messageId: string, page: number): Promise<WorkspaceReviewPage>
   readConversationChangeChunk(conversationId: string, messageId: string, file: number, chunk: number): Promise<string>
   interrupt(conversationId?: string): Promise<void>
+  actOnSubagent(parentId: string, childId: string, action: SubagentAction): Promise<SubagentActionResult>
   respondApproval(id: string, decision: 'allow_once' | 'always' | 'deny'): Promise<void>
   getAutomationState(): Promise<AutomationState>
   takeoverAutomation(): Promise<AutomationState>
