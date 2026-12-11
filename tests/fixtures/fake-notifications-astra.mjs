@@ -26,6 +26,10 @@ if (args[0] === 'auth' && args[1] === 'status') {
   process.exit(0)
 }
 if (args[0] === 'model' && args[1] === 'list') {
+  if (process.env.ASTRA_QA_MODEL_CATALOG_FILE) {
+    console.log(readFileSync(process.env.ASTRA_QA_MODEL_CATALOG_FILE, 'utf8'))
+    process.exit(0)
+  }
   console.log(JSON.stringify({
     items: [
       { name: 'test-model', description: 'Notification acceptance model', context_window: 128000, is_active: true },

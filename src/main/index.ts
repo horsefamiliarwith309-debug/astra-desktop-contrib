@@ -59,7 +59,7 @@ import { authorizeAndSaveMcpOAuth } from './mcp-oauth'
 import { CapabilityEventStore } from './capability-events'
 import { readCapabilityCenter } from './capability-center'
 import { appendThinkingDetail, completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
-import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection, subagentHandoffs } from './subagents'
+import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection, subagentHandoffs, subagentModelInstructions } from './subagents'
 import { controlSubagent } from './subagent-control'
 import { attachmentRoot, isAttachmentPath, publishFileAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { withFilePrompt } from './file-policy'
@@ -82,7 +82,7 @@ import { VoiceInputService, openVoicePrivacySettings } from './speech-recognitio
 import { isThemeMode, isThemePreset } from '@shared/appearance'
 import { isCompletionSound } from '@shared/completion-sound'
 import { conversationTargetKey, isAgentImportSource, isImportedConversationSource } from '@shared/types'
-import { conversationModel } from '@shared/conversation-model'
+import { conversationModel, defaultSubagentModel } from '@shared/conversation-model'
 import { summarizeUsage } from '@shared/usage'
 import type {
   Approval,
@@ -174,6 +174,7 @@ let authChange: Promise<AuthInfo> | undefined
 let quittingAfterAuth = false
 let modelError: string | undefined
 let models: ModelInfo[] = []
+let modelCatalogLoaded = false
 let documentsAccessStatus: DocumentsAccessStatus = 'unknown'
 interface ActiveTurn {
   conversationId: string
@@ -378,6 +379,7 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
     astraVersion: version,
     astraPath: executable,
     models,
+    modelCatalogLoaded,
     workspaces: orderWorkspaces(data.workspaces),
     taskTemplates: data.taskTemplates
       .filter((item) => item.owner === moiOwner(auth.session) && data.workspaces.some((workspace) => workspace.id === item.workspaceId))
@@ -460,6 +462,7 @@ async function refreshCliConnection(): Promise<AuthInfo> {
     executable = ''
     version = ''
     models = []
+    modelCatalogLoaded = false
     modelError = undefined
     return publishAuth({ state: 'no_cli', summary: errorText(error) })
   }
@@ -533,6 +536,7 @@ async function publishAuth(next: AuthInfo): Promise<AuthInfo> {
     displayedConversationId = null
     authRevision += 1
     models = []
+    modelCatalogLoaded = false
     modelError = undefined
     notificationCenter.clear()
     for (const id of subagentPollers.keys()) {
@@ -592,15 +596,12 @@ async function refreshModelsForAuth(): Promise<void> {
     const current = await readDesktopAuth()
     if (revision !== authRevision || authChange || current.state !== state) return
     models = catalog
+    modelCatalogLoaded = true
     modelError = undefined
-    const data = await store.load()
-    if (models.length > 0 && !models.some((model) => model.name === data.settings.model)) {
-      data.settings.model = models[0].name
-      await store.save()
-    }
   } catch (error) {
     if (revision !== authRevision || authChange || auth.state !== state) return
     models = []
+    modelCatalogLoaded = false
     modelError = cliError(error).message
   }
   await broadcast()
@@ -709,7 +710,7 @@ async function startProcess(
   const sandbox = delegated ? await taskSandbox(delegatedTaskRoot(), conversationId, delegated, executable, Boolean(session)) : undefined
   const scheduled = Boolean(execution?.scheduledRunId)
   const scoped = scheduled || Boolean(sandbox)
-  const model = execution?.model || data.settings.model
+  const model = execution?.model || conversationModel(null, data.settings, models).model
   const collaborationToken = !scoped && conversationId && collaborationServer ? crypto.randomUUID() : ''
   const extraDirectories = scoped ? [] : [attachmentRoot(), automationRoot()]
   await Promise.all(extraDirectories.map((directory) => mkdir(directory, { recursive: true })))
@@ -1229,7 +1230,10 @@ const actOnSubagent: DesktopCommands['actOnSubagent'] = async (parentId, childId
       if (action.scope !== 'read-only' && action.scope !== 'worktree') throw new Error('任务工作区模式无效。')
       const instruction = child.messages.find((item) => item.role === 'user' && item.text.trim())?.text.trim()
       if (!instruction) throw new Error('原任务指令不可用，无法重跑。')
-      const task = await dispatchConversationInstruction(parent.id, null, instruction, subagentRetryRequestId(child.id), child.id, action.scope)
+      const task = await dispatchConversationInstruction(
+        parent.id, null, instruction, subagentRetryRequestId(child.id), child.id, action.scope,
+        undefined, false, metadata.resolvedModel || child.model,
+      )
       return { status: 'retried', conversationId: task.targetConversationId }
     }
     const turn = activeTurns.get(parent.id)
@@ -2275,13 +2279,14 @@ async function dispatchConversationInstruction(
   scope?: 'read-only' | 'worktree',
   agentId?: string,
   agentInitiated = false,
+  retryModel?: string,
 ): Promise<CollaborationTask> {
   const pending = requestId ? pendingCollaborationDispatches.get(requestId) : undefined
   if (pending) {
     if (pending.originConversationId !== originConversationId) throw new Error('协作请求 ID 已属于其他来源对话。')
     return pending.operation
   }
-  const operation = performCollaborationDispatch(originConversationId, targetConversationId, instruction, requestId, retryOf, scope, agentId, agentInitiated)
+  const operation = performCollaborationDispatch(originConversationId, targetConversationId, instruction, requestId, retryOf, scope, agentId, agentInitiated, retryModel)
   if (requestId) pendingCollaborationDispatches.set(requestId, { originConversationId, operation })
   try {
     return await operation
@@ -2299,6 +2304,7 @@ async function performCollaborationDispatch(
   scope?: 'read-only' | 'worktree',
   agentId?: string,
   agentInitiated = false,
+  retryModel?: string,
 ): Promise<CollaborationTask> {
   const revision = authRevision
   await conversationPersistence.hydrate()
@@ -2316,7 +2322,8 @@ async function performCollaborationDispatch(
   if (!origin) throw new Error('来源对话不存在。')
   assertCollaborationWorkspaceAvailable(origin)
   const now = new Date().toISOString()
-  const selection = conversationModel(origin, data.settings, models)
+  const childModel = retryModel || defaultSubagentModel(models)?.name
+  const selection = childModel ? { model: childModel } : conversationModel(origin, data.settings, models)
   const target: Conversation | undefined = targetConversationId === null ? {
     id: crypto.randomUUID(),
     workspaceId: origin.workspaceId,
@@ -2961,7 +2968,10 @@ async function startTurn(
           ? effectiveExecution.reasoningEffort
           : undefined,
         workspaceInstructions: turnInstructions,
-        developerInstructions: effectiveExecution.scheduledRunId || conversation.delegatedWorkspace ? undefined : automationInstructions(),
+        developerInstructions: [
+          subagentModelInstructions(models),
+          effectiveExecution.scheduledRunId || conversation.delegatedWorkspace ? undefined : automationInstructions(),
+        ].filter(Boolean).join('\n\n'),
       }))
       if (queuedMessageId) queuedPersistence ??= persistRecordedTurn(assistantMessage!)
       // Finish the draft write before retrying or recording an admission failure.

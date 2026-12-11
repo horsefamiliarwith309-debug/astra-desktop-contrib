@@ -67,7 +67,7 @@ import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS } from '@shared/const
 import { classifyFile, FILE_ACCEPT, formatFileSize, maxBytesForFile } from '@shared/files'
 import type { AuthInfo, AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, InterjectionReceipt, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
 import { conversationTargetKey, VISIBLE_PERMISSION_MODES } from '@shared/types'
-import { conversationModel } from '@shared/conversation-model'
+import { conversationModel, DEFAULT_ASTRA_MODEL, defaultSubagentModel } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance, resolveThemeMode, type AppearancePreferences, type ResolvedThemeMode } from '@shared/appearance'
 import { normalizeCompletionSound } from '@shared/completion-sound'
 import { AstraMark } from './AstraMark'
@@ -1237,6 +1237,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const setPendingFiles = useCallback((value: FileAttachmentInput[] | ((current: FileAttachmentInput[]) => FileAttachmentInput[])) => {
     updateDraft((current) => ({ ...current, files: typeof value === 'function' ? value(current.files) : value }))
   }, [updateDraft])
+  const defaultModelSelection = snapshot ? conversationModel(null, snapshot.settings, snapshot.models) : undefined
   const modelSelection = snapshot ? conversationModel(conversation, snapshot.settings, snapshot.models) : undefined
   const runningModel = running ? [...(conversation?.messages || [])].reverse().find((item) => item.role === 'assistant' && item.status === 'streaming')?.model : undefined
   const displayedModel = runningModel || modelSelection?.model
@@ -3143,7 +3144,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                   size="small"
                   value={displayedModel}
                   disabled={running || Boolean(conversation?.delegatedAgent?.model) || snapshot.models.length === 0}
-                  loading={snapshot.models.length === 0}
+                  loading={!snapshot.modelCatalogLoaded && !snapshot.modelError && snapshot.models.length === 0}
                   options={snapshot.models.map((model) => ({ value: model.name, label: model.name }))}
                   onChange={(model: string) => void execute(() => conversation
                     ? window.astraDesktop.updateConversationModel(conversationTarget, { model })
@@ -3240,7 +3241,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             onReasoningEffortChange={(value) => void execute(
               () => conversation
                 ? window.astraDesktop.updateConversationModel(conversationTarget, { reasoningEffort: value || '' })
-                : window.astraDesktop.updateSettings({ reasoningEffort: value }),
+                : window.astraDesktop.updateSettings({
+                  ...(defaultModelSelection?.model !== snapshot.settings.model ? { model: defaultModelSelection?.model } : {}),
+                  reasoningEffort: value,
+                }),
               value ? ui("推理强度已更新，下一次请求生效") : ui("已恢复模型默认推理强度"),
             )}
             onCompact={() => {
@@ -3640,12 +3644,26 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             <section className="settings-section">
               <h3>{ui("默认模型")}</h3>
               {snapshot.modelError && <Alert className="work-alert" type="error" showIcon title={ui("读取模型失败")} description={snapshot.modelError} />}
+              {snapshot.modelCatalogLoaded && !defaultSubagentModel(snapshot.models) && (
+                <Alert className="work-alert" type="info" showIcon
+                  title={ui`${DEFAULT_ASTRA_MODEL} 当前不可用`}
+                  description={ui("未指定模型的子智能体会沿用主会话模型。可从模型列表选择当前账号可用的模型。")} />
+              )}
               <Select
                 value={snapshot.settings.model}
-                disabled={running}
-                options={snapshot.models.map((model) => ({ value: model.name, label: model.name }))}
+                aria-label={ui("默认模型")}
+                disabled={running || snapshot.models.length === 0}
+                options={[
+                  ...snapshot.models.map((model) => ({ value: model.name, label: model.name })),
+                  ...(!snapshot.models.some((model) => model.name === snapshot.settings.model)
+                    ? [{ value: snapshot.settings.model, label: ui`${snapshot.settings.model}（已保存）`, disabled: true }]
+                    : []),
+                ]}
                 onChange={(model: string) => void execute(() => window.astraDesktop.updateSettings({ model, reasoningEffort: '' }))}
               />
+              {snapshot.modelCatalogLoaded && defaultModelSelection?.model && defaultModelSelection.model !== snapshot.settings.model && (
+                <p className="settings-help">{ui`已保存模型当前不可用，新会话暂用 ${defaultModelSelection.model}。`}</p>
+              )}
               <p className="settings-help">{snapshot.models.find((model) => model.name === snapshot.settings.model)?.description || ui("模型由本机 Astra CLI 提供。")}</p>
             </section>
             <section className="settings-section">
