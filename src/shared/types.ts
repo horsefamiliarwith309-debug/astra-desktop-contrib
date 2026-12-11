@@ -82,6 +82,18 @@ export interface Workspace {
   shape?: WorkspaceShape
 }
 
+export interface WorkspaceTaskTemplate {
+  id: string
+  workspaceId: string
+  name: string
+  steps: string
+  roles: string
+  access: 'read-only' | 'workspace'
+  deliverables: string
+}
+
+export type WorkspaceTaskTemplateInput = Omit<WorkspaceTaskTemplate, 'id' | 'workspaceId'>
+
 export type WorkspaceMetadataPatch = {
   name?: string
   pinned?: boolean
@@ -1002,6 +1014,7 @@ export interface DesktopSnapshot {
   astraPath: string
   models: ModelInfo[]
   workspaces: Workspace[]
+  taskTemplates?: WorkspaceTaskTemplate[]
   conversations: Conversation[]
   subagents: Conversation[]
   works?: WorkRecord[]
@@ -1038,6 +1051,8 @@ export interface DesktopSnapshot {
 }
 
 export type DesktopApi = {
+  saveTaskTemplate(workspaceId: string, id: string | null, input: WorkspaceTaskTemplateInput): Promise<void>
+  deleteTaskTemplate(workspaceId: string, id: string): Promise<void>
   getSnapshot(): Promise<DesktopSnapshot>
   refreshSnapshot(): Promise<void>
   requestDocumentsAccess(): Promise<FileAccessSnapshot>

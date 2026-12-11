@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { DesktopApi } from '@shared/types'
 
 const api: DesktopApi = {
+  saveTaskTemplate: (workspaceId, id, input) => ipcRenderer.invoke('astra:saveTaskTemplate', workspaceId, id, input),
+  deleteTaskTemplate: (workspaceId, id) => ipcRenderer.invoke('astra:deleteTaskTemplate', workspaceId, id),
   getSnapshot: () => ipcRenderer.invoke('astra:getSnapshot'),
   refreshSnapshot: () => ipcRenderer.invoke('astra:refreshSnapshot'),
   requestDocumentsAccess: () => ipcRenderer.invoke('astra:requestDocumentsAccess'),

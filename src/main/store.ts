@@ -1,13 +1,14 @@
 import { app } from 'electron'
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { CodexImportSummary, CollaborationTask, Conversation, DesktopSnapshot, PermissionMode, ScheduledTask, ScheduledTaskRun, WorkRecord, Workspace } from '@shared/types'
+import type { CodexImportSummary, CollaborationTask, Conversation, DesktopSnapshot, PermissionMode, ScheduledTask, ScheduledTaskRun, WorkRecord, Workspace, WorkspaceTaskTemplate } from '@shared/types'
 import { VISIBLE_PERMISSION_MODES } from '@shared/types'
 import { DEFAULT_APPEARANCE, normalizeAppearance } from '@shared/appearance'
 import { DEFAULT_NOTIFICATION_PREFERENCES, normalizeNotificationPreferences } from '@shared/notifications'
 import { applyWorkspacePolicy, workspaceName } from './workspace-policy'
 
 interface Store {
+  taskTemplates: Array<WorkspaceTaskTemplate & { owner?: string }>
   workspaces: Workspace[]
   conversations: Conversation[]
   collaborationTasks: CollaborationTask[]
@@ -78,6 +79,7 @@ export class DesktopStore {
         workspaces: stored.workspaces,
         conversations: stored.conversations,
         settings: stored.settings,
+        taskTemplates: Array.isArray(stored.taskTemplates) ? stored.taskTemplates : [],
         codexImport: stored.codexImport ?? null,
         subagents: Array.isArray(stored.subagents) ? stored.subagents : [],
         collaborationTasks: Array.isArray(stored.collaborationTasks) ? stored.collaborationTasks : [],
@@ -92,6 +94,7 @@ export class DesktopStore {
       const workspace = await defaultWorkspace()
       this.data = {
         workspaces: [workspace],
+        taskTemplates: [],
         conversations: [],
         collaborationTasks: [],
         subagents: [],
@@ -134,6 +137,7 @@ export class DesktopStore {
         )
         this.data = {
           workspaces: policy.workspaces,
+          taskTemplates: this.data.taskTemplates.filter(keep).map(remap),
           conversations: policy.conversations,
           collaborationTasks: this.data.collaborationTasks.filter(keep).map(remap),
           subagents: this.data.subagents.filter(keep).map(remap),

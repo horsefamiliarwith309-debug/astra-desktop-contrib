@@ -76,6 +76,7 @@ import { ApprovalCard } from './ApprovalCard'
 import { AutomationBar } from './AutomationBar'
 import { BrowserPanel } from './BrowserPanel'
 import { ContextDrawer } from './ContextDrawer'
+import { WorkspaceTaskTemplates } from './WorkspaceTaskTemplates'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
 import { SubagentActivityRail } from './SubagentActivityRail'
@@ -1005,6 +1006,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [codexImporting, setCodexImporting] = useState(false)
   const [codexImportProgress, setCodexImportProgress] = useState<CodexImportProgress | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
+  const [taskTemplateTarget, setTaskTemplateTarget] = useState<string | null>(null)
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
@@ -1374,6 +1376,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setDispatchTarget(null)
     setReferenceOpen(false)
     setContextOpen(false)
+    setTaskTemplateTarget(null)
     setRenameTarget(null)
     setGroupTarget(null)
     setNotificationTarget(null)
@@ -2615,6 +2618,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </span>
               </Button>
             </Tooltip>
+            {activeWorkspace && !conversationReadOnly && !pendingConversationId && (
+              <Tooltip title={ui("工作区任务模板")}>
+                <Button type="text" icon={<BookOutlined />} aria-label={ui("工作区任务模板")}
+                  onClick={() => setTaskTemplateTarget(composerKey)} />
+              </Tooltip>
+            )}
             <Tooltip title={ui("命令面板（⌘K）")}><Button type="text" className="header-command-button" icon={<MacCommandOutlined />} aria-label={ui("打开命令面板")} onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteActiveIndex(0) }} /></Tooltip>
             <Dropdown
               menu={{
@@ -3099,6 +3108,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           </>
         )}
         {browserOpen && view === 'chat' && <BrowserPanel key={composerKey} target={conversationTarget} onClose={() => setBrowserOpen(false)} />}
+        {view === 'chat' && activeWorkspace && taskTemplateTarget === composerKey && !pendingConversationId && (
+          <WorkspaceTaskTemplates
+            key={composerKey}
+            workspaceId={activeWorkspace.id}
+            workspaceName={activeWorkspace.name}
+            templates={(snapshot.taskTemplates ?? []).filter((item) => item.workspaceId === activeWorkspace.id)}
+            onClose={() => setTaskTemplateTarget(null)}
+            onUse={(request) => {
+              setDraft((current) => [current, request].filter(Boolean).join('\n\n'))
+              setTaskTemplateTarget(null)
+              requestAnimationFrame(() => inputRef.current?.focus())
+            }}
+          />
+        )}
         {view === 'chat' && (documentPreview || documentLoading || documentError) && (
           <DocumentPanel
             document={documentPreview}
