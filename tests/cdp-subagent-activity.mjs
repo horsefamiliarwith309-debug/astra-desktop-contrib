@@ -49,7 +49,10 @@ const agents = [
   ], {
     parentId: parent.id,
     createdAt: '2026-12-10T02:00:00.000Z',
-    subagent: { name: '代码审阅 Reviewer with a deliberately long name', description: '已完成结果可在右侧详情中回查', status: 'completed', stepId: 'step-b' },
+    subagent: { name: '代码审阅 Reviewer with a deliberately long name', description: '已完成结果可在右侧详情中回查', status: 'completed', stepId: 'step-b', handoffs: [
+      { id: 'one', from: '接口', to: '界面', received: true, summary: '字段 id 已确认' },
+      { id: 'two', from: '接口', to: '测试', received: false, summary: '用例等候接收' },
+    ] },
   }),
   conversation('agent-c', '测试执行 Failed runner', [
     message('agent-c-user', 'user', 'FAILURE_TASK'),
@@ -204,6 +207,10 @@ try {
   await evaluate(`${agentButton('agent-a')}.click()`)
   await waitFor(() => evaluate('!document.querySelector(".subagent-detail-panel")'), 'Space selection collapses')
   await clickAgent('agent-i')
+  await evaluate('document.querySelector(".subagent-handoff-details summary").click()')
+  const handoffs = await evaluate('document.querySelector(".subagent-handoff-details").textContent')
+  assert(handoffs.includes('接口 → 界面') && handoffs.includes('接收端已收到') && handoffs.includes('字段 id 已确认'))
+  assert(handoffs.includes('接口 → 测试') && handoffs.includes('已入队，未确认接收'))
   await screenshot('subagent-activity-1440', 1440, 900)
   await screenshot('subagent-activity-390', 390, 844)
   results.keyboardSpaceAndResponsiveScreenshots = true
@@ -245,6 +252,13 @@ try {
   assert.equal(await evaluate('document.querySelector(".composer textarea").value'), draft)
   assert((await detailText()).includes('REVIEW_RESULT'))
   results.comparisonResponsiveKeyboardAndDraft = true
+
+  await evaluate('document.querySelector(".subagent-result-actions button").click()')
+  await waitFor(() => evaluate('document.querySelector(".composer textarea").value.includes("REVIEW_RESULT")'), 'result added to main draft')
+  const quotedDraft = await evaluate('document.querySelector(".composer textarea").value')
+  assert(quotedDraft.startsWith(draft) && quotedDraft.includes('代码审阅 Reviewer'))
+  assert(!quotedDraft.includes('FAILURE_RESULT'))
+  results.quotePreservesExistingDraft = true
 
   await call('selectConversation', other.id)
   await waitFor(() => evaluate('document.querySelector(".header-title h1")?.textContent === "另一个主会话"'), 'other conversation')

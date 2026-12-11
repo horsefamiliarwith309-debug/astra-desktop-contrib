@@ -66,6 +66,8 @@ export const MessageList = memo(function MessageList({
   onDiffCommentDraft,
   onRevealDiff,
   onBranchMessage,
+  onBookmarkMessage,
+  bookmarkedIds,
   canRetry,
   submittingFirstId,
   onEditQueued,
@@ -86,6 +88,8 @@ export const MessageList = memo(function MessageList({
   onResumeCheckpoint: (checkpoint: TaskCheckpoint) => void
   onBranchCheckpoint: (checkpoint: TaskCheckpoint) => void
   onEditMessage: (message: ChatMessage) => void
+  bookmarkedIds?: ReadonlySet<string>
+  onBookmarkMessage?: (messageId: string, saved: boolean) => void
   onDiffCommentDraft?: (text: string) => void
   onRevealDiff?: (id: string) => void
   onRegenerateMessage: (message: ChatMessage) => void
@@ -141,6 +145,8 @@ export const MessageList = memo(function MessageList({
             onBranchCheckpoint={onBranchCheckpoint}
             onEditMessage={onEditMessage}
             onRegenerateMessage={onRegenerateMessage}
+            onBookmarkMessage={onBookmarkMessage}
+            bookmarked={bookmarkedIds?.has(item.id)}
             onDiffCommentDraft={onDiffCommentDraft}
             onRevealDiff={onRevealDiff}
             onBranchMessage={onBranchMessage}

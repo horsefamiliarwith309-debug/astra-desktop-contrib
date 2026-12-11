@@ -76,6 +76,7 @@ import { ApprovalCard } from './ApprovalCard'
 import { AutomationBar } from './AutomationBar'
 import { BrowserPanel } from './BrowserPanel'
 import { ContextDrawer } from './ContextDrawer'
+import { WorkspaceTaskTemplates } from './WorkspaceTaskTemplates'
 import { ConversationArtifacts } from './ConversationArtifacts'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
@@ -1006,6 +1007,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [codexImporting, setCodexImporting] = useState(false)
   const [codexImportProgress, setCodexImportProgress] = useState<CodexImportProgress | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
+  const [taskTemplateTarget, setTaskTemplateTarget] = useState<string | null>(null)
   const [artifactConversationId, setArtifactConversationId] = useState<string | null>(null)
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
@@ -1380,6 +1382,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setDispatchTarget(null)
     setReferenceOpen(false)
     setContextOpen(false)
+    setTaskTemplateTarget(null)
     setArtifactConversationId(null)
     setRenameTarget(null)
     setGroupTarget(null)
@@ -1998,6 +2001,32 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
   }, [paletteQuery])
 
+  const bookmarkedIds = useMemo(() => new Set((snapshot?.messageBookmarks ?? [])
+    .filter((item) => item.conversationId === conversation?.id)
+    .map((item) => item.messageId)), [snapshot?.messageBookmarks, conversation?.id])
+  const bookmarkMessage = useCallback((messageId: string, saved: boolean) => {
+    if (conversation) void execute(() => window.astraDesktop.setMessageBookmark(conversation.id, messageId, saved))
+  }, [conversation?.id, execute])
+  const openBookmark = useCallback((conversationId: string, messageId: string, reference = false) => {
+    const revision = accountRevisionRef.current
+    setView('chat')
+    setNavigationOpen(false)
+    void execute(async () => {
+      const text = await window.astraDesktop.readMessageBookmark(conversationId, messageId)
+      if (revision !== accountRevisionRef.current) return
+      if (reference) {
+        const target = await window.astraDesktop.newConversation()
+        if (revision !== accountRevisionRef.current) return
+        updateDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }), conversationTargetKey({
+          workspaceId: target.workspaceId, conversationId: target.id,
+        }))
+      } else {
+        await requestConversationSelection(conversationId)
+        if (revision === accountRevisionRef.current) setNotificationTarget({ conversationId, messageId })
+      }
+    })
+  }, [execute, requestConversationSelection, updateDraft])
+
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const query = paletteQuery.trim().toLocaleLowerCase()
     const commands: PaletteItem[] = [
@@ -2121,12 +2150,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           run: () => selectConversationById(item.id),
         } satisfies PaletteItem
       })
-    return [...secretMatches, ...commandMatches, ...conversationMatches]
+    const bookmarks = (snapshot?.messageBookmarks ?? []).filter((item) =>
+      matchText(`${ui("收藏消息")} ${item.preview} ${item.conversationTitle}`)).slice(0, 12).flatMap((item) => {
+        const key = `bookmark:${item.conversationId}:${item.messageId}`
+        const description = `${item.conversationTitle} · ${item.preview}`
+        const section = ui("收藏消息")
+        if (item.unavailable) return [{
+          id: key, section, icon: <StarFilled />, label: ui("移除不可用的收藏"), detail: description,
+          run: () => void execute(() => window.astraDesktop.setMessageBookmark(item.conversationId, item.messageId, false)),
+        }]
+        return [
+          { id: key, section, icon: <StarFilled />, label: item.preview, detail: item.conversationTitle, run: () => openBookmark(item.conversationId, item.messageId) },
+          { id: `${key}:reference`, section, icon: <LinkOutlined />, label: ui("引用收藏消息并新建会话"), detail: description, run: () => openBookmark(item.conversationId, item.messageId, true) },
+        ]
+      })
+    return [...secretMatches, ...bookmarks, ...commandMatches, ...conversationMatches]
   }, [
     applyPromptTemplate,
     conversation,
     exportConversation,
     newConversation,
+    openBookmark,
+    execute,
     openImportView,
     openUsageView,
     openWorkView,
@@ -2629,6 +2674,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </span>
               </Button>
             </Tooltip>
+            {activeWorkspace && !conversationReadOnly && !pendingConversationId && (
+              <Tooltip title={ui("工作区任务模板")}>
+                <Button type="text" icon={<BookOutlined />} aria-label={ui("工作区任务模板")}
+                  onClick={() => setTaskTemplateTarget(composerKey)} />
+              </Tooltip>
+            )}
             {conversation && !pendingConversationId && (
               <Tooltip title={ui("会话成果")}>
                 <Button type="text" icon={<InboxOutlined />} aria-label={ui("会话成果")}
@@ -2760,6 +2811,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 onBranchCheckpoint={branchCheckpoint}
                 onEditMessage={openMessageEdit}
                 onRegenerateMessage={regenerateMessage}
+                bookmarkedIds={bookmarkedIds}
+                onBookmarkMessage={bookmarkMessage}
                 onDiffCommentDraft={conversationReadOnly ? undefined : addDiffCommentDraft}
                 onRevealDiff={revealOriginalDiff}
                 onBranchMessage={branchFromMessage}
@@ -2816,6 +2869,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             parentConversationId={conversation.id}
             subagents={snapshot.subagents}
             onOpenLink={(href) => openLink(href, activeWorkspace?.path || '')}
+            controllableIds={snapshot.controllableSubagentIds}
+            retryTargets={snapshot.subagentRetryTargets}
+            onOpenRetry={conversationReadOnly ? undefined : selectConversationById}
+            onReferenceResult={conversationReadOnly ? undefined : (text) => {
+              setDraft((current) => [current, text].filter(Boolean).join('\n\n'))
+              requestAnimationFrame(() => inputRef.current?.focus())
+            }}
             baseDirectory={activeWorkspace?.path || ''}
             onLinkAction={handleLinkAction}
           />
@@ -3132,6 +3192,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           </>
         )}
         {browserOpen && view === 'chat' && <BrowserPanel key={composerKey} target={conversationTarget} onClose={() => setBrowserOpen(false)} />}
+        {view === 'chat' && activeWorkspace && taskTemplateTarget === composerKey && !pendingConversationId && (
+          <WorkspaceTaskTemplates
+            key={composerKey}
+            workspaceId={activeWorkspace.id}
+            workspaceName={activeWorkspace.name}
+            templates={(snapshot.taskTemplates ?? []).filter((item) => item.workspaceId === activeWorkspace.id)}
+            onClose={() => setTaskTemplateTarget(null)}
+            onUse={(request) => {
+              setDraft((current) => [current, request].filter(Boolean).join('\n\n'))
+              setTaskTemplateTarget(null)
+              requestAnimationFrame(() => inputRef.current?.focus())
+            }}
+          />
+        )}
         {view === 'chat' && conversation && artifactConversationId === conversation.id && !pendingConversationId && (
           <ConversationArtifacts
             conversation={conversation}

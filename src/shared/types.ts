@@ -82,6 +82,18 @@ export interface Workspace {
   shape?: WorkspaceShape
 }
 
+export interface WorkspaceTaskTemplate {
+  id: string
+  workspaceId: string
+  name: string
+  steps: string
+  roles: string
+  access: 'read-only' | 'workspace'
+  deliverables: string
+}
+
+export type WorkspaceTaskTemplateInput = Omit<WorkspaceTaskTemplate, 'id' | 'workspaceId'>
+
 export type WorkspaceMetadataPatch = {
   name?: string
   pinned?: boolean
@@ -126,6 +138,15 @@ export interface ToolCall {
 }
 
 export type LiveGuidanceStatus = 'submitting' | 'accepted' | 'applied' | 'returned' | 'unconfirmed'
+
+export interface MessageBookmark {
+  conversationId: string
+  messageId: string
+  conversationTitle: string
+  preview: string
+  createdAt: string
+  unavailable?: boolean
+}
 
 export type ChatMessage = {
   id: string
@@ -600,6 +621,24 @@ export interface WorkspaceBriefing {
   project: ProjectKnowledge
 }
 
+export type SubagentHandoff = {
+  id: string
+  from: string
+  to: string
+  received: boolean
+  unavailable?: 'rejected' | 'unconfirmed' | 'finished'
+  summary?: string
+}
+
+export type SubagentAction =
+  | { action: 'guide'; intentId: string; text: string }
+  | { action: 'stop' }
+  | { action: 'retry'; scope: 'read-only' | 'worktree' }
+
+export type SubagentActionResult =
+  | { status: 'accepted' | 'stopping' | 'stopped' }
+  | { status: 'retried'; conversationId: string }
+
 export type SubagentMetadata = {
   name: string
   description: string
@@ -607,6 +646,7 @@ export type SubagentMetadata = {
   stepId: string
   runId?: string
   parentRunId?: string
+  handoffs?: SubagentHandoff[]
   result?: string
   error?: string
 }
@@ -1002,8 +1042,12 @@ export interface DesktopSnapshot {
   astraPath: string
   models: ModelInfo[]
   workspaces: Workspace[]
+  taskTemplates?: WorkspaceTaskTemplate[]
   conversations: Conversation[]
+  messageBookmarks?: MessageBookmark[]
   subagents: Conversation[]
+  subagentRetryTargets?: Record<string, string>
+  controllableSubagentIds?: string[]
   works?: WorkRecord[]
   scheduledTasks?: ScheduledTask[]
   scheduledRuns?: ScheduledTaskRun[]
@@ -1038,6 +1082,10 @@ export interface DesktopSnapshot {
 }
 
 export type DesktopApi = {
+  saveTaskTemplate(workspaceId: string, id: string | null, input: WorkspaceTaskTemplateInput): Promise<void>
+  deleteTaskTemplate(workspaceId: string, id: string): Promise<void>
+  setMessageBookmark(conversationId: string, messageId: string, saved: boolean): Promise<void>
+  readMessageBookmark(conversationId: string, messageId: string): Promise<string>
   getSnapshot(): Promise<DesktopSnapshot>
   refreshSnapshot(): Promise<void>
   requestDocumentsAccess(): Promise<FileAccessSnapshot>
@@ -1145,6 +1193,7 @@ export type DesktopApi = {
   listConversationChangeFiles(conversationId: string, messageId: string, page: number): Promise<WorkspaceReviewPage>
   readConversationChangeChunk(conversationId: string, messageId: string, file: number, chunk: number): Promise<string>
   interrupt(conversationId?: string): Promise<void>
+  actOnSubagent(parentId: string, childId: string, action: SubagentAction): Promise<SubagentActionResult>
   respondApproval(id: string, decision: 'allow_once' | 'always' | 'deny'): Promise<void>
   getAutomationState(): Promise<AutomationState>
   takeoverAutomation(): Promise<AutomationState>

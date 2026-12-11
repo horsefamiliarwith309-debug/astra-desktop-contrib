@@ -59,7 +59,8 @@ import { authorizeAndSaveMcpOAuth } from './mcp-oauth'
 import { CapabilityEventStore } from './capability-events'
 import { readCapabilityCenter } from './capability-center'
 import { appendThinkingDetail, completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
-import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection } from './subagents'
+import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection, subagentHandoffs } from './subagents'
+import { controlSubagent } from './subagent-control'
 import { attachmentRoot, isAttachmentPath, publishFileAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { withFilePrompt } from './file-policy'
 import { fileAccessSnapshot, inspectDocumentsAccess, openFilesAndFoldersSettings } from './file-access'
@@ -193,6 +194,7 @@ interface ActiveTurn {
   scheduledRunId?: string
   permissionMode: TurnExecutionContext['permissionMode']
 }
+const pendingSubagentActions = new Set<string>()
 const activeTurns = new Map<string, ActiveTurn>()
 const reconnectingTurns = new Map<string, number>()
 const recoveryOperations = new Set<ActiveTurn>()
@@ -358,6 +360,10 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
   }
   const conversations = data.conversations.filter(visibleConversation)
   const visibleIds = new Set(conversations.map((conversation) => conversation.id))
+  const children = data.subagents.filter((conversation) => Boolean(conversation.parentId && visibleIds.has(conversation.parentId)))
+  const retryTargets = data.collaborationTasks.filter((task) => task.retryOf && visibleIds.has(task.originConversationId) && visibleIds.has(task.targetConversationId))
+    .filter((task) => task.id === subagentRetryRequestId(task.retryOf!))
+    .map((task) => [task.retryOf!, task.targetConversationId])
   const scheduledTasks = data.scheduledTasks.filter((task) => task.moiOwner === moiOwner(auth.session))
   const activeConversationId = data.settings.activeConversationId && visibleIds.has(data.settings.activeConversationId)
     ? data.settings.activeConversationId
@@ -373,10 +379,18 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
     astraPath: executable,
     models,
     workspaces: orderWorkspaces(data.workspaces),
+    taskTemplates: data.taskTemplates
+      .filter((item) => item.owner === moiOwner(auth.session) && data.workspaces.some((workspace) => workspace.id === item.workspaceId))
+      .map(({ owner: _owner, ...item }) => item),
     conversations: snapshotConversations(conversations, activeConversationId),
+    messageBookmarks: data.messageBookmarks.filter((item) => item.owner === moiOwner(auth.session)).map(({ owner: _owner, ...item }) => ({
+      ...item, unavailable: !visibleIds.has(item.conversationId),
+    })),
     unclaimedConversationCount: auth.session ? data.conversations.filter(isUnclaimedAstraHistory).length : 0,
-    subagents: snapshotConversations(data.subagents.filter((conversation) => Boolean(conversation.parentId && visibleIds.has(conversation.parentId))), activeConversationId,
+    subagents: snapshotConversations(children, activeConversationId,
       (conversation) => Boolean(activeConversationId && conversation.parentId === activeConversationId)),
+    controllableSubagentIds: auth.state === 'signed_in' ? children.filter((child) => canControlSubagent(child)).map((child) => child.id) : [],
+    subagentRetryTargets: Object.fromEntries(retryTargets),
     works: data.works.filter((work) => work.moiOwner === moiOwner(auth.session)),
     scheduledTasks,
     scheduledRuns: data.scheduledRuns.filter((run) => scheduledTasks.some((task) => task.id === run.taskId)),
@@ -607,7 +621,7 @@ async function requireRuntimeAuth(expectedRevision = authRevision): Promise<Auth
 
 function authTasksRunning(): boolean {
   return Boolean(runningTaskCount() || turnSettlements.size || repairingCheckpoints.size || pausingForQuit || conversationCreations.size
-    || queuedTurnDrains.size || pendingCollaborationDispatches.size || workProcesses.size || workOperations.size
+    || pendingSubagentActions.size || queuedTurnDrains.size || pendingCollaborationDispatches.size || workProcesses.size || workOperations.size
     || conversationTitleGenerations.size || pendingNativeThreads || store.getCurrent().scheduledRuns.some((run) => !TERMINAL_SCHEDULED_STATUSES.has(run.status)))
 }
 
@@ -1183,6 +1197,62 @@ async function createSubagentConversation(
   return subagent
 }
 
+function subagentRetryRequestId(childId: string): string {
+  return `subagent-retry-${childId}`
+}
+
+function canControlSubagent(child: Conversation): boolean {
+  const run = child.parentId ? activeTurns.get(child.parentId) : undefined
+  const metadata = child.subagent
+  return Boolean(run?.runId && !run.scheduledRunId && !interruptedTurns.has(run.conversationId)
+    && !recoveryOperations.has(run) && metadata?.status === 'running' && metadata.runId && metadata.parentRunId === run.runId)
+}
+
+const actOnSubagent: DesktopCommands['actOnSubagent'] = async (parentId, childId, action) => {
+  if (!action || (action.action !== 'guide' && action.action !== 'stop' && action.action !== 'retry')) {
+    throw new Error('子智能体操作无效。')
+  }
+  if (pendingSubagentActions.has(childId)) throw new Error('这个子智能体已有操作正在处理。')
+  pendingSubagentActions.add(childId)
+  try {
+    const revision = authRevision
+    await conversationPersistence.hydrate()
+    const { session } = await requireRuntimeAuth(revision)
+    const data = store.getCurrent()
+    const parent = data.conversations.find((item) => item.id === parentId && visibleConversation(item))
+    const child = parent && data.subagents.find((item) => item.id === childId && item.parentId === parent.id
+      && item.workspaceId === parent.workspaceId && item.moiOwner === parent.moiOwner)
+    const metadata = child?.subagent
+    if (!parent || !child || !metadata || parent.scheduledRunId) throw new Error('找不到所选会话的子智能体。')
+    if (action.action === 'retry') {
+      if (metadata.status !== 'failed' && metadata.status !== 'stopped') throw new Error('这项任务尚未失败或停止。')
+      if (action.scope !== 'read-only' && action.scope !== 'worktree') throw new Error('任务工作区模式无效。')
+      const instruction = child.messages.find((item) => item.role === 'user' && item.text.trim())?.text.trim()
+      if (!instruction) throw new Error('原任务指令不可用，无法重跑。')
+      const task = await dispatchConversationInstruction(parent.id, null, instruction, subagentRetryRequestId(child.id), child.id, action.scope)
+      return { status: 'retried', conversationId: task.targetConversationId }
+    }
+    const turn = activeTurns.get(parent.id)
+    if (!session || !turn?.runId || !metadata.runId || !canControlSubagent(child)) {
+      throw new Error('当前 Astra 运行时无法操作这个子智能体。')
+    }
+    if (action.action === 'guide' && (typeof action.intentId !== 'string' || !/^[0-9a-f-]{36}$/i.test(action.intentId)
+      || typeof action.text !== 'string' || !action.text.trim() || action.text.length > 8000)) {
+      throw new Error('补充指令内容无效。')
+    }
+    const status = await controlSubagent({
+      executable, session, sessionId: turn.threadId, parentRunId: turn.runId, runId: metadata.runId, command: action,
+      isCurrent: () => !authChange && revision === authRevision && activeTurns.get(parent.id) === turn && canControlSubagent(child),
+    })
+    if (revision === authRevision && status !== 'accepted' && data.subagents.includes(child)) {
+      await syncConversationSubagents(parent.id).catch(() => undefined)
+    }
+    return { status }
+  } finally {
+    pendingSubagentActions.delete(childId)
+  }
+}
+
 function hasRunningSubagents(conversationId: string): boolean {
   const data = store.getCurrent()
   return data.conversations.some((item) => item.id === conversationId && visibleConversation(item))
@@ -1224,6 +1294,20 @@ async function syncConversationSubagents(conversationId: string): Promise<void> 
       if (!subagent) continue
       matched.add(subagent.id)
       if (applySubagentInspection(subagent, run, messagesForRun(inspection, run.runId), observedAt)) changed = true
+      if (run.parentRunId && subagent.subagent) {
+        const known = new Map((subagent.subagent.handoffs ?? []).map((item) => [item.id, item]))
+        for (const handoff of subagentHandoffs(inspection, run.runId, run.parentRunId)) {
+          const previous = known.get(handoff.id)
+          const received = handoff.received || previous?.received === true
+          known.set(handoff.id, { ...handoff, received, unavailable: received ? undefined : handoff.unavailable ?? previous?.unavailable,
+            summary: handoff.summary ?? previous?.summary })
+        }
+        const handoffs = [...known.values()].slice(-50)
+        if (handoffs.length > 0 && JSON.stringify(handoffs) !== JSON.stringify(subagent.subagent.handoffs)) {
+          subagent.subagent.handoffs = handoffs
+          changed = true
+        }
+      }
       if (applySubagentStatusToParentStep(parent, subagent, observedAt)) {
         changed = true
         const message = streamingMessage(parent)
@@ -2733,6 +2817,9 @@ async function startTurn(
     const turnInstructions = [
       instructions?.content,
       delegatedAgent?.prompt,
+      !delegatedAgent && !effectiveExecution.scheduledRunId && !conversation.delegatedWorkspace
+        ? 'When you choose to delegate related parts of a user task to multiple subagents, put the same short assignment roster in each spawn brief: named roles, each responsibility, inputs they depend on, and recipients of their deliverables. Give each dependent agent exact active peer handles as soon as available through the native agent messaging tool. Ask senders to share confirmed findings and evidence references with the agents that need them, and each recipient to acknowledge the usable result. If direct delivery is unavailable or a peer is no longer active, collect the outcome and relay it in the dependent child brief or report the blocked handoff. Use only the existing delegation scope, avoid sharing full transcripts, and keep independent delegations independent.'
+        : '',
       collaborationServer && !effectiveExecution.scheduledRunId && !conversation.delegatedWorkspace ? collaborationInstructions() : '',
     ].filter(Boolean).join('\n\n')
 
@@ -4208,6 +4295,65 @@ function desktopCommands(): DesktopCommands {
       notificationCenter.setPreferences(data.settings)
       await store.save()
       await broadcast()
+    },
+    actOnSubagent,
+    saveTaskTemplate: async (workspaceId, id, input) => {
+      const data = await store.load()
+      if (!data.workspaces.some((item) => item.id === workspaceId)) throw new Error('工作区已不存在。')
+      const owner = moiOwner(auth.session)
+      const saved = id === null ? undefined : data.taskTemplates.find((item) =>
+        item.id === id && item.owner === owner && item.workspaceId === workspaceId)
+      if (id !== null && !saved) throw new Error('找不到任务模板。')
+      const name = typeof input?.name === 'string' ? input.name.trim() : ''
+      const steps = typeof input?.steps === 'string' ? input.steps.trim() : ''
+      const roles = typeof input?.roles === 'string' ? input.roles.trim() : ''
+      const deliverables = typeof input?.deliverables === 'string' ? input.deliverables.trim() : ''
+      if (!name || name.length > 80 || !steps || steps.length > 4000 || roles.length > 1000 || deliverables.length > 1000
+        || (input?.access !== 'read-only' && input?.access !== 'workspace')) throw new Error('任务模板内容无效。')
+      const entry = { id: saved?.id ?? crypto.randomUUID(), owner, workspaceId, name, steps, roles, deliverables, access: input.access }
+      if (saved) Object.assign(saved, entry)
+      else data.taskTemplates.push(entry)
+      await store.save()
+      await broadcast()
+    },
+    deleteTaskTemplate: async (workspaceId, id) => {
+      const data = await store.load()
+      const owner = moiOwner(auth.session)
+      data.taskTemplates = data.taskTemplates.filter((item) =>
+        item.id !== id || item.owner !== owner || item.workspaceId !== workspaceId)
+      await store.save()
+      await broadcast()
+    },
+    setMessageBookmark: async (conversationId, messageId, saved) => {
+      const data = await store.load()
+      await conversationPersistence.hydrate()
+      const owner = moiOwner(auth.session)
+      const match = (item: (typeof data.messageBookmarks)[number]) =>
+        item.owner === owner && item.conversationId === conversationId && item.messageId === messageId
+      if (saved === false) data.messageBookmarks = data.messageBookmarks.filter((item) => !match(item))
+      else if (saved === true && !data.messageBookmarks.some(match)) {
+        const conversation = data.conversations.find((item) => item.id === conversationId && visibleConversation(item))
+        const message = conversation?.messages.find((item) => item.id === messageId)
+        if (!conversation || !message?.text.trim() || message.status === 'streaming' || message.status === 'queued') {
+          throw new Error('找不到可收藏的消息。')
+        }
+        data.messageBookmarks.unshift({
+          conversationId, messageId, owner, conversationTitle: conversation.title,
+          preview: message.text.replace(/\s+/g, ' ').trim().slice(0, 220), createdAt: new Date().toISOString(),
+        })
+      }
+      await store.save()
+      await broadcast()
+    },
+    readMessageBookmark: async (conversationId, messageId) => {
+      const data = await store.load()
+      await conversationPersistence.hydrate()
+      const owner = moiOwner(auth.session)
+      const saved = data.messageBookmarks.find((item) => item.owner === owner && item.conversationId === conversationId && item.messageId === messageId)
+      const conversation = saved && data.conversations.find((item) => item.id === conversationId && visibleConversation(item))
+      const message = conversation && conversation.messages.find((item) => item.id === messageId)
+      if (!conversation || !message) throw new Error('收藏的原消息已不可用。')
+      return `[引用消息 · ${conversation.title} · ${messageId}]\n${message.text.slice(0, 8000)}${message.text.length > 8000 ? '\n[内容较长，已截断]' : ''}`
     },
     newConversation: () => createConversation(),
     getWorkspaceBriefing,

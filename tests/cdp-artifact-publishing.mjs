@@ -170,6 +170,7 @@ try {
     const logs = existsSync(artifactLog) ? await readFile(artifactLog, 'utf8') : ''
     assert.fail(`Timed out waiting for ${description}\n${output}\n${logs}`)
   }
+  await send('Page.bringToFront')
   const attachments = (id) => evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => {
     const conversation = snapshot.conversations.find((item) => item.id === ${JSON.stringify(id)});
     return conversation?.messages.flatMap((message) => message.attachments || []) || [];
@@ -269,8 +270,8 @@ try {
     const image = preview && preview.querySelector('img');
     return preview && image && image.complete && image.naturalWidth === 64;
   })()`, 'native image preview')
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' })
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
   await waitFor(`!document.querySelector('.ant-image-preview')`, 'preview close')
 
   const composerImages = [
@@ -304,8 +305,8 @@ try {
   assert(await evaluate(`document.documentElement.scrollWidth <= 1440`))
   const composerDesktop = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
   await writeFile(path.join(evidence, 'composer-preview-1440.png'), Buffer.from(composerDesktop.data, 'base64'))
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' })
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
   await waitFor(`!document.querySelector('.ant-image-preview')`, 'composer preview close')
   assert.equal(await evaluate(`document.querySelector('.composer-input').value`), composerDraft)
   assert.equal(await evaluate(`document.querySelectorAll('.attachment-preview .attachment-image-preview').length`), 2)
@@ -317,8 +318,8 @@ try {
   assert(await evaluate(`document.documentElement.scrollWidth <= 390`))
   const composerMobile = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
   await writeFile(path.join(evidence, 'composer-preview-390.png'), Buffer.from(composerMobile.data, 'base64'))
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' })
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' })
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
   await waitFor(`!document.querySelector('.ant-image-preview')`, 'mobile composer preview close')
   await evaluate(`document.querySelector('.attachment-preview figure:last-child button').click()`)
   await waitFor(`document.querySelectorAll('.attachment-preview .attachment-image-preview').length === 1`, 'remove second composer image')
