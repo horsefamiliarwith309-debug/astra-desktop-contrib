@@ -1998,5 +1998,11 @@
   "新行 {0}": "Líneas nuevas {0}",
   "请处理这条 Diff 批注。\n文件：{0}\n位置：{1}\n\n{2}\n\n原始 Diff 片段：\n{3}": "Atiende este comentario del diff.\nArchivo: {0}\nUbicación: {1}\n\n{2}\n\nFragmento original:\n{3}",
   "加入草稿": "Añadir al borrador",
-  "回到原始 Diff": "Volver al diff original"
+  "回到原始 Diff": "Volver al diff original",
+  "收藏消息": "Guardar mensaje",
+  "取消收藏消息": "Dejar de guardar el mensaje",
+  "移除不可用的收藏": "Quitar marcador no disponible",
+  "引用收藏消息并新建会话": "Citar el mensaje guardado en una conversación nueva",
+  "找不到可收藏的消息。": "No se encontró un mensaje que se pueda guardar.",
+  "收藏的原消息已不可用。": "El mensaje guardado ya no está disponible."
 }

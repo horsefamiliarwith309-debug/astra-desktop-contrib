@@ -374,6 +374,9 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
     models,
     workspaces: orderWorkspaces(data.workspaces),
     conversations: snapshotConversations(conversations, activeConversationId),
+    messageBookmarks: data.messageBookmarks.filter((item) => item.owner === moiOwner(auth.session)).map(({ owner: _owner, ...item }) => ({
+      ...item, unavailable: !visibleIds.has(item.conversationId),
+    })),
     unclaimedConversationCount: auth.session ? data.conversations.filter(isUnclaimedAstraHistory).length : 0,
     subagents: snapshotConversations(data.subagents.filter((conversation) => Boolean(conversation.parentId && visibleIds.has(conversation.parentId))), activeConversationId,
       (conversation) => Boolean(activeConversationId && conversation.parentId === activeConversationId)),
@@ -4208,6 +4211,37 @@ function desktopCommands(): DesktopCommands {
       notificationCenter.setPreferences(data.settings)
       await store.save()
       await broadcast()
+    },
+    setMessageBookmark: async (conversationId, messageId, saved) => {
+      const data = await store.load()
+      await conversationPersistence.hydrate()
+      const owner = moiOwner(auth.session)
+      const match = (item: (typeof data.messageBookmarks)[number]) =>
+        item.owner === owner && item.conversationId === conversationId && item.messageId === messageId
+      if (saved === false) data.messageBookmarks = data.messageBookmarks.filter((item) => !match(item))
+      else if (saved === true && !data.messageBookmarks.some(match)) {
+        const conversation = data.conversations.find((item) => item.id === conversationId && visibleConversation(item))
+        const message = conversation?.messages.find((item) => item.id === messageId)
+        if (!conversation || !message?.text.trim() || message.status === 'streaming' || message.status === 'queued') {
+          throw new Error('找不到可收藏的消息。')
+        }
+        data.messageBookmarks.unshift({
+          conversationId, messageId, owner, conversationTitle: conversation.title,
+          preview: message.text.replace(/\s+/g, ' ').trim().slice(0, 220), createdAt: new Date().toISOString(),
+        })
+      }
+      await store.save()
+      await broadcast()
+    },
+    readMessageBookmark: async (conversationId, messageId) => {
+      const data = await store.load()
+      await conversationPersistence.hydrate()
+      const owner = moiOwner(auth.session)
+      const saved = data.messageBookmarks.find((item) => item.owner === owner && item.conversationId === conversationId && item.messageId === messageId)
+      const conversation = saved && data.conversations.find((item) => item.id === conversationId && visibleConversation(item))
+      const message = conversation && conversation.messages.find((item) => item.id === messageId)
+      if (!conversation || !message) throw new Error('收藏的原消息已不可用。')
+      return `[引用消息 · ${conversation.title} · ${messageId}]\n${message.text.slice(0, 8000)}${message.text.length > 8000 ? '\n[内容较长，已截断]' : ''}`
     },
     newConversation: () => createConversation(),
     getWorkspaceBriefing,

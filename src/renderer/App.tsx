@@ -1998,6 +1998,32 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
   }, [paletteQuery])
 
+  const bookmarkedIds = useMemo(() => new Set((snapshot?.messageBookmarks ?? [])
+    .filter((item) => item.conversationId === conversation?.id)
+    .map((item) => item.messageId)), [snapshot?.messageBookmarks, conversation?.id])
+  const bookmarkMessage = useCallback((messageId: string, saved: boolean) => {
+    if (conversation) void execute(() => window.astraDesktop.setMessageBookmark(conversation.id, messageId, saved))
+  }, [conversation?.id, execute])
+  const openBookmark = useCallback((conversationId: string, messageId: string, reference = false) => {
+    const revision = accountRevisionRef.current
+    setView('chat')
+    setNavigationOpen(false)
+    void execute(async () => {
+      const text = await window.astraDesktop.readMessageBookmark(conversationId, messageId)
+      if (revision !== accountRevisionRef.current) return
+      if (reference) {
+        const target = await window.astraDesktop.newConversation()
+        if (revision !== accountRevisionRef.current) return
+        updateDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }), conversationTargetKey({
+          workspaceId: target.workspaceId, conversationId: target.id,
+        }))
+      } else {
+        await requestConversationSelection(conversationId)
+        if (revision === accountRevisionRef.current) setNotificationTarget({ conversationId, messageId })
+      }
+    })
+  }, [execute, requestConversationSelection, updateDraft])
+
   const paletteItems = useMemo<PaletteItem[]>(() => {
     const query = paletteQuery.trim().toLocaleLowerCase()
     const commands: PaletteItem[] = [
@@ -2121,12 +2147,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           run: () => selectConversationById(item.id),
         } satisfies PaletteItem
       })
-    return [...secretMatches, ...commandMatches, ...conversationMatches]
+    const bookmarks = (snapshot?.messageBookmarks ?? []).filter((item) =>
+      matchText(`${ui("收藏消息")} ${item.preview} ${item.conversationTitle}`)).slice(0, 12).flatMap((item) => {
+        const key = `bookmark:${item.conversationId}:${item.messageId}`
+        const description = `${item.conversationTitle} · ${item.preview}`
+        const section = ui("收藏消息")
+        if (item.unavailable) return [{
+          id: key, section, icon: <StarFilled />, label: ui("移除不可用的收藏"), detail: description,
+          run: () => void execute(() => window.astraDesktop.setMessageBookmark(item.conversationId, item.messageId, false)),
+        }]
+        return [
+          { id: key, section, icon: <StarFilled />, label: item.preview, detail: item.conversationTitle, run: () => openBookmark(item.conversationId, item.messageId) },
+          { id: `${key}:reference`, section, icon: <LinkOutlined />, label: ui("引用收藏消息并新建会话"), detail: description, run: () => openBookmark(item.conversationId, item.messageId, true) },
+        ]
+      })
+    return [...secretMatches, ...bookmarks, ...commandMatches, ...conversationMatches]
   }, [
     applyPromptTemplate,
     conversation,
     exportConversation,
     newConversation,
+    openBookmark,
+    execute,
     openImportView,
     openUsageView,
     openWorkView,
@@ -2760,6 +2802,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 onBranchCheckpoint={branchCheckpoint}
                 onEditMessage={openMessageEdit}
                 onRegenerateMessage={regenerateMessage}
+                bookmarkedIds={bookmarkedIds}
+                onBookmarkMessage={bookmarkMessage}
                 onDiffCommentDraft={conversationReadOnly ? undefined : addDiffCommentDraft}
                 onRevealDiff={revealOriginalDiff}
                 onBranchMessage={branchFromMessage}

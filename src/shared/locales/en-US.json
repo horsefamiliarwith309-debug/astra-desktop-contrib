@@ -1998,5 +1998,11 @@
   "新行 {0}": "New lines {0}",
   "请处理这条 Diff 批注。\n文件：{0}\n位置：{1}\n\n{2}\n\n原始 Diff 片段：\n{3}": "Address this diff comment.\nFile: {0}\nLocation: {1}\n\n{2}\n\nOriginal diff excerpt:\n{3}",
   "加入草稿": "Add to draft",
-  "回到原始 Diff": "Return to original diff"
+  "回到原始 Diff": "Return to original diff",
+  "收藏消息": "Save message",
+  "取消收藏消息": "Unsave message",
+  "移除不可用的收藏": "Remove unavailable bookmark",
+  "引用收藏消息并新建会话": "Quote saved message in a new conversation",
+  "找不到可收藏的消息。": "No bookmarkable message found.",
+  "收藏的原消息已不可用。": "The bookmarked message is no longer available."
 }

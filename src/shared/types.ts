@@ -127,6 +127,15 @@ export interface ToolCall {
 
 export type LiveGuidanceStatus = 'submitting' | 'accepted' | 'applied' | 'returned' | 'unconfirmed'
 
+export interface MessageBookmark {
+  conversationId: string
+  messageId: string
+  conversationTitle: string
+  preview: string
+  createdAt: string
+  unavailable?: boolean
+}
+
 export type ChatMessage = {
   id: string
   role: MessageRole
@@ -1003,6 +1012,7 @@ export interface DesktopSnapshot {
   models: ModelInfo[]
   workspaces: Workspace[]
   conversations: Conversation[]
+  messageBookmarks?: MessageBookmark[]
   subagents: Conversation[]
   works?: WorkRecord[]
   scheduledTasks?: ScheduledTask[]
@@ -1038,6 +1048,8 @@ export interface DesktopSnapshot {
 }
 
 export type DesktopApi = {
+  setMessageBookmark(conversationId: string, messageId: string, saved: boolean): Promise<void>
+  readMessageBookmark(conversationId: string, messageId: string): Promise<string>
   getSnapshot(): Promise<DesktopSnapshot>
   refreshSnapshot(): Promise<void>
   requestDocumentsAccess(): Promise<FileAccessSnapshot>
