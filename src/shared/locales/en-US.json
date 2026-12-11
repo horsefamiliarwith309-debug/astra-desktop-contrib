@@ -1974,5 +1974,9 @@
   "导入完成，但有失败项": "Import completed with failures",
   "新增 {0} · 更新 {1} · 未变化 {2} · 失败 {3}": "{0} imported · {1} updated · {2} unchanged · {3} failed",
   "选择 {0} 导入内容": "Select {0} content to import",
-  "已清除 {0} 条会话和 {1} 个工作区": "Cleared {0} conversations and {1} workspaces"
+  "已清除 {0} 条会话和 {1} 个工作区": "Cleared {0} conversations and {1} workspaces",
+  "正在切换会话…": "Switching conversation…",
+  "已记录你的选择，正在读取目标会话；完成前不会发送消息。": "Your selection has been recorded. Loading the target conversation; messages cannot be sent until it is ready.",
+  "加载更早消息": "Load earlier messages",
+  "加载更早消息（还有 {0} 条）": "Load earlier messages ({0} remaining)"
 }

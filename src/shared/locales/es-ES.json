@@ -1974,5 +1974,9 @@
   "导入完成，但有失败项": "Importación completada con errores",
   "新增 {0} · 更新 {1} · 未变化 {2} · 失败 {3}": "{0} importadas · {1} actualizadas · {2} sin cambios · {3} con error",
   "选择 {0} 导入内容": "Seleccionar contenido de {0} para importar",
-  "已清除 {0} 条会话和 {1} 个工作区": "Se borraron {0} conversaciones y {1} espacios de trabajo"
+  "已清除 {0} 条会话和 {1} 个工作区": "Se borraron {0} conversaciones y {1} espacios de trabajo",
+  "正在切换会话…": "Cambiando de conversación…",
+  "已记录你的选择，正在读取目标会话；完成前不会发送消息。": "Tu selección se ha registrado. Cargando la conversación de destino; no podrás enviar mensajes hasta que esté lista.",
+  "加载更早消息": "Cargar mensajes anteriores",
+  "加载更早消息（还有 {0} 条）": "Cargar mensajes anteriores (quedan {0})"
 }

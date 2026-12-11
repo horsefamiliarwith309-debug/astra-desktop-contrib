@@ -60,4 +60,8 @@ describe('active message navigation item', () => {
     expect(activeMessageNavigationItem([], new Map())).toBeUndefined()
     expect(activeMessageNavigationItem(items, new Map([['one', -100]]))).toBe('one')
   })
+
+  it('tracks the first mounted message when earlier history is outside the render window', () => {
+    expect(activeMessageNavigationItem(items, new Map([['two', 240], ['three', 480]]))).toBe('two')
+  })
 })
