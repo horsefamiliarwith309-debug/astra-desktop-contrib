@@ -1,7 +1,9 @@
 {
-  "对照结果": "對照結果",
-  "对照子智能体结果": "對照子代理結果",
-  "对照对象": "對照對象",
+  "会话成果": "對話成果",
+  "此会话还没有已发布的成果。": "此對話尚無已發佈的成果。",
+  "跳到来源消息": "跳到來源訊息",
+  "无法读取成果 {0}，可以回到来源消息。": "無法讀取成果 {0}，可以回到來源訊息。",
+  "已发布文件附件：{0}": "已發佈檔案附件：{0}",
   "\n[内容较长，已截断]": "\n[內容較長，已截斷]",
   "\nimport Foundation\nimport PDFKit\nimport AppKit\nimport Vision\n\nstruct Output: Codable {\n  let text: String\n  let pages: Int\n}\n\nlet url = URL(fileURLWithPath: CommandLine.arguments[1])\nguard let document = PDFDocument(url: url) else { exit(2) }\nvar sections: [String] = []\nlet limit = min(document.pageCount, 40)\nfor index in 0..<limit {\n  guard let page = document.page(at: index) else { continue }\n  let image = page.thumbnail(of: CGSize(width: 1400, height: 2000), for: .mediaBox)\n  var content = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? \"\"\n  if content.isEmpty,\n     let data = image.tiffRepresentation,\n     let source = NSBitmapImageRep(data: data),\n     let cgImage = source.cgImage {\n    let request = VNRecognizeTextRequest()\n    request.recognitionLevel = .fast\n    request.usesLanguageCorrection = false\n    let handler = VNImageRequestHandler(cgImage: cgImage)\n    try? handler.perform([request])\n    content = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: \"\\n\")\n  }\n  if !content.isEmpty { sections.append(\"--- 第 \\(index + 1) 页 ---\\n\\(content)\") }\n}\nif document.pageCount > limit { sections.append(\"[仅提取前 \\(limit) 页，共 \\(document.pageCount) 页]\") }\nlet output = try JSONEncoder().encode(Output(text: sections.joined(separator: \"\\n\\n\"), pages: document.pageCount))\nprint(String(decoding: output, as: UTF8.self))\n": "\nimport Foundation\nimport PDFKit\nimport AppKit\nimport Vision\n\nstruct Output: Codable {\n  let text: String\n  let pages: Int\n}\n\nlet url = URL(fileURLWithPath: CommandLine.arguments[1])\nguard let document = PDFDocument(url: url) else { exit(2) }\nvar sections: [String] = []\nlet limit = min(document.pageCount, 40)\nfor index in 0..<limit {\n  guard let page = document.page(at: index) else { continue }\n  let image = page.thumbnail(of: CGSize(width: 1400, height: 2000), for: .mediaBox)\n  var content = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? \"\"\n  if content.isEmpty,\n     let data = image.tiffRepresentation,\n     let source = NSBitmapImageRep(data: data),\n     let cgImage = source.cgImage {\n    let request = VNRecognizeTextRequest()\n    request.recognitionLevel = .fast\n    request.usesLanguageCorrection = false\n    let handler = VNImageRequestHandler(cgImage: cgImage)\n    try? handler.perform([request])\n    content = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: \"\\n\")\n  }\n  if !content.isEmpty { sections.append(\"--- 第 \\(index + 1) 頁 ---\\n\\(content)\") }\n}\nif document.pageCount > limit { sections.append(\"[僅提取前 \\(limit) 頁，共 \\(document.pageCount) 頁]\") }\nlet output = try JSONEncoder().encode(Output(text: sections.joined(separator: \"\\n\\n\"), pages: document.pageCount))\nprint(String(decoding: output, as: UTF8.self))\n",
   "\n仍需读取的文件：\n{0}": "\n仍需讀取的檔案：\n{0}",
@@ -1982,5 +1984,8 @@
   "已记录你的选择，正在读取目标会话；完成前不会发送消息。": "已記錄你的選擇，正在讀取目標會話；完成前不會傳送訊息。",
   "加载更早消息": "載入較早訊息",
   "加载更早消息（还有 {0} 条）": "載入較早訊息（還有 {0} 則）",
-  "加载较新的消息": "載入較新的訊息"
+  "加载较新的消息": "載入較新的訊息",
+  "对照结果": "對照結果",
+  "对照子智能体结果": "對照子代理結果",
+  "对照对象": "對照對象"
 }

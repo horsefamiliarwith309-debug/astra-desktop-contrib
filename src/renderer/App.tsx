@@ -76,6 +76,7 @@ import { ApprovalCard } from './ApprovalCard'
 import { AutomationBar } from './AutomationBar'
 import { BrowserPanel } from './BrowserPanel'
 import { ContextDrawer } from './ContextDrawer'
+import { ConversationArtifacts } from './ConversationArtifacts'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
 import { SubagentActivityRail } from './SubagentActivityRail'
@@ -112,7 +113,7 @@ import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
 import { VoicePermissionModal } from './VoicePermissionModal'
 import { interjectionFeedbackLabel, type ComposerInterjectionFeedback } from './interjection-feedback'
-import { insertVoiceTranscript } from './voice-input'
+import { voiceTranscriptInsertion } from './voice-input'
 import { createAntTheme } from './theme'
 import './styles.css'
 
@@ -1005,6 +1006,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [codexImporting, setCodexImporting] = useState(false)
   const [codexImportProgress, setCodexImportProgress] = useState<CodexImportProgress | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
+  const [artifactConversationId, setArtifactConversationId] = useState<string | null>(null)
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
@@ -1374,6 +1376,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setDispatchTarget(null)
     setReferenceOpen(false)
     setContextOpen(false)
+    setArtifactConversationId(null)
     setRenameTarget(null)
     setGroupTarget(null)
     setNotificationTarget(null)
@@ -2615,6 +2618,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </span>
               </Button>
             </Tooltip>
+            {conversation && !pendingConversationId && (
+              <Tooltip title={ui("会话成果")}>
+                <Button type="text" icon={<InboxOutlined />} aria-label={ui("会话成果")}
+                  onClick={() => setArtifactConversationId(conversation.id)} />
+              </Tooltip>
+            )}
             <Tooltip title={ui("命令面板（⌘K）")}><Button type="text" className="header-command-button" icon={<MacCommandOutlined />} aria-label={ui("打开命令面板")} onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteActiveIndex(0) }} /></Tooltip>
             <Dropdown
               menu={{
@@ -3024,8 +3033,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     const textarea = inputRef.current?.resizableTextArea?.textArea
                     const start = textarea?.selectionStart ?? draft.length
                     const end = textarea?.selectionEnd ?? start
-                    setDraft((current) => insertVoiceTranscript(current, text, start, end))
-                    window.requestAnimationFrame(() => inputRef.current?.focus())
+                    let caret = start
+                    setDraft((current) => {
+                      const insertion = voiceTranscriptInsertion(current, text, start, end)
+                      caret = insertion.caret
+                      return insertion.text
+                    })
+                    window.requestAnimationFrame(() => {
+                      const input = inputRef.current
+                      input?.focus()
+                      input?.resizableTextArea?.textArea.setSelectionRange(caret, caret)
+                    })
                   }}
                 />
                 <div className="composer-context">{activeWorkspace ? <WorkspaceIcon workspace={activeWorkspace} size="composer" /> : <FolderOutlined />}<span>{activeWorkspace?.name || ui("选择项目")}</span></div>
@@ -3099,6 +3117,16 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           </>
         )}
         {browserOpen && view === 'chat' && <BrowserPanel key={composerKey} target={conversationTarget} onClose={() => setBrowserOpen(false)} />}
+        {view === 'chat' && conversation && artifactConversationId === conversation.id && !pendingConversationId && (
+          <ConversationArtifacts
+            conversation={conversation}
+            onClose={() => setArtifactConversationId(null)}
+            onReveal={(id) => {
+              setArtifactConversationId(null)
+              requireMessageForNavigation(id)
+            }}
+          />
+        )}
         {view === 'chat' && (documentPreview || documentLoading || documentError) && (
           <DocumentPanel
             document={documentPreview}
