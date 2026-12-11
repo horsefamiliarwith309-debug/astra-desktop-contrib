@@ -1,4 +1,9 @@
 {
+  "会话成果": "Resultados de la conversación",
+  "此会话还没有已发布的成果。": "Esta conversación aún no tiene resultados publicados.",
+  "跳到来源消息": "Ir al mensaje de origen",
+  "无法读取成果 {0}，可以回到来源消息。": "No se pudo leer {0}. Puedes volver al mensaje de origen.",
+  "已发布文件附件：{0}": "Archivo adjunto publicado: {0}",
   "\n[内容较长，已截断]": "[Contenido largo, truncado]",
   "\nimport Foundation\nimport PDFKit\nimport AppKit\nimport Vision\n\nstruct Output: Codable {\n  let text: String\n  let pages: Int\n}\n\nlet url = URL(fileURLWithPath: CommandLine.arguments[1])\nguard let document = PDFDocument(url: url) else { exit(2) }\nvar sections: [String] = []\nlet limit = min(document.pageCount, 40)\nfor index in 0..<limit {\n  guard let page = document.page(at: index) else { continue }\n  let image = page.thumbnail(of: CGSize(width: 1400, height: 2000), for: .mediaBox)\n  var content = page.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? \"\"\n  if content.isEmpty,\n     let data = image.tiffRepresentation,\n     let source = NSBitmapImageRep(data: data),\n     let cgImage = source.cgImage {\n    let request = VNRecognizeTextRequest()\n    request.recognitionLevel = .fast\n    request.usesLanguageCorrection = false\n    let handler = VNImageRequestHandler(cgImage: cgImage)\n    try? handler.perform([request])\n    content = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: \"\\n\")\n  }\n  if !content.isEmpty { sections.append(\"--- 第 \\(index + 1) 页 ---\\n\\(content)\") }\n}\nif document.pageCount > limit { sections.append(\"[仅提取前 \\(limit) 页，共 \\(document.pageCount) 页]\") }\nlet output = try JSONEncoder().encode(Output(text: sections.joined(separator: \"\\n\\n\"), pages: document.pageCount))\nprint(String(decoding: output, as: UTF8.self))\n": "[Indice de error] [edición de datos]",
   "\n仍需读取的文件：\n{0}": "Archivos pendientes de leer:\n{0}",
