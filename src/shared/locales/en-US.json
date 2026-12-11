@@ -1987,5 +1987,16 @@
   "加载较新的消息": "Load newer messages",
   "对照结果": "Compare results",
   "对照子智能体结果": "Compare subagent results",
-  "对照对象": "Compare with"
+  "对照对象": "Compare with",
+  "选择 Diff 行添加批注": "Select Diff lines to comment",
+  "点击一行，按住 Shift 再点一行可选择一段。": "Click a line, then Shift-click another to select a range.",
+  "可批注的 Diff 行": "Diff lines available for comments",
+  "请选择同一段 Diff 中较短的连续行。": "Select a short consecutive range within one diff hunk.",
+  "批注": "Comment",
+  "返回预览": "Back to preview",
+  "旧行 {0}": "Old lines {0}",
+  "新行 {0}": "New lines {0}",
+  "请处理这条 Diff 批注。\n文件：{0}\n位置：{1}\n\n{2}\n\n原始 Diff 片段：\n{3}": "Address this diff comment.\nFile: {0}\nLocation: {1}\n\n{2}\n\nOriginal diff excerpt:\n{3}",
+  "加入草稿": "Add to draft",
+  "回到原始 Diff": "Return to original diff"
 }

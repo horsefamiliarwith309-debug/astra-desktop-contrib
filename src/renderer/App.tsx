@@ -1010,7 +1010,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
-  const [notificationTarget, setNotificationTarget] = useState<NotificationTarget | null>(null)
+  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean }) | null>(null)
   const [pendingSelection, setPendingSelection] = useState<PendingConversationSelection | null>(null)
   const pendingConversationId = clearAcknowledgedConversationSelection(pendingSelection, snapshot?.revision ?? 0)?.id ?? null
   const [messageWindow, setMessageWindow] = useState<{ conversationId: string; visibleCount: number; messageCount: number } | null>(null)
@@ -1228,6 +1228,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const setDraft = useCallback((value: string | ((current: string) => string)) => {
     updateDraft((current) => ({ ...current, text: typeof value === 'function' ? value(current.text) : value }))
   }, [updateDraft])
+  const addDiffCommentDraft = useCallback((text: string) => {
+    setDraft((current) => [current, text].filter(Boolean).join('\n\n'))
+    requestAnimationFrame(() => inputRef.current?.focus())
+  }, [setDraft])
   const setPendingFiles = useCallback((value: FileAttachmentInput[] | ((current: FileAttachmentInput[]) => FileAttachmentInput[])) => {
     updateDraft((current) => ({ ...current, files: typeof value === 'function' ? value(current.files) : value }))
   }, [updateDraft])
@@ -1477,6 +1481,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setNotificationTarget({ conversationId: conversation.id, messageId })
   }, [conversation])
 
+  const revealOriginalDiff = useCallback((messageId: string) => {
+    if (conversation?.messages.some((item) => item.id === messageId && item.changes)) {
+      setNotificationTarget({ conversationId: conversation.id, messageId, openDiff: true })
+    }
+  }, [conversation])
+
   useEffect(() => {
     if (!notificationTarget || notificationTarget.conversationId !== conversation?.id) return
     if (notificationTarget.messageId) {
@@ -1500,6 +1510,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setShowJumpToLatest(true)
       element.scrollIntoView({ behavior: 'instant', block: 'center' })
       element.classList.add('notification-focus')
+      if (notificationTarget.openDiff) element.querySelector<HTMLButtonElement>('.change-summary-actions button')?.click()
       window.setTimeout(() => element.classList.remove('notification-focus'), 1800)
       setNotificationTarget(null)
     })
@@ -2749,6 +2760,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 onBranchCheckpoint={branchCheckpoint}
                 onEditMessage={openMessageEdit}
                 onRegenerateMessage={regenerateMessage}
+                onDiffCommentDraft={conversationReadOnly ? undefined : addDiffCommentDraft}
+                onRevealDiff={revealOriginalDiff}
                 onBranchMessage={branchFromMessage}
                 canRetry={!running && !messageActionBusy}
                 submittingFirstId={submittingFirstId}
