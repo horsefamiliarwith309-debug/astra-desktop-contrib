@@ -1,4 +1,7 @@
 {
+  "接收端已结束，未确认接收": "Recipient finished, receipt unconfirmed",
+  "投递被拒绝": "Delivery rejected",
+  "无法确认投递": "Delivery unconfirmed",
   "交接记录": "Handoff log",
   "同批智能体": "This group",
   "接收端已收到": "Received by the target runtime",

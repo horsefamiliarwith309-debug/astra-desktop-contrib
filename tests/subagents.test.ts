@@ -90,18 +90,39 @@ describe('Astra subagent inspection', () => {
       ],
     })
     expect(subagentHandoffs(parsed, 'child', 'root')).toEqual([
-      { id: 'fields:peer', from: 'Interface', to: 'UI', summary: 'Field ready', received: false },
+      { id: 'fields:peer', from: 'Research agent', to: 'UI', summary: 'Field ready', received: false },
     ])
     parsed.eventsByRunId.set('peer', [{ ...message, direction: 'received', summary: undefined }])
     expect(subagentHandoffs(parsed, 'peer', 'root')).toEqual([
-      { id: 'fields:peer', from: 'Interface', to: 'UI', summary: 'Field ready', received: true },
+      { id: 'fields:peer', from: 'Research agent', to: 'UI', summary: 'Field ready', received: true },
     ])
     expect(subagentHandoffs(parsed, 'unrelated', 'root')).toEqual([])
+  })
+
+  it('separates a finished recipient without receipt from a rejected delivery', () => {
+    const runs = [...inspection.run_tree.runs, { run_id: 'peer', parent_run_id: 'root', depth: 1, status: 'completed', agent_name: 'Test' }]
+    const parsed = parseAstraSessionInspection({
+      run_tree: { runs },
+      run_projections: [{ run_id: 'child', recent_events: [
+        { event_type: 'agent_communication', data: {
+          schema_version: 'astra.agent_communication.v1', direction: 'sent', message_id: 'queued',
+          from: { run_id: 'child' }, to: { kind: 'direct', address: { run_id: 'peer' } }, summary: 'waiting',
+        } },
+        { type: 'tool_request', request_id: 'send', args: { action: 'send_message', to: 'peer' } },
+        { type: 'tool_call_end', call_id: 'send', result: '{"action":"send_message","success":false,"status":"rejected","reason":"mailbox closed"}' },
+      ] }],
+    })
+    expect(subagentHandoffs(parsed, 'child', 'root')).toEqual([
+      { id: 'queued:peer', from: 'Research agent', to: 'Test', received: false, unavailable: 'finished', summary: 'waiting' },
+      { id: 'tool:send', from: 'Research agent', to: 'Test', received: false, unavailable: 'rejected', summary: 'mailbox closed' },
+    ])
   })
 
   it('distinguishes spawn calls from wait and result-control calls', () => {
     expect(isSubagentControlAction('Agent: wait')).toBe(true)
     expect(isSubagentControlAction('Agent: get_result')).toBe(true)
+    expect(isSubagentControlAction('Get agent result: explore_child@run')).toBe(true)
+    expect(isSubagentControlAction('Running chain: local')).toBe(true)
     expect(isSubagentControlAction('Send message: explore_123: continue')).toBe(true)
     expect(isSubagentControlAction('Spawn agent: Research')).toBe(false)
   })

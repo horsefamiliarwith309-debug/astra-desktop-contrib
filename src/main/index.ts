@@ -1228,7 +1228,8 @@ async function syncConversationSubagents(conversationId: string): Promise<void> 
         const known = new Map((subagent.subagent.handoffs ?? []).map((item) => [item.id, item]))
         for (const handoff of subagentHandoffs(inspection, run.runId, run.parentRunId)) {
           const previous = known.get(handoff.id)
-          known.set(handoff.id, { ...handoff, received: handoff.received || previous?.received === true,
+          const received = handoff.received || previous?.received === true
+          known.set(handoff.id, { ...handoff, received, unavailable: received ? undefined : handoff.unavailable ?? previous?.unavailable,
             summary: handoff.summary ?? previous?.summary })
         }
         const handoffs = [...known.values()].slice(-50)

@@ -93,7 +93,11 @@ export function SubagentActivityRail({
                   {metadata?.handoffs?.map((item) => (
                     <li key={item.id}>
                       <strong>{item.from} → {item.to || ui("同批智能体")}</strong>
-                      <span>{item.received ? ui("接收端已收到") : ui("已入队，未确认接收")}</span>
+                      <span>{item.received ? ui("接收端已收到")
+                        : item.unavailable === 'finished' ? ui("接收端已结束，未确认接收")
+                        : item.unavailable === 'rejected' ? ui("投递被拒绝")
+                        : item.unavailable === 'unconfirmed' ? ui("无法确认投递")
+                        : ui("已入队，未确认接收")}</span>
                       {item.summary && <p>{item.summary}</p>}
                     </li>
                   ))}

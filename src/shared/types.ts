@@ -605,6 +605,7 @@ export type SubagentHandoff = {
   from: string
   to: string
   received: boolean
+  unavailable?: 'rejected' | 'unconfirmed' | 'finished'
   summary?: string
 }
 

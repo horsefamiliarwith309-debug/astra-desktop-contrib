@@ -1,4 +1,7 @@
 {
+  "接收端已结束，未确认接收": "El destinatario terminó, recepción sin confirmar",
+  "投递被拒绝": "Envío rechazado",
+  "无法确认投递": "Envío sin confirmar",
   "交接记录": "Registro de traspasos",
   "同批智能体": "Este grupo",
   "接收端已收到": "Recibido por el destinatario",
