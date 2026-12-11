@@ -23,7 +23,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../src/main/image-ocr', () => ({ analyzeImage: vi.fn().mockResolvedValue({ extractedText: '' }) }))
 
-import { publishImageAttachment, registerAttachmentProtocol } from '../src/main/attachments'
+import { publishFileAttachment, registerAttachmentProtocol } from '../src/main/attachments'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
 const roots: string[] = []
@@ -60,7 +60,7 @@ describe('attachment protocol', () => {
   })
 })
 
-describe('publishImageAttachment', () => {
+describe('publishFileAttachment', () => {
   it('publishes an automation PNG with spaces and Chinese characters into a previewable attachment', async () => {
     const root = await temporaryRoot()
     state.userData = path.join(root, 'Application Support')
@@ -71,7 +71,7 @@ describe('publishImageAttachment', () => {
     await writeFile(source, PNG)
     registerAttachmentProtocol()
 
-    const attachment = await publishImageAttachment(workspace, source)
+    const attachment = await publishFileAttachment(workspace, source)
 
     expect(attachment).toMatchObject({ name: '回归 结果.png', mimeType: 'image/png', size: PNG.length, kind: 'image' })
     expect(path.dirname(attachment.path)).toBe(path.join(state.userData, 'attachments'))
@@ -90,23 +90,23 @@ describe('publishImageAttachment', () => {
     await mkdir(workspace, { recursive: true })
     await mkdir(outside, { recursive: true })
     await writeFile(path.join(workspace, 'inside.png'), PNG)
-    const published = await publishImageAttachment(workspace, 'inside.png')
+    const published = await publishFileAttachment(workspace, 'inside.png')
     expect(published.name).toBe('inside.png')
 
-    await expect(publishImageAttachment(workspace, 'missing.png')).rejects.toThrow('图片不存在')
+    await expect(publishFileAttachment(workspace, 'missing.png')).rejects.toThrow('文件不存在')
     await writeFile(path.join(workspace, 'invalid.png'), 'not a png')
-    await expect(publishImageAttachment(workspace, 'invalid.png')).rejects.toThrow('图片内容与格式不匹配')
+    await expect(publishFileAttachment(workspace, 'invalid.png')).rejects.toThrow('图片内容与格式不匹配')
     await writeFile(path.join(workspace, 'undecodable.png'), PNG)
     state.decodeEmpty = true
-    await expect(publishImageAttachment(workspace, 'undecodable.png')).rejects.toThrow('图片无法解码')
+    await expect(publishFileAttachment(workspace, 'undecodable.png')).rejects.toThrow('图片无法解码')
     expect(state.closeDecoder).toHaveBeenCalledTimes(2)
     state.decodeEmpty = false
 
     await writeFile(path.join(outside, 'outside.png'), PNG)
-    await expect(publishImageAttachment(workspace, path.join(outside, 'outside.png'))).rejects.toThrow('只能发布当前工作区或 Astra Desktop 自动化目录中的图片')
+    await expect(publishFileAttachment(workspace, path.join(outside, 'outside.png'))).rejects.toThrow('只能发布当前工作区或 Astra Desktop 自动化目录中的文件')
     const links = path.join(state.userData, 'automation', 'screenshots')
     await mkdir(links, { recursive: true })
     await symlink(path.join(outside, 'outside.png'), path.join(links, 'escape.png'))
-    await expect(publishImageAttachment(workspace, path.join(links, 'escape.png'))).rejects.toThrow('只能发布当前工作区或 Astra Desktop 自动化目录中的图片')
+    await expect(publishFileAttachment(workspace, path.join(links, 'escape.png'))).rejects.toThrow('只能发布当前工作区或 Astra Desktop 自动化目录中的文件')
   })
 })
