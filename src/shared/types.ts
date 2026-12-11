@@ -42,6 +42,7 @@ export const WORKSPACE_EMOJIS = ['📁', '🚀', '🎮', '📚', '🧪', '🤖',
 
 export interface ModelInfo {
   name: string
+  offeringId?: string
   description: string
   contextWindow: number
   maxCompletionTokens: number
@@ -646,6 +647,7 @@ export type SubagentMetadata = {
   stepId: string
   runId?: string
   parentRunId?: string
+  resolvedModel?: string
   handoffs?: SubagentHandoff[]
   result?: string
   error?: string
@@ -1041,6 +1043,7 @@ export interface DesktopSnapshot {
   astraVersion: string
   astraPath: string
   models: ModelInfo[]
+  modelCatalogLoaded?: boolean
   workspaces: Workspace[]
   taskTemplates?: WorkspaceTaskTemplate[]
   conversations: Conversation[]

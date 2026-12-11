@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Conversation, RunStep } from '@shared/types'
-import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection, subagentHandoffs, subagentStatus } from '../src/main/subagents'
+import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection, subagentHandoffs, subagentModelInstructions, subagentStatus } from '../src/main/subagents'
 
 const inspection = {
   run_tree: {
@@ -141,6 +141,31 @@ describe('Astra subagent inspection', () => {
     expect(conversation.title).toBe('Research agent')
     expect(conversation.subagent).toMatchObject({ status: 'completed', runId: 'child', parentRunId: 'root', result: 'Findings ready' })
     expect(conversation.messages).toHaveLength(2)
+  })
+
+  it('uses the authorized Kimi Offering only as the default for unspecified child models', () => {
+    const kimi = {
+      name: 'kimi-k3.1-pro', offeringId: 'catalog-kimi', description: '',
+      contextWindow: 128000, maxCompletionTokens: 0, reasoningEfforts: [], active: true,
+    }
+    expect(subagentModelInstructions([kimi])).toContain(
+      'requested_model_policy={"mode":"fixed","selector":{"kind":"offering_id","offering_id":"catalog-kimi"}}',
+    )
+    expect(subagentModelInstructions([kimi])).toContain('Apply an explicit child selection instead')
+    expect(subagentModelInstructions([{ ...kimi, offeringId: undefined }])).toContain('"model_name":"kimi-k3.1-pro"')
+    expect(subagentModelInstructions([{ ...kimi, active: false }])).toBeUndefined()
+  })
+
+  it('uses the observed child model and retains it when later projections omit the field', () => {
+    const parsed = parseAstraSessionInspection({
+      run_tree: { runs: [{ run_id: 'child', parent_run_id: 'root', depth: 1, status: 'running', runtime: { model_name: 'explicit-other' } }] },
+    })
+    const conversation = subagent()
+    applySubagentInspection(conversation, parsed.runs[0], [], '2026-11-27T00:00:03Z')
+    expect(conversation.model).toBe('explicit-other')
+    expect(conversation.subagent?.resolvedModel).toBe('explicit-other')
+    applySubagentInspection(conversation, { ...parsed.runs[0], model: undefined }, [], '2026-11-27T00:00:04Z')
+    expect(conversation.subagent?.resolvedModel).toBe('explicit-other')
   })
 
   it('keeps the parent card running until the child reaches a terminal state', () => {

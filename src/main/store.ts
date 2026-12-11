@@ -3,6 +3,7 @@ import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { CodexImportSummary, CollaborationTask, Conversation, DesktopSnapshot, MessageBookmark, PermissionMode, ScheduledTask, ScheduledTaskRun, WorkRecord, Workspace, WorkspaceTaskTemplate } from '@shared/types'
 import { VISIBLE_PERMISSION_MODES } from '@shared/types'
+import { DEFAULT_ASTRA_MODEL } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance } from '@shared/appearance'
 import { DEFAULT_NOTIFICATION_PREFERENCES, normalizeNotificationPreferences } from '@shared/notifications'
 import { applyWorkspacePolicy, workspaceName } from './workspace-policy'
@@ -109,7 +110,7 @@ export class DesktopStore {
         restrictWorkspaces: false,
         deletedConversationIds: [],
         settings: {
-          model: 'deepseek-v4.1-flash',
+          model: DEFAULT_ASTRA_MODEL,
           permissionMode: 'prompt',
           ...DEFAULT_APPEARANCE,
           ...DEFAULT_NOTIFICATION_PREFERENCES,
@@ -117,6 +118,10 @@ export class DesktopStore {
           activeConversationId: null,
         },
       }
+    }
+    if (typeof this.data.settings.model !== 'string' || !this.data.settings.model.trim()) {
+      this.data.settings.model = DEFAULT_ASTRA_MODEL
+      this.data.settings.reasoningEffort = undefined
     }
     const permissionMode = this.data.settings.permissionMode as PermissionMode
     if (!(VISIBLE_PERMISSION_MODES as readonly PermissionMode[]).includes(permissionMode)) {

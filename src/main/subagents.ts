@@ -1,4 +1,5 @@
-import type { ChatMessage, Conversation, RunStep, SubagentHandoff, SubagentStatus, ToolCall } from '@shared/types'
+import { defaultSubagentModel } from '@shared/conversation-model'
+import type { ChatMessage, Conversation, ModelInfo, RunStep, SubagentHandoff, SubagentStatus, ToolCall } from '@shared/types'
 import { stepDefinitionForTool } from './run-steps'
 
 export type AstraRunSummary = {
@@ -6,6 +7,7 @@ export type AstraRunSummary = {
   parentRunId?: string
   depth: number
   name?: string
+  model?: string
   status: string
   createdAt?: string
 }
@@ -153,6 +155,7 @@ export function parseAstraSessionInspection(value: unknown): AstraSessionInspect
         parentRunId: typeof item.parent_run_id === 'string' ? item.parent_run_id : undefined,
         depth: typeof item.depth === 'number' ? item.depth : 0,
         name: typeof item.agent_name === 'string' ? item.agent_name : undefined,
+        ...(typeof record(item.runtime).model_name === 'string' ? { model: String(record(item.runtime).model_name) } : {}),
         status: typeof item.status === 'string' ? item.status : 'running',
         createdAt: typeof item.created_at === 'string' ? item.created_at : undefined,
       }]
@@ -255,6 +258,20 @@ export function subagentHandoffs(inspection: AstraSessionInspection, runId: stri
   return [...result.values()].slice(-50)
 }
 
+export function subagentModelInstructions(models: ModelInfo[]): string | undefined {
+  const model = defaultSubagentModel(models)
+  if (!model) return undefined
+  const selector = model.offeringId
+    ? { kind: 'offering_id', offering_id: model.offeringId }
+    : { kind: 'configured_name', model_name: model.name }
+  const policy = JSON.stringify({ mode: 'fixed', selector })
+  return [
+    `The user's Astra Desktop default execution model for subagents is ${model.name}. This applies only when the user or an expressly selected agent configuration has not chosen another child model or requested explicit inheritance.`,
+    `For agent(action=spawn), set requested_model_policy=${policy} for an otherwise unspecified child. For agent_fanout, use the same policy for each otherwise unspecified slot, preserving explicitly selected slot or group models.`,
+    'Apply an explicit child selection instead of this default. A model selected for the parent conversation applies to the parent. Keep the normal rules for whether to delegate.',
+  ].join(' ')
+}
+
 export function subagentStatus(value: string): SubagentStatus {
   const status = value.toLowerCase()
   if (['completed', 'complete', 'succeeded', 'success', 'finished'].includes(status)) return 'completed'
@@ -283,6 +300,11 @@ export function applySubagentInspection(
   if (name && subagent.subagent.name !== name) {
     subagent.subagent.name = name
     subagent.title = name
+    changed = true
+  }
+  if (run.model?.trim() && run.model !== subagent.subagent.resolvedModel) {
+    subagent.subagent.resolvedModel = run.model
+    subagent.model = run.model
     changed = true
   }
   const status = subagentStatus(run.status)

@@ -199,6 +199,7 @@ export async function readModels(executable: string, deployment?: string): Promi
   const catalog = JSON.parse(stdout) as {
     items?: Array<{
       name: string
+      offering_id?: string
       description?: string
       context_window?: number
       max_completion_tokens?: number
@@ -219,6 +220,7 @@ export async function readModels(executable: string, deployment?: string): Promi
       || []
     return {
       name: item.name,
+      ...(typeof item.offering_id === 'string' && item.offering_id.trim() ? { offeringId: item.offering_id } : {}),
       description: item.description || '',
       contextWindow: item.context_window || 0,
       maxCompletionTokens: item.max_completion_tokens || 0,

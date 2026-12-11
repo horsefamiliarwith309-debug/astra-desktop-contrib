@@ -272,6 +272,7 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .subagent-detail-header { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 12px 8px 12px 12px; border-bottom: 1px solid var(--color-border); }
 .subagent-detail-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .subagent-detail-heading > strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.subagent-detail-model { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted); font-size: 11px; }
 .subagent-detail-description { flex: 0 0 auto; max-height: 72px; overflow: auto; padding: 8px 12px; border-bottom: 1px solid var(--color-border); color: var(--color-muted); font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
 .subagent-detail-panel .subagent-detail-content { flex: 1; min-height: 0; margin: 0; border-left: 0; background: transparent; }
 .subagent-detail-panel .subagent-inline-scroll { height: 100%; max-height: none; padding: 12px; }

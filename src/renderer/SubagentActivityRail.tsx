@@ -95,6 +95,7 @@ export function SubagentActivityRail({
                   {status ? <SubagentStatusIcon status={status} /> : null}
                   {status ? statusLabel(status) : ui("暂无可显示的工作记录")}
                 </span>
+                {metadata?.resolvedModel && <span className="subagent-detail-model" title={metadata.resolvedModel}>{metadata.resolvedModel}</span>}
               </div>
               <Tooltip title={ui("收起")}>
                 <Button
