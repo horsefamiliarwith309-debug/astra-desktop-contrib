@@ -6,6 +6,8 @@ import {
   BulbOutlined,
   CheckCircleFilled,
   CheckOutlined,
+  StarOutlined,
+  StarFilled,
   CloseCircleFilled,
   CodeOutlined,
   CopyOutlined,
@@ -371,6 +373,8 @@ function ToolStepGroup({ steps }: { steps: RunStep[] }) {
 }
 
 type MessageActionHandlers = {
+  bookmarked?: boolean
+  onBookmarkMessage?: (messageId: string, saved: boolean) => void
   onEditMessage?: (message: ChatMessage) => void
   onRegenerateMessage?: (message: ChatMessage) => void
   onBranchMessage?: (message: ChatMessage) => void
@@ -396,6 +400,14 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
       />
     </Tooltip>
   )
+  const bookmarkLabel = handlers.bookmarked ? ui("取消收藏消息") : ui("收藏消息")
+  const bookmark = handlers.onBookmarkMessage && message.text.trim() && (
+    <Tooltip title={bookmarkLabel}>
+      <Button type="text" size="small" className="message-action" aria-label={bookmarkLabel} aria-pressed={Boolean(handlers.bookmarked)}
+        icon={handlers.bookmarked ? <StarFilled /> : <StarOutlined />}
+        onClick={() => handlers.onBookmarkMessage?.(message.id, !handlers.bookmarked)} />
+    </Tooltip>
+  )
   if (message.role === 'user') {
     return (
       <div className="user-message-actions">
@@ -405,7 +417,8 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
             <Tooltip title={ui("从此消息创建分支")}><Button type="text" size="small" className="message-action" aria-label={ui("从此消息创建分支")} icon={<BranchesOutlined />} disabled={!handlers.onBranchMessage} onClick={() => handlers.onBranchMessage?.(message)} /></Tooltip>
           </>
         )}
-        {copy}
+        {bookmark}
+      {copy}
       </div>
     )
   }
@@ -417,6 +430,7 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
           <Tooltip title={ui("从此回答创建分支")}><Button type="text" size="small" className="message-action" aria-label={ui("从此回答创建分支")} icon={<BranchesOutlined />} disabled={!handlers.onBranchMessage} onClick={() => handlers.onBranchMessage?.(message)} /></Tooltip>
         </>
       )}
+      {bookmark}
       {copy}
     </div>
   )
@@ -437,6 +451,8 @@ export const MessageView = memo(function MessageView({
   onEditMessage,
   onRegenerateMessage,
   onBranchMessage,
+  onBookmarkMessage,
+  bookmarked,
   canRetry,
 }: {
   message: ChatMessage
@@ -451,6 +467,8 @@ export const MessageView = memo(function MessageView({
   onResumeCheckpoint?: (checkpoint: TaskCheckpoint) => void
   onBranchCheckpoint?: (checkpoint: TaskCheckpoint) => void
   onEditMessage?: (message: ChatMessage) => void
+  bookmarked?: boolean
+  onBookmarkMessage?: (messageId: string, saved: boolean) => void
   onRegenerateMessage?: (message: ChatMessage) => void
   onBranchMessage?: (message: ChatMessage) => void
   canRetry?: boolean
@@ -497,7 +515,7 @@ export const MessageView = memo(function MessageView({
             </div>
           )}
           {message.status !== 'streaming' && (message.text || Boolean(message.attachments?.length)) && (
-            <MessageActions text={message.text} message={message} handlers={message.guidance ? {} : { onEditMessage, onBranchMessage, canRetry }} />
+            <MessageActions text={message.text} message={message} handlers={{ ...(message.guidance ? {} : { onEditMessage, onBranchMessage, canRetry }), bookmarked, onBookmarkMessage }} />
           )}
         </div>
       </article>
@@ -554,7 +572,7 @@ export const MessageView = memo(function MessageView({
           </div>
         )}
         {(message.text || message.tools.length > 0) && message.status !== 'streaming' && (
-          <MessageActions text={message.text} message={message} handlers={{ onRegenerateMessage, onBranchMessage, canRetry }} />
+          <MessageActions text={message.text} message={message} handlers={{ onRegenerateMessage, onBranchMessage, canRetry, bookmarked, onBookmarkMessage }} />
         )}
         {message.usage && (
           <div className="message-usage">{ui("输入") + " "}{message.usage.input.toLocaleString()}{" " + ui("· 输出") + " "}{message.usage.output.toLocaleString()} tokens</div>
