@@ -1984,5 +1984,8 @@
   "已记录你的选择，正在读取目标会话；完成前不会发送消息。": "Your selection has been recorded. Loading the target conversation; messages cannot be sent until it is ready.",
   "加载更早消息": "Load earlier messages",
   "加载更早消息（还有 {0} 条）": "Load earlier messages ({0} remaining)",
-  "加载较新的消息": "Load newer messages"
+  "加载较新的消息": "Load newer messages",
+  "对照结果": "Compare results",
+  "对照子智能体结果": "Compare subagent results",
+  "对照对象": "Compare with"
 }

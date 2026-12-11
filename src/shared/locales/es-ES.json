@@ -1984,5 +1984,8 @@
   "已记录你的选择，正在读取目标会话；完成前不会发送消息。": "Tu selección se ha registrado. Cargando la conversación de destino; no podrás enviar mensajes hasta que esté lista.",
   "加载更早消息": "Cargar mensajes anteriores",
   "加载更早消息（还有 {0} 条）": "Cargar mensajes anteriores (quedan {0})",
-  "加载较新的消息": "Cargar mensajes más recientes"
+  "加载较新的消息": "Cargar mensajes más recientes",
+  "对照结果": "Comparar resultados",
+  "对照子智能体结果": "Comparar resultados de subagentes",
+  "对照对象": "Comparar con"
 }
