@@ -14,7 +14,7 @@ export class DesktopIpc {
     this.registerCommands('astra:browser.', browser)
   }
 
-  versionSnapshot(snapshot: Omit<DesktopSnapshot, 'revision'>, publish: boolean): DesktopSnapshot {
+  versionSnapshot(snapshot: Omit<DesktopSnapshot, 'revision'>, publish: boolean): DesktopSnapshot & { revision: number } {
     // Build and send in the same turn so a newer delta cannot overtake this snapshot.
     const versioned = { ...snapshot, revision: ++this.revision }
     if (publish) this.send('astra:snapshot', versioned)

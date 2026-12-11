@@ -1,11 +1,10 @@
 import { ui } from '@shared/ui-language'
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type TouchEvent, type WheelEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type TouchEvent, type WheelEvent } from 'react'
 import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Grid, Input, Listy, Modal, Progress, Select, Skeleton, Tabs, Tag, Tooltip, type MenuProps } from 'antd'
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
   ArrowLeftOutlined,
-  ArrowRightOutlined,
   AppstoreOutlined,
   BarChartOutlined,
   BookOutlined,
@@ -79,7 +78,6 @@ import { BrowserPanel } from './BrowserPanel'
 import { ContextDrawer } from './ContextDrawer'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
-import { MessageReferences, MessageView } from './ChatContent'
 import { SubagentActivityRail } from './SubagentActivityRail'
 import { conversationMentionAt } from './conversation-mentions'
 import { isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
@@ -104,6 +102,9 @@ import { MemoryCenter } from './MemoryCenter'
 import { NotificationButton, NotificationSettings } from './NotificationCenter'
 import { CompletionSoundSettings } from './CompletionSoundSettings'
 import { MessageNavigation } from './MessageNavigation'
+import { MessageList } from './MessageList'
+import { MESSAGE_PAGE_SIZE, messageCountThroughIndex, nextVisibleMessageCount } from './message-window'
+import { beginPendingConversationSelection, clearAcknowledgedConversationSelection, completePendingConversationSelection, failPendingConversationSelection, type PendingConversationSelection } from './conversation-selection'
 import { createCompletionSoundPlayer } from './completion-sound-player'
 import { observeMessageCompletions, type MessageCompletionState } from './message-completion'
 import { WorkCenter } from './WorkCenter'
@@ -224,10 +225,11 @@ const moiLoginAvailable = (state: AuthInfo['state']) => (
   state === 'not_configured' || state === 'signed_out' || state === 'reauthentication_required' || state === 'error'
 )
 
-function Sidebar({
+const Sidebar = memo(function Sidebar({
   snapshot,
   activeWorkspace,
   conversations,
+  pendingConversationId,
   expandedWorkspaceIds,
   onToggleWorkspaceGroup,
   batchMode,
@@ -268,6 +270,7 @@ function Sidebar({
   snapshot: DesktopSnapshot
   activeWorkspace?: Workspace
   conversations: Conversation[]
+  pendingConversationId?: string | null
   expandedWorkspaceIds: ReadonlySet<string>
   onToggleWorkspaceGroup: (id: string) => void
   batchMode: boolean
@@ -341,7 +344,10 @@ function Sidebar({
   const conversationById = useMemo(() => new Map(conversations.map((item) => [item.id, item])), [conversations])
   const groups = useMemo(() => buildConversationGroups(conversations, activeWorkspace?.id, query, archivedView, searchIds), [conversations, activeWorkspace?.id, query, archivedView, searchIds, getUiLanguage()])
   const groupedView = !query.trim() && !archivedView
-  const recentItems = buildRecentConversationItems(conversations)
+  const recentItems = useMemo(() => buildRecentConversationItems(conversations), [conversations])
+  const workspaceItems = useMemo(() => new Map<string, Conversation[]>(
+    snapshot.workspaces.map((workspace) => [workspace.id, buildWorkspaceConversationItems(conversations, workspace.id)] as const),
+  ), [conversations, snapshot.workspaces])
   const recentGroup: SidebarDisplayGroup = {
     key: 'recent',
     label: ui("最近"),
@@ -353,7 +359,7 @@ function Sidebar({
   const displayGroups: SidebarDisplayGroup[] = groupedView
     ? [
       ...snapshot.workspaces.map((workspace) => {
-        const allItems = buildWorkspaceConversationItems(conversations, workspace.id)
+        const allItems = workspaceItems.get(workspace.id) || []
         const collapsed = !batchMode && !expandedWorkspaceIds.has(workspace.id)
         const visibleCount = workspacePageSizes[workspace.id] || WORKSPACE_CONVERSATION_PREVIEW_COUNT
         const showAll = batchMode || visibleCount >= allItems.length
@@ -570,7 +576,7 @@ function Sidebar({
               const menuId = `${group.key}:${conversation.id}`
               const isRunning = snapshot.runningConversationIds.includes(conversation.id)
               const activityDate = group.recent ? recentConversationDate(conversation) : conversation.updatedAt
-              const rowClassName = `conversation-item branch-depth-${branchDepth} ${snapshot.settings.activeConversationId === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === menuId ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
+              const rowClassName = `conversation-item branch-depth-${branchDepth} ${(pendingConversationId ?? snapshot.settings.activeConversationId) === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === menuId ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
               const menuItems: MenuProps['items'] = [
                 { key: 'rename', label: ui("重命名"), icon: <EditOutlined /> },
                 { key: 'batch', label: batchMode ? ui("退出批量操作") : ui("批量操作"), icon: <CheckSquareOutlined /> },
@@ -579,7 +585,7 @@ function Sidebar({
                 { key: 'group', label: ui("移动到分组"), icon: <FolderOutlined /> },
                 { key: 'unread', label: conversation.unread ? ui("标记为已读") : ui("标记为未读"), icon: <MailOutlined /> },
                 { key: 'side-task', label: ui("开始侧边任务"), icon: <BranchesOutlined /> },
-                { key: 'delegate', label: ui("向此会话派发任务"), icon: <SendOutlined />, disabled: snapshot.settings.activeConversationId === conversation.id || Boolean(conversation.archivedAt) || Boolean(conversation.sideTask) },
+                { key: 'delegate', label: ui("向此会话派发任务"), icon: <SendOutlined />, disabled: (pendingConversationId ?? snapshot.settings.activeConversationId) === conversation.id || Boolean(conversation.archivedAt) || Boolean(conversation.sideTask) },
                 {
                   key: 'more',
                   label: ui("更多"),
@@ -604,7 +610,7 @@ function Sidebar({
                     className="conversation-select"
                     onClick={() => batchMode ? toggleSelection(conversation.id) : onSelect(conversation.id)}
                     title={conversationDisplayTitle(conversation)}
-                    aria-current={snapshot.settings.activeConversationId === conversation.id ? 'page' : undefined}
+                    aria-current={(pendingConversationId ?? snapshot.settings.activeConversationId) === conversation.id ? 'page' : undefined}
                   >
                     {conversation.scheduledTaskId ? <ClockCircleOutlined title={ui("定时任务")} /> : conversation.sideTask ? <Tooltip title={parent ? ui`分支来源：${parent.title}` : ui("会话分支")}><BranchesOutlined aria-label={parent ? ui`分支来源：${parent.title}` : ui("会话分支")} /></Tooltip> : <MessageOutlined />}
                     <span className="conversation-title">{conversationDisplayTitle(conversation)}</span>
@@ -721,42 +727,7 @@ function Sidebar({
       </div>
     </aside>
   )
-}
-
-function QueuedMessageView({
-  message,
-  submittingFirst = false,
-  onEdit,
-  onCopy,
-  onCancel,
-}: {
-  message: ChatMessage
-  submittingFirst?: boolean
-  onEdit: () => void
-  onCopy: () => void
-  onCancel: () => void
-}) {
-  const label = message.interjection === true ? ui("插话") : submittingFirst ? ui("正在发送") : ui("等待发送")
-  return (
-    <article className="queued-message" aria-label={message.interjection === true ? ui("排队插话") : ui("排队消息")}>
-      <div className="queued-message-meta">
-        <span className="queued-message-label"><ArrowRightOutlined />{label}</span>
-        <div className="queued-message-actions">
-          <Tooltip title={ui`编辑${label}`}><Button type="text" size="small" icon={<EditOutlined />} aria-label={ui`编辑${label}`} onClick={onEdit} /></Tooltip>
-          <Tooltip title={ui`复制${label}`}><Button type="text" size="small" icon={<CopyOutlined />} aria-label={ui`复制${label}`} onClick={onCopy} /></Tooltip>
-          <Tooltip title={ui`取消${label}`}><Button type="text" size="small" icon={<CloseOutlined />} aria-label={ui`取消${label}`} onClick={onCancel} /></Tooltip>
-        </div>
-      </div>
-      <MessageReferences references={message.conversationReferences} />
-      {message.text && <div className="queued-message-text">{message.text}</div>}
-      {Boolean(message.attachments?.length) && (
-        <div className="queued-message-files">
-          {(message.attachments || []).map((attachment) => <span key={attachment.id}><FileTextOutlined />{attachment.name}</span>)}
-        </div>
-      )}
-    </article>
-  )
-}
+})
 
 function DataImportView({
   snapshot,
@@ -1038,14 +1009,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
   const [notificationTarget, setNotificationTarget] = useState<NotificationTarget | null>(null)
+  const [pendingSelection, setPendingSelection] = useState<PendingConversationSelection | null>(null)
+  const pendingConversationId = clearAcknowledgedConversationSelection(pendingSelection, snapshot?.revision ?? 0)?.id ?? null
+  const [messageWindow, setMessageWindow] = useState<{ conversationId: string; visibleCount: number; messageCount: number } | null>(null)
   const [automation, setAutomation] = useState<AutomationState>({ mode: 'idle', activeApp: '', lastAction: '', error: '' })
   const [automationBusy, setAutomationBusy] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const messagePrependRef = useRef<{ conversationId: string; scrollHeight: number } | null>(null)
   const followLatestRef = useRef(true)
   const documentRequestRef = useRef(0)
   const accountRevisionRef = useRef(0)
   const inputRef = useRef<ComponentRef<typeof Input.TextArea>>(null)
   const composerNavigationRef = useRef(0)
+  const selectionRequestRef = useRef(0)
+  const selectionQueueRef = useRef<Promise<void>>(Promise.resolve())
   const [composerFocusRequest, setComposerFocusRequest] = useState<ComposerFocusRequest | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const logoClickTimes = useRef<number[]>([])
@@ -1130,6 +1107,22 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }, [onUiLanguageChange, snapshot?.settings.uiLanguage, Boolean(snapshot)])
 
   const conversation = snapshot?.conversations.find((item) => item.id === snapshot.settings.activeConversationId) || null
+  const visibleMessageCount = conversation && messageWindow?.conversationId === conversation.id
+    ? Math.min(conversation.messages.length, messageWindow.visibleCount + Math.max(0, conversation.messages.length - messageWindow.messageCount))
+    : MESSAGE_PAGE_SIZE
+  const checkpointsByMessageId = useMemo(() => {
+    const grouped = new Map<string, TaskCheckpoint[]>()
+    for (const checkpoint of conversation?.checkpoints || []) {
+      if (!checkpoint.messageId) continue
+      const existing = grouped.get(checkpoint.messageId)
+      if (existing) existing.push(checkpoint)
+      else grouped.set(checkpoint.messageId, [checkpoint])
+    }
+    return grouped
+  }, [conversation?.checkpoints])
+  useEffect(() => {
+    setPendingSelection((current) => clearAcknowledgedConversationSelection(current, snapshot?.revision ?? 0))
+  }, [snapshot?.revision, pendingSelection?.acknowledgedRevision])
   const displayedConversationId = view === 'chat' && !settingsOpen && !workspaceCreatorOpen && !paletteOpen && !navigationOpen
     ? conversation?.id ?? null
     : null
@@ -1149,7 +1142,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setComposerFocusRequest(null)
       return
     }
-    if (navigationOpen || navigationClosingForFocus || conversation?.id !== request.conversationId) return
+    if (pendingConversationId || navigationOpen || navigationClosingForFocus || conversation?.id !== request.conversationId) return
     const frame = window.requestAnimationFrame(() => {
       if (request.navigation !== composerNavigationRef.current) return
       setComposerFocusRequest(null)
@@ -1164,7 +1157,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       }
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [composerFocusRequest, conversation?.id, conversationReadOnly, navigationClosingForFocus, navigationOpen, paletteOpen, settingsOpen, snapshot?.authRevision, view, workspaceCreatorOpen])
+  }, [composerFocusRequest, conversation?.id, conversationReadOnly, navigationClosingForFocus, navigationOpen, paletteOpen, pendingConversationId, settingsOpen, snapshot?.authRevision, view, workspaceCreatorOpen])
   const missingCheckpoint = conversation?.checkpoints?.find((checkpoint) => (
     checkpoint.unavailableReason && !conversation.messages.some((item) => item.id === checkpoint.messageId)
   ))
@@ -1420,8 +1413,46 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
   }, [conversation?.messages, conversation?.messages.length, conversation?.updatedAt, running, approval])
 
+  const loadEarlierMessages = useCallback(() => {
+    if (!conversation) return
+    const element = scrollRef.current
+    if (element) messagePrependRef.current = { conversationId: conversation.id, scrollHeight: element.scrollHeight }
+    followLatestRef.current = false
+    setMessageWindow({
+      conversationId: conversation.id,
+      visibleCount: nextVisibleMessageCount(conversation.messages.length, visibleMessageCount),
+      messageCount: conversation.messages.length,
+    })
+  }, [conversation, visibleMessageCount])
+
+  useLayoutEffect(() => {
+    const pending = messagePrependRef.current
+    const element = scrollRef.current
+    if (!pending || pending.conversationId !== conversation?.id || !element) return
+    element.scrollTop += element.scrollHeight - pending.scrollHeight
+    messagePrependRef.current = null
+  }, [conversation?.id, visibleMessageCount])
+
+  const handleMessageNavigate = useCallback(() => {
+    followLatestRef.current = false
+    setShowJumpToLatest(true)
+  }, [])
+
+  const requireMessageForNavigation = useCallback((messageId: string) => {
+    if (!conversation) return
+    setNotificationTarget({ conversationId: conversation.id, messageId })
+  }, [conversation])
+
   useEffect(() => {
     if (!notificationTarget || notificationTarget.conversationId !== conversation?.id) return
+    if (notificationTarget.messageId) {
+      const index = conversation.messages.findIndex((item) => item.id === notificationTarget.messageId)
+      const requiredCount = messageCountThroughIndex(conversation.messages.length, index)
+      if (requiredCount !== null && requiredCount > visibleMessageCount) {
+        setMessageWindow({ conversationId: conversation.id, visibleCount: requiredCount, messageCount: conversation.messages.length })
+        return
+      }
+    }
     const frame = requestAnimationFrame(() => {
       const element = notificationTarget.approvalId
         ? document.getElementById(`approval-${notificationTarget.approvalId}`)
@@ -1437,7 +1468,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setNotificationTarget(null)
     })
     return () => cancelAnimationFrame(frame)
-  }, [notificationTarget, conversation?.id, conversation?.messages.length, approval?.id])
+  }, [notificationTarget, conversation, visibleMessageCount, approval?.id])
 
   const jumpToLatest = useCallback(() => {
     followLatestRef.current = true
@@ -1456,6 +1487,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       message.error(productText(text))
     }
   }, [message])
+
+  const requestConversationSelection = useCallback((id: string) => {
+    const request = ++selectionRequestRef.current
+    setPendingSelection(beginPendingConversationSelection(id, request))
+    const select = async () => {
+      if (request !== selectionRequestRef.current) return
+      try {
+        const revision = await window.astraDesktop.selectConversation(id)
+        setPendingSelection((current) => completePendingConversationSelection(current, request, revision))
+      } catch (cause) {
+        setPendingSelection((current) => failPendingConversationSelection(current, request))
+        throw cause
+      }
+    }
+    const pending = selectionQueueRef.current.then(select, select)
+    selectionQueueRef.current = pending.catch(() => undefined)
+    return pending
+  }, [])
+
+  const copyQueuedMessage = useCallback((item: ChatMessage) => {
+    void execute(() => navigator.clipboard.writeText(item.text), ui`${item.interjection === true ? ui("插话") : ui("消息")}已复制`)
+  }, [execute])
 
   const closeDocument = useCallback(() => {
     documentRequestRef.current += 1
@@ -1582,10 +1635,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const startSideTask = useCallback((id: string) => {
     void execute(async () => {
       const conversation = await window.astraDesktop.startSideTask(id)
-      await window.astraDesktop.selectConversation(conversation.id)
+      await requestConversationSelection(conversation.id)
       message.success(ui("已创建并切换至侧边任务"))
     })
-  }, [execute, message])
+  }, [execute, message, requestConversationSelection])
 
   const exportConversation = useCallback((format: 'markdown' | 'json') => {
     if (!conversation) {
@@ -1647,10 +1700,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setCheckpointBusy(true)
     void execute(async () => {
       const target = await window.astraDesktop.branchFromTaskCheckpoint(conversationId, checkpoint.id)
-      await window.astraDesktop.selectConversation(target.id)
+      await requestConversationSelection(target.id)
     }, ui("已创建分支并从检查点继续"))
       .finally(() => setCheckpointBusy(false))
-  }, [checkpointBusy, conversation, execute, running])
+  }, [checkpointBusy, conversation, execute, requestConversationSelection, running])
 
   const regenerateMessage = useCallback((target: ChatMessage) => {
     if (!conversation || messageActionBusy) return
@@ -1705,10 +1758,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
 
   const selectConversationById = useCallback((id: string) => {
     navigateToComposer(async () => {
-      await window.astraDesktop.selectConversation(id)
+      await requestConversationSelection(id)
       return id
     })
-  }, [navigateToComposer])
+  }, [navigateToComposer, requestConversationSelection])
 
   const copyConversationId = useCallback((id: string) => {
     void execute(() => navigator.clipboard.writeText(id), ui("会话 ID 已复制"))
@@ -2102,7 +2155,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }
 
   async function submit(mode: SendMessageMode = 'steer') {
-    if (updateHandoff.current) return
+    if (updateHandoff.current || pendingConversationId) return
     const text = draft.trim()
     if (conversationReadOnly || !hasComposerInput || submittingRef.current.has(composerKey) || checkpointBusy) return
     const files = pendingFiles
@@ -2149,12 +2202,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
 
   const update = updateState ?? snapshot?.update
 
-  function requestUpdate() {
+  const requestUpdate = useCallback(() => {
     if (!update || updateClick.current || !(update.canInstall || update.canDownload)) return
     setNavigationOpen(false)
     setSettingsOpen(false)
     setUpdateConfirmOpen(true)
-  }
+  }, [update])
 
   async function updateAndRestart() {
     if (!update || updateClick.current || !(update.canInstall || update.canDownload)) return
@@ -2192,6 +2245,83 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       </div>
   )
 
+  const selectWorkspace = useCallback((id: string) => {
+    composerNavigationRef.current += 1
+    const workspace = snapshot?.workspaces.find((item) => item.id === id)
+    if (workspace) secrets.ignite(workspace)
+    setConversationPanelOpen(true)
+    setBatchMode(false)
+    setSelectedIds([])
+    void execute(() => window.astraDesktop.activateWorkspace(id))
+  }, [execute, secrets.ignite, snapshot?.workspaces])
+  const workspaceAction = useCallback((workspace: Workspace, action: WorkspaceAction) => {
+    if (action === 'pin') {
+      void execute(() => window.astraDesktop.updateWorkspace(workspace.id, { pinned: !workspace.pinned }), workspace.pinned ? ui`已取消置顶 ${workspace.name}` : ui`已置顶 ${workspace.name}`)
+    } else if (action === 'rename') {
+      setWorkspaceRenameTarget(workspace)
+      setWorkspaceRenameValue(workspace.name)
+    } else if (action === 'appearance') {
+      setWorkspaceAppearanceTarget(workspace)
+    } else if (action === 'open') {
+      void execute(() => window.astraDesktop.openWorkspace(workspace.id))
+    } else if (action === 'archive') {
+      void execute(async () => {
+        const count = await window.astraDesktop.archiveWorkspace(workspace.id)
+        message.success(ui`已归档 ${workspace.name} 的 ${count} 个会话`)
+      })
+    } else if (action === 'remove') {
+      modal.confirm({
+        title: ui`移除工作区 ${workspace.name}？`,
+        content: ui("只从 Astra Desktop 移除工作区和会话记录，不删除项目目录，也不修改 Codex 或其他来源应用的数据。"),
+        okText: ui("移除工作区"),
+        cancelText: ui("取消"),
+        okButtonProps: { danger: true },
+        onOk: () => execute(() => window.astraDesktop.removeWorkspace(workspace.id), ui`已移除 ${workspace.name}`),
+      })
+    }
+  }, [execute, message, modal])
+  const startAstraLogin = useCallback(() => void execute(() => window.astraDesktop.startLogin()), [execute])
+  const confirmMoiLogout = useCallback(() => {
+    setSettingsOpen(false)
+    modal.confirm({
+      title: ui("退出本机 MOI 登录？"),
+      content: ui("Astra Desktop 和同一凭证目录下的本机 Astra CLI 都会退出此账号。"),
+      okText: ui("退出本机登录"),
+      cancelText: ui("取消"),
+      okButtonProps: { danger: true },
+      onOk: () => execute(async () => {
+        const result = await window.astraDesktop.logoutMoi()
+        if (result.operationError || result.state !== 'signed_out') {
+          throw new Error(result.operationError || result.summary || authLabels[result.state])
+        }
+      }),
+    })
+  }, [execute, modal])
+  const toggleWorkspaceGroup = useCallback((id: string) => setExpandedWorkspaceIds((current) => {
+    const next = new Set(current)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  }), [])
+  const selectConversationFromSidebar = useCallback((id: string) => {
+    setConversationPanelOpen(true)
+    setBatchMode(false)
+    setSelectedIds([])
+    selectConversationById(id)
+  }, [selectConversationById])
+  const openWorkspaceCreator = useCallback(() => setWorkspaceCreatorOpen(true), [])
+  const openAstraImport = useCallback(() => setAstraImportOpen(true), [])
+  const openSettings = useCallback(() => setSettingsOpen(true), [])
+  const collapseConversationPanel = useCallback(() => setConversationPanelOpen(false), [])
+  const closeNavigation = useCallback(() => setNavigationOpen(false), [])
+  const showAuthorNote = useCallback(() => {
+    logoClickTimes.current = nextClickTimes(logoClickTimes.current, Date.now(), 5)
+    if (logoClickTimes.current.length === 0) secrets.showAuthorNote()
+  }, [secrets.showAuthorNote])
+  const delegateConversation = useCallback((target: Conversation) => {
+    if (conversation && conversation.id !== target.id) setDispatchTarget(target)
+  }, [conversation])
+
   if (!snapshot) {
     return (
       <div className="startup-screen">
@@ -2202,15 +2332,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     )
   }
 
-  const selectWorkspace = (id: string) => {
-    composerNavigationRef.current += 1
-    const workspace = snapshot?.workspaces.find((item) => item.id === id)
-    if (workspace) secrets.ignite(workspace)
-    setConversationPanelOpen(true)
-    setBatchMode(false)
-    setSelectedIds([])
-    void execute(() => window.astraDesktop.activateWorkspace(id))
-  }
   const requestDocumentsAccess = () => void execute(async () => {
     setFileAccessBusy(true)
     try {
@@ -2253,32 +2374,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       message.success(ui`已创建 ${workspace.name}`)
     }).finally(() => setCreatingWorkspace(false))
   }
-  const workspaceAction = (workspace: Workspace, action: WorkspaceAction) => {
-    if (action === 'pin') {
-      void execute(() => window.astraDesktop.updateWorkspace(workspace.id, { pinned: !workspace.pinned }), workspace.pinned ? ui`已取消置顶 ${workspace.name}` : ui`已置顶 ${workspace.name}`)
-    } else if (action === 'rename') {
-      setWorkspaceRenameTarget(workspace)
-      setWorkspaceRenameValue(workspace.name)
-    } else if (action === 'appearance') {
-      setWorkspaceAppearanceTarget(workspace)
-    } else if (action === 'open') {
-      void execute(() => window.astraDesktop.openWorkspace(workspace.id))
-    } else if (action === 'archive') {
-      void execute(async () => {
-        const count = await window.astraDesktop.archiveWorkspace(workspace.id)
-        message.success(ui`已归档 ${workspace.name} 的 ${count} 个会话`)
-      })
-    } else if (action === 'remove') {
-      modal.confirm({
-        title: ui`移除工作区 ${workspace.name}？`,
-        content: ui("只从 Astra Desktop 移除工作区和会话记录，不删除项目目录，也不修改 Codex 或其他来源应用的数据。"),
-        okText: ui("移除工作区"),
-        cancelText: ui("取消"),
-        okButtonProps: { danger: true },
-        onOk: () => execute(() => window.astraDesktop.removeWorkspace(workspace.id), ui`已移除 ${workspace.name}`),
-      })
-    }
-  }
   const submitWorkspaceRename = () => {
     const name = workspaceRenameValue.trim()
     if (!workspaceRenameTarget || !name || workspaceMetadataBusy) return
@@ -2302,23 +2397,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }
   const { auth } = snapshot
   const authBusy = auth.state === 'authorizing' || auth.state === 'signing_out'
-  const startAstraLogin = () => void execute(() => window.astraDesktop.startLogin())
-  const confirmMoiLogout = () => {
-    setSettingsOpen(false)
-    modal.confirm({
-      title: ui("退出本机 MOI 登录？"),
-      content: ui("Astra Desktop 和同一凭证目录下的本机 Astra CLI 都会退出此账号。"),
-      okText: ui("退出本机登录"),
-      cancelText: ui("取消"),
-      okButtonProps: { danger: true },
-      onOk: () => execute(async () => {
-        const result = await window.astraDesktop.logoutMoi()
-        if (result.operationError || result.state !== 'signed_out') {
-          throw new Error(result.operationError || result.summary || authLabels[result.state])
-        }
-      }),
-    })
-  }
   const refreshMoiStatus = () => void execute(() => window.astraDesktop.refreshAuth())
   const astraLoginButton = moiLoginAvailable(auth.state) || auth.state === 'authorizing'
     ? (
@@ -2331,25 +2409,16 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     snapshot,
     activeWorkspace,
     conversations,
+    pendingConversationId,
     expandedWorkspaceIds,
-    onToggleWorkspaceGroup: (id: string) => setExpandedWorkspaceIds((current) => {
-      const next = new Set(current)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    }),
+    onToggleWorkspaceGroup: toggleWorkspaceGroup,
     batchMode,
     selectedIds,
-    onSelect: (id: string) => {
-      setConversationPanelOpen(true)
-      setBatchMode(false)
-      setSelectedIds([])
-      selectConversationById(id)
-    },
+    onSelect: selectConversationFromSidebar,
     onWorkspace: selectWorkspace,
-    onAdd: () => setWorkspaceCreatorOpen(true),
+    onAdd: openWorkspaceCreator,
     onNew: newConversation,
-    onImport: () => setAstraImportOpen(true),
+    onImport: openAstraImport,
     onOpenImport: openImportView,
     onOpenCapabilities: openCapabilityView,
     onOpenCollaboration: openCollaborationView,
@@ -2357,13 +2426,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     onOpenMemory: openMemoryView,
     onOpenWork: openWorkView,
     onOpenScheduled: openScheduledView,
-    onSettings: () => setSettingsOpen(true),
+    onSettings: openSettings,
     onMoiLogin: startAstraLogin,
     onMoiLogout: confirmMoiLogout,
     update,
     updating: updateBusy,
     onUpdate: requestUpdate,
-    onCollapse: () => setConversationPanelOpen(false),
+    onCollapse: collapseConversationPanel,
     onToggleBatch: toggleBatch,
     onSelectionChange: setSelectedIds,
     onRename: openRename,
@@ -2372,13 +2441,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     onArchive: archiveConversations,
     onDelete: deleteConversations,
     onSideTask: startSideTask,
-    onLogo: () => {
-      logoClickTimes.current = nextClickTimes(logoClickTimes.current, Date.now(), 5)
-      if (logoClickTimes.current.length === 0) secrets.showAuthorNote()
-    },
-    onDelegate: (target: Conversation) => {
-      if (conversation && conversation.id !== target.id) setDispatchTarget(target)
-    },
+    onLogo: showAuthorNote,
+    onDelegate: delegateConversation,
     onCopyId: copyConversationId,
     onWorkspaceAction: workspaceAction,
   }
@@ -2456,7 +2520,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             onRefresh={refresh}
             onOpenConversation={(id) => {
               setView('chat')
-              void execute(() => window.astraDesktop.selectConversation(id))
+              void execute(() => requestConversationSelection(id))
             }}
           />
         ) : view === 'capabilities' ? (
@@ -2474,7 +2538,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             onRefresh={refresh}
             onSelectConversation={(id) => {
               setView('chat')
-              void execute(() => window.astraDesktop.selectConversation(id))
+              void execute(() => requestConversationSelection(id))
             }}
           />
         ) : (
@@ -2603,6 +2667,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           />
         )}
 
+        {pendingConversationId && (
+          <Alert className="connection-alert conversation-selection-loading" type="info" showIcon
+            title={ui("正在切换会话…")} description={ui("已记录你的选择，正在读取目标会话；完成前不会发送消息。")} />
+        )}
         <div className="chat-scroll-region">
         {conversation && (
           <MessageNavigation
@@ -2610,48 +2678,34 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             conversationId={conversation.id}
             messages={conversation.messages}
             scrollRef={scrollRef}
-            onNavigate={() => {
-              followLatestRef.current = false
-              setShowJumpToLatest(true)
-            }}
+            onNavigate={handleMessageNavigate}
+            onRequireMessage={requireMessageForNavigation}
           />
         )}
         <div className="chat-scroll" ref={scrollRef} onScroll={handleChatScroll} onWheel={handleChatWheel} onTouchMove={handleChatTouchMove}>
           {conversation && conversation.messages.length > 0 ? (
             <div className="message-list">
-              {conversation.messages.map((item) => {
-                if (item.role === 'user' && item.status === 'queued') {
-                  return (
-                    <QueuedMessageView
-                      key={item.id}
-                      message={item}
-                      submittingFirst={item.id === submittingFirstId}
-                      onEdit={() => openQueuedEdit(conversation.id, item)}
-                      onCopy={() => void execute(() => navigator.clipboard.writeText(item.text), ui`${item.interjection === true ? ui("插话") : ui("消息")}已复制`)}
-                      onCancel={() => cancelQueuedMessage(conversation.id, item.id)}
-                    />
-                  )
-                }
-                return (
-                <MessageView
-                  key={item.id}
-                  message={item}
-                  onOpenLink={(href) => openLink(href, activeWorkspace?.path || '')}
-                  baseDirectory={activeWorkspace?.path || ''}
-                  onLinkAction={handleLinkAction}
-                  subagents={snapshot.subagents}
-                  conversationId={conversation.id}
-                  checkpoints={conversation.checkpoints?.filter((checkpoint) => checkpoint.messageId === item.id)}
-                  checkpointBusy={checkpointBusy || running}
-                  onResumeCheckpoint={(checkpoint) => resumeCheckpoint(checkpoint)}
-                  onBranchCheckpoint={branchCheckpoint}
-                  onEditMessage={openMessageEdit}
-                  onRegenerateMessage={regenerateMessage}
-                  onBranchMessage={branchFromMessage}
-                  canRetry={!running && !messageActionBusy}
-                />
-                )
-              })}
+              <MessageList
+                conversation={conversation}
+                visibleCount={visibleMessageCount}
+                onLoadEarlier={loadEarlierMessages}
+                onOpenLink={openLink}
+                baseDirectory={activeWorkspace?.path || ''}
+                onLinkAction={handleLinkAction}
+                subagents={snapshot.subagents}
+                checkpoints={checkpointsByMessageId}
+                checkpointBusy={checkpointBusy || running}
+                onResumeCheckpoint={resumeCheckpoint}
+                onBranchCheckpoint={branchCheckpoint}
+                onEditMessage={openMessageEdit}
+                onRegenerateMessage={regenerateMessage}
+                onBranchMessage={branchFromMessage}
+                canRetry={!running && !messageActionBusy}
+                submittingFirstId={submittingFirstId}
+                onEditQueued={openQueuedEdit}
+                onCopyQueued={copyQueuedMessage}
+                onCancelQueued={cancelQueuedMessage}
+              />
               {firstResponseThinking}
               {reconnecting && (
                 <Alert className="turn-reconnect-alert" type="info" showIcon icon={<LoadingOutlined spin />}
@@ -2841,7 +2895,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                   void addFiles(files)
                 }
               }}
-              disabled={conversationReadOnly}
+              disabled={conversationReadOnly || Boolean(pendingConversationId)}
               placeholder={conversationReadOnly ? ui("此会话仅可查看") : running ? ui("输入补充或写明新的执行方向…") : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? ui("发送消息将新建 Astra 会话…") : ui`给 ${activeWorkspace?.name || 'Astra'} 发送消息，输入 @ 引用对话…`}
               autoSize={{ minRows: 2, maxRows: 7 }}
               aria-label={ui("消息输入")}
@@ -2994,7 +3048,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     ? ui("文字补充和提问会进入当前任务")
                     : ui("补充消息将排队，明确指令可停止或改向")
                   : ui("发送消息")}>
-                  <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || checkpointBusy || !hasComposerInput} onClick={() => void submit()} aria-label={ui("发送消息")} className={running ? 'composer-send is-interjection' : 'composer-send'} />
+                  <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || Boolean(pendingConversationId) || checkpointBusy || !hasComposerInput} onClick={() => void submit()} aria-label={ui("发送消息")} className={running ? 'composer-send is-interjection' : 'composer-send'} />
                 </Tooltip>
               </div>
             </div>
@@ -3064,7 +3118,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           onReferenced={(created) => {
             setReferenceOpen(false)
             setView('chat')
-            void execute(() => window.astraDesktop.selectConversation(created.id))
+            void execute(() => requestConversationSelection(created.id))
             inputRef.current?.focus()
           }}
           onAttach={() => {
@@ -3313,7 +3367,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         className="navigation-drawer"
       >
         <div className="drawer-navigation">
-          <Sidebar {...sidebarProps} onClose={() => setNavigationOpen(false)} />
+          <Sidebar {...sidebarProps} onClose={closeNavigation} />
         </div>
       </Drawer>
 

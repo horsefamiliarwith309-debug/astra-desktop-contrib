@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react'
 import { Tooltip } from 'antd'
 import { ui } from '@shared/ui-language'
 import type { ChatMessage } from '@shared/types'
@@ -6,16 +6,18 @@ import { activeMessageNavigationItem, buildMessageNavigationItems } from './mess
 
 const NAVIGATION_SCROLL_OFFSET = 24
 
-export function MessageNavigation({
+export const MessageNavigation = memo(function MessageNavigation({
   conversationId,
   messages,
   scrollRef,
   onNavigate,
+  onRequireMessage,
 }: {
   conversationId: string
   messages: ChatMessage[]
   scrollRef: RefObject<HTMLDivElement | null>
   onNavigate: () => void
+  onRequireMessage: (messageId: string) => void
 }) {
   const items = useMemo(() => buildMessageNavigationItems(messages), [messages])
   const [activeId, setActiveId] = useState<string>()
@@ -61,10 +63,14 @@ export function MessageNavigation({
   const navigate = (event: MouseEvent<HTMLAnchorElement>, messageId: string) => {
     event.preventDefault()
     const scroll = scrollRef.current
-    const target = document.getElementById(`message-${messageId}`)
-    if (!scroll || !target) return
+    if (!scroll) return
     onNavigate()
     setActiveId(messageId)
+    const target = document.getElementById(`message-${messageId}`)
+    if (!target) {
+      onRequireMessage(messageId)
+      return
+    }
     const top = scroll.scrollTop + target.getBoundingClientRect().top - scroll.getBoundingClientRect().top - NAVIGATION_SCROLL_OFFSET
     scroll.scrollTo({ top: Math.max(0, top), behavior: document.visibilityState === 'visible' ? 'smooth' : 'auto' })
   }
@@ -91,4 +97,4 @@ export function MessageNavigation({
       </div>
     </nav>
   )
-}
+})

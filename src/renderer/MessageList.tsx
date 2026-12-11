@@ -1,0 +1,143 @@
+import { memo, useMemo } from 'react'
+import { Button, Tooltip } from 'antd'
+import { ArrowRightOutlined, ArrowUpOutlined, CloseOutlined, CopyOutlined, EditOutlined, FileTextOutlined } from '@ant-design/icons'
+import { ui } from '@shared/ui-language'
+import type { ChatMessage, Conversation, TaskCheckpoint } from '@shared/types'
+import type { LinkAction, LinkActionContext } from './links'
+import { MessageReferences, MessageView } from './ChatContent'
+import { messageWindowStart } from './message-window'
+
+function QueuedMessageView({
+  message,
+  submittingFirst = false,
+  onEdit,
+  onCopy,
+  onCancel,
+}: {
+  message: ChatMessage
+  submittingFirst?: boolean
+  onEdit: () => void
+  onCopy: () => void
+  onCancel: () => void
+}) {
+  const label = message.interjection === true ? ui("插话") : submittingFirst ? ui("正在发送") : ui("等待发送")
+  return (
+    <article className="queued-message" aria-label={message.interjection === true ? ui("排队插话") : ui("排队消息")}>
+      <div className="queued-message-meta">
+        <span className="queued-message-label"><ArrowRightOutlined />{label}</span>
+        <div className="queued-message-actions">
+          <Tooltip title={ui`编辑${label}`}><Button type="text" size="small" icon={<EditOutlined />} aria-label={ui`编辑${label}`} onClick={onEdit} /></Tooltip>
+          <Tooltip title={ui`复制${label}`}><Button type="text" size="small" icon={<CopyOutlined />} aria-label={ui`复制${label}`} onClick={onCopy} /></Tooltip>
+          <Tooltip title={ui`取消${label}`}><Button type="text" size="small" icon={<CloseOutlined />} aria-label={ui`取消${label}`} onClick={onCancel} /></Tooltip>
+        </div>
+      </div>
+      <MessageReferences references={message.conversationReferences} />
+      {message.text && <div className="queued-message-text">{message.text}</div>}
+      {Boolean(message.attachments?.length) && (
+        <div className="queued-message-files">
+          {(message.attachments || []).map((attachment) => <span key={attachment.id}><FileTextOutlined />{attachment.name}</span>)}
+        </div>
+      )}
+    </article>
+  )
+}
+
+export const MessageList = memo(function MessageList({
+  conversation,
+  visibleCount,
+  onLoadEarlier,
+  onOpenLink,
+  baseDirectory,
+  onLinkAction,
+  subagents,
+  checkpoints,
+  checkpointBusy,
+  onResumeCheckpoint,
+  onBranchCheckpoint,
+  onEditMessage,
+  onRegenerateMessage,
+  onBranchMessage,
+  canRetry,
+  submittingFirstId,
+  onEditQueued,
+  onCopyQueued,
+  onCancelQueued,
+}: {
+  conversation: Conversation
+  visibleCount: number
+  onLoadEarlier: () => void
+  onOpenLink: (href: string, baseDirectory?: string) => void
+  baseDirectory: string
+  onLinkAction: (action: LinkAction, context: LinkActionContext) => void
+  subagents?: Conversation[]
+  checkpoints: ReadonlyMap<string, TaskCheckpoint[]>
+  checkpointBusy: boolean
+  onResumeCheckpoint: (checkpoint: TaskCheckpoint) => void
+  onBranchCheckpoint: (checkpoint: TaskCheckpoint) => void
+  onEditMessage: (message: ChatMessage) => void
+  onRegenerateMessage: (message: ChatMessage) => void
+  onBranchMessage: (message: ChatMessage) => void
+  canRetry: boolean
+  submittingFirstId?: string
+  onEditQueued: (conversationId: string, message: ChatMessage) => void
+  onCopyQueued: (message: ChatMessage) => void
+  onCancelQueued: (conversationId: string, messageId: string) => void
+}) {
+  const messages = conversation.messages
+  const start = messageWindowStart(messages.length, visibleCount)
+  const visibleMessages = useMemo(() => messages.slice(start), [messages, start])
+  return (
+    <>
+      {start > 0 && (
+        <div className="message-list-load-earlier">
+          <Button
+            type="text"
+            icon={<ArrowUpOutlined />}
+            onClick={onLoadEarlier}
+            onKeyDown={(event) => {
+              if (event.key !== 'Enter' && event.key !== ' ') return
+              event.preventDefault()
+              onLoadEarlier()
+            }}
+            aria-label={ui("加载更早消息")}
+          >
+            {ui`加载更早消息（还有 ${start} 条）`}
+          </Button>
+        </div>
+      )}
+      {visibleMessages.map((item) => {
+        if (item.role === 'user' && item.status === 'queued') {
+          return (
+            <QueuedMessageView
+              key={item.id}
+              message={item}
+              submittingFirst={item.id === submittingFirstId}
+              onEdit={() => onEditQueued(conversation.id, item)}
+              onCopy={() => onCopyQueued(item)}
+              onCancel={() => onCancelQueued(conversation.id, item.id)}
+            />
+          )
+        }
+        return (
+          <MessageView
+            key={item.id}
+            message={item}
+            onOpenLink={onOpenLink}
+            baseDirectory={baseDirectory}
+            onLinkAction={onLinkAction}
+            subagents={subagents}
+            conversationId={conversation.id}
+            checkpoints={checkpoints.get(item.id)}
+            checkpointBusy={checkpointBusy}
+            onResumeCheckpoint={onResumeCheckpoint}
+            onBranchCheckpoint={onBranchCheckpoint}
+            onEditMessage={onEditMessage}
+            onRegenerateMessage={onRegenerateMessage}
+            onBranchMessage={onBranchMessage}
+            canRetry={canRetry}
+          />
+        )
+      })}
+    </>
+  )
+})
