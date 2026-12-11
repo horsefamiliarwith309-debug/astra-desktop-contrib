@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Conversation, RunStep } from '@shared/types'
-import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection, subagentStatus } from '../src/main/subagents'
+import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection, subagentHandoffs, subagentStatus } from '../src/main/subagents'
 
 const inspection = {
   run_tree: {
@@ -68,6 +68,35 @@ describe('Astra subagent inspection', () => {
     expect(messages).toHaveLength(1)
     expect(messages[0].steps?.map((step) => step.title)).toEqual(['网页操作', '搜索内容'])
     expect(messages[0].steps?.[1].detail).toBe('evidence · /workspace/source.md')
+  })
+
+  it('keeps handoffs scoped to a delegation and distinguishes queued and received events', () => {
+    const message = {
+      type: 'agent_communication', schema_version: 'astra.agent_communication.v1',
+      message_id: 'fields', from: { run_id: 'child', agent_id: 'Interface' },
+      to: { kind: 'direct', address: { run_id: 'peer', agent_id: 'UI' } }, summary: 'Field ready',
+    }
+    const parsed = parseAstraSessionInspection({
+      run_tree: { runs: [
+        ...inspection.run_tree.runs,
+        { run_id: 'peer', parent_run_id: 'root', depth: 1, status: 'running' },
+        { run_id: 'unrelated', parent_run_id: 'other-root', depth: 1, status: 'running' },
+      ] },
+      run_projections: [
+        { run_id: 'child', recent_events: [
+          { ...message, direction: 'sent' },
+          { ...message, direction: 'sent', message_id: 'bad', to: { kind: 'direct', address: { run_id: 'unrelated', agent_id: 'Other' } } },
+        ] },
+      ],
+    })
+    expect(subagentHandoffs(parsed, 'child', 'root')).toEqual([
+      { id: 'fields:peer', from: 'Interface', to: 'UI', summary: 'Field ready', received: false },
+    ])
+    parsed.eventsByRunId.set('peer', [{ ...message, direction: 'received', summary: undefined }])
+    expect(subagentHandoffs(parsed, 'peer', 'root')).toEqual([
+      { id: 'fields:peer', from: 'Interface', to: 'UI', summary: 'Field ready', received: true },
+    ])
+    expect(subagentHandoffs(parsed, 'unrelated', 'root')).toEqual([])
   })
 
   it('distinguishes spawn calls from wait and result-control calls', () => {

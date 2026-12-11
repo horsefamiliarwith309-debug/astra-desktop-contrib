@@ -59,7 +59,7 @@ import { authorizeAndSaveMcpOAuth } from './mcp-oauth'
 import { CapabilityEventStore } from './capability-events'
 import { readCapabilityCenter } from './capability-center'
 import { appendThinkingDetail, completeMessageStep, completeRunningSteps, completeThinkingStep, completeToolCall, startMessageStep, startThinkingStep, startToolStep } from './run-steps'
-import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection } from './subagents'
+import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection, subagentHandoffs } from './subagents'
 import { attachmentRoot, isAttachmentPath, publishImageAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { withFilePrompt } from './file-policy'
 import { fileAccessSnapshot, inspectDocumentsAccess, openFilesAndFoldersSettings } from './file-access'
@@ -1224,6 +1224,19 @@ async function syncConversationSubagents(conversationId: string): Promise<void> 
       if (!subagent) continue
       matched.add(subagent.id)
       if (applySubagentInspection(subagent, run, messagesForRun(inspection, run.runId), observedAt)) changed = true
+      if (run.parentRunId && subagent.subagent) {
+        const known = new Map((subagent.subagent.handoffs ?? []).map((item) => [item.id, item]))
+        for (const handoff of subagentHandoffs(inspection, run.runId, run.parentRunId)) {
+          const previous = known.get(handoff.id)
+          known.set(handoff.id, { ...handoff, received: handoff.received || previous?.received === true,
+            summary: handoff.summary ?? previous?.summary })
+        }
+        const handoffs = [...known.values()].slice(-50)
+        if (handoffs.length > 0 && JSON.stringify(handoffs) !== JSON.stringify(subagent.subagent.handoffs)) {
+          subagent.subagent.handoffs = handoffs
+          changed = true
+        }
+      }
       if (applySubagentStatusToParentStep(parent, subagent, observedAt)) {
         changed = true
         const message = streamingMessage(parent)
@@ -2733,6 +2746,9 @@ async function startTurn(
     const turnInstructions = [
       instructions?.content,
       delegatedAgent?.prompt,
+      !delegatedAgent && !effectiveExecution.scheduledRunId && !conversation.delegatedWorkspace
+        ? 'When you choose to delegate related parts of a user task to multiple subagents, put the same short assignment roster in each spawn brief: named roles, each responsibility, inputs they depend on, and recipients of their deliverables. Give each dependent agent exact active peer handles as soon as available through the native agent messaging tool. Ask senders to share confirmed findings and evidence references with the agents that need them, and each recipient to acknowledge the usable result. If direct delivery is unavailable or a peer is no longer active, collect the outcome and relay it in the dependent child brief or report the blocked handoff. Use only the existing delegation scope, avoid sharing full transcripts, and keep independent delegations independent.'
+        : '',
       collaborationServer && !effectiveExecution.scheduledRunId && !conversation.delegatedWorkspace ? collaborationInstructions() : '',
     ].filter(Boolean).join('\n\n')
 

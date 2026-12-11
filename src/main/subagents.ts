@@ -1,4 +1,4 @@
-import type { ChatMessage, Conversation, RunStep, SubagentStatus, ToolCall } from '@shared/types'
+import type { ChatMessage, Conversation, RunStep, SubagentHandoff, SubagentStatus, ToolCall } from '@shared/types'
 import { stepDefinitionForTool } from './run-steps'
 
 export type AstraRunSummary = {
@@ -176,6 +176,44 @@ export function parseAstraSessionInspection(value: unknown): AstraSessionInspect
     eventsByRunId.set(item.run_id, item.recent_events.map(record))
   }
   return { runs, messages, messagesByRunId, eventsByRunId }
+}
+
+export function subagentHandoffs(inspection: AstraSessionInspection, runId: string, parentRunId: string): SubagentHandoff[] {
+  const batch = new Set(inspection.runs.filter((run) => run.parentRunId === parentRunId).map((run) => run.runId))
+  if (!batch.has(runId)) return []
+  const result = new Map<string, SubagentHandoff>()
+  for (const observer of [parentRunId, ...batch]) {
+    for (const event of inspection.eventsByRunId.get(observer) ?? []) {
+      if (event.type !== 'agent_communication' || event.schema_version !== 'astra.agent_communication.v1') continue
+      const from = record(event.from)
+      const target = record(event.to)
+      const to = target.kind === 'direct' ? record(target.address) : {}
+      const direction = event.direction
+      const id = event.message_id
+      if (typeof id !== 'string' || !id || (direction !== 'received' && direction !== 'sent')) continue
+      const fromRun = from.run_id
+      const toRun = to.run_id
+      const direct = typeof fromRun === 'string' && typeof toRun === 'string'
+        && (batch.has(fromRun) || fromRun === parentRunId) && (batch.has(toRun) || toRun === parentRunId)
+        && (fromRun === runId || toRun === runId)
+      const broadcast = target.kind === 'broadcast' && target.delegation_id === parentRunId
+        && (fromRun === runId || (direction === 'received' && observer === runId))
+      if (!direct && !broadcast) continue
+      const received = direction === 'received'
+      const key = `${id}:${String(toRun ?? (received ? observer : 'broadcast'))}`
+      const previous = result.get(key)
+      const summary = typeof event.summary === 'string' ? event.summary.slice(0, 1000) : undefined
+      result.set(key, {
+        id: key,
+        from: typeof from.agent_id === 'string' ? from.agent_id : String(fromRun ?? ''),
+        to: typeof to.agent_id === 'string' ? to.agent_id : broadcast && received
+          ? String(record(event.observed_by).agent_id ?? observer) : '',
+        received: received || previous?.received === true,
+        summary: summary ?? previous?.summary,
+      })
+    }
+  }
+  return [...result.values()].slice(-50)
 }
 
 export function subagentStatus(value: string): SubagentStatus {

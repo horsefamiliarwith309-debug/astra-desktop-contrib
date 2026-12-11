@@ -86,6 +86,20 @@ export function SubagentActivityRail({
               </Tooltip>
             </div>
             {metadata?.description && <div className="subagent-detail-description">{productText(metadata.description)}</div>}
+            {Boolean(metadata?.handoffs?.length) && (
+              <details className="subagent-handoff-details">
+                <summary>{ui("交接记录")}</summary>
+                <ul>
+                  {metadata?.handoffs?.map((item) => (
+                    <li key={item.id}>
+                      <strong>{item.from} → {item.to || ui("同批智能体")}</strong>
+                      <span>{item.received ? ui("接收端已收到") : ui("已入队，未确认接收")}</span>
+                      {item.summary && <p>{item.summary}</p>}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
             <div className="subagent-inline-content subagent-detail-content" id={`subagent-rail-content-${selected.id}`}>
               <SubagentActivityMessages
                 subagent={selected}
