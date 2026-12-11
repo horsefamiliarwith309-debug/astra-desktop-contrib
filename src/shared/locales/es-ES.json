@@ -1984,5 +1984,19 @@
   "已记录你的选择，正在读取目标会话；完成前不会发送消息。": "Tu selección se ha registrado. Cargando la conversación de destino; no podrás enviar mensajes hasta que esté lista.",
   "加载更早消息": "Cargar mensajes anteriores",
   "加载更早消息（还有 {0} 条）": "Cargar mensajes anteriores (quedan {0})",
-  "加载较新的消息": "Cargar mensajes más recientes"
+  "加载较新的消息": "Cargar mensajes más recientes",
+  "对照结果": "Comparar resultados",
+  "对照子智能体结果": "Comparar resultados de subagentes",
+  "对照对象": "Comparar con",
+  "选择 Diff 行添加批注": "Seleccionar líneas del diff",
+  "点击一行，按住 Shift 再点一行可选择一段。": "Haz clic en una línea y usa Mayús + clic para seleccionar un intervalo.",
+  "可批注的 Diff 行": "Líneas del diff disponibles para comentarios",
+  "请选择同一段 Diff 中较短的连续行。": "Selecciona un intervalo corto y consecutivo en un solo bloque.",
+  "批注": "Comentario",
+  "返回预览": "Volver a la vista previa",
+  "旧行 {0}": "Líneas anteriores {0}",
+  "新行 {0}": "Líneas nuevas {0}",
+  "请处理这条 Diff 批注。\n文件：{0}\n位置：{1}\n\n{2}\n\n原始 Diff 片段：\n{3}": "Atiende este comentario del diff.\nArchivo: {0}\nUbicación: {1}\n\n{2}\n\nFragmento original:\n{3}",
+  "加入草稿": "Añadir al borrador",
+  "回到原始 Diff": "Volver al diff original"
 }
