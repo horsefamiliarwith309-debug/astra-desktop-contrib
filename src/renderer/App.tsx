@@ -165,6 +165,7 @@ type PromptTemplate = (typeof promptTemplates)[number]
 
 type PaletteItem = {
   id: string
+  searchHit?: boolean
   section: string
   icon: ReactNode
   label: string
@@ -277,7 +278,7 @@ const Sidebar = memo(function Sidebar({
   onToggleWorkspaceGroup: (id: string) => void
   batchMode: boolean
   selectedIds: string[]
-  onSelect: (id: string) => void
+  onSelect: (id: string, messageId?: string) => void
   onWorkspace: (id: string) => void
   onAdd: () => void
   onNew: () => void
@@ -317,32 +318,37 @@ const Sidebar = memo(function Sidebar({
   const [workspacePageSizes, setWorkspacePageSizes] = useState<Record<string, number>>({})
   const [recentCollapsed, setRecentCollapsed] = useState(false)
   const [recentVisibleCount, setRecentVisibleCount] = useState(RECENT_CONVERSATION_PAGE_SIZE)
-  const [searchIds, setSearchIds] = useState<Set<string> | null>(null)
+  const [searchResult, setSearchResult] = useState<{ query: string; authRevision: number; results: ConversationSearchResult[] } | null>(null)
+  const searchById = useMemo(() => new Map(
+    searchResult?.query === query.trim() && searchResult.authRevision === snapshot.authRevision
+      ? searchResult.results.map((item) => [item.conversationId, item]) : [],
+  ), [query, searchResult, snapshot.authRevision])
+  const searchIds = useMemo(() => searchResult ? new Set(searchById.keys()) : null, [searchById, searchResult])
   useEffect(() => {
     const search = query.trim()
     if (!search) {
-      setSearchIds(null)
+      setSearchResult(null)
       return
     }
     let cancelled = false
     const timer = window.setTimeout(() => {
       void window.astraDesktop.searchConversations(search, true).then((results) => {
-        if (!cancelled) setSearchIds(new Set(results.map((result) => result.conversationId)))
+        if (!cancelled) setSearchResult({ query: search, authRevision: snapshot.authRevision, results })
       }).catch(() => {
-        if (!cancelled) setSearchIds(new Set(conversations.filter((item) => item.title.toLocaleLowerCase().includes(search.toLocaleLowerCase())).map((item) => item.id)))
+        if (!cancelled) setSearchResult(null)
       })
     }, 150)
     return () => {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [query, conversations])
+  }, [query, snapshot.authRevision])
   useEffect(() => {
-    setQuery('')
     setArchivedView(false)
     setOpenMenuId(null)
     setOpenWorkspaceMenuId(null)
   }, [activeWorkspace?.id])
+  useEffect(() => setQuery(''), [snapshot.authRevision])
   const conversationById = useMemo(() => new Map(conversations.map((item) => [item.id, item])), [conversations])
   const groups = useMemo(() => buildConversationGroups(conversations, activeWorkspace?.id, query, archivedView, searchIds), [conversations, activeWorkspace?.id, query, archivedView, searchIds, getUiLanguage()])
   const groupedView = !query.trim() && !archivedView
@@ -631,7 +637,21 @@ const Sidebar = memo(function Sidebar({
               )
               if (batchMode) return <div key={conversation.id} className={rowClassName}>{content}</div>
               const row = <div key={conversation.id} className={rowClassName} data-conversation-id={conversation.id} data-menu-id={menuId} data-parent-conversation-id={branchDepth ? conversation.parentId : undefined} onContextMenu={(event) => { event.preventDefault(); setOpenWorkspaceMenuId(null); setOpenMenuId(menuId) }}>{content}</div>
-              if (openMenuId !== menuId) return row
+              if (openMenuId !== menuId) {
+                const hits = searchById.get(conversation.id)?.hits
+                return hits?.length ? (
+                  <div key={conversation.id}>
+                    {row}
+                    <ul className="conversation-search-hits" aria-label={ui("命中的消息")}>
+                      {hits.map((hit) => (
+                        <li key={hit.messageId}>
+                          <button type="button" title={hit.snippet} onClick={() => onSelect(conversation.id, hit.messageId)}>{hit.snippet}</button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : row
+              }
               return (
                 <Dropdown
                   key={conversation.id}
@@ -1017,7 +1037,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
-  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean }) | null>(null)
+  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean; searchHit?: boolean }) | null>(null)
   const [pendingSelection, setPendingSelection] = useState<PendingConversationSelection | null>(null)
   const pendingConversationId = clearAcknowledgedConversationSelection(pendingSelection, snapshot?.revision ?? 0)?.id ?? null
   const [messageWindow, setMessageWindow] = useState<{ conversationId: string; visibleCount: number; messageCount: number } | null>(null)
@@ -1548,6 +1568,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     if (!notificationTarget || notificationTarget.conversationId !== conversation?.id) return
     if (notificationTarget.messageId) {
       const index = conversation.messages.findIndex((item) => item.id === notificationTarget.messageId)
+      if (index < 0 && notificationTarget.searchHit && !pendingConversationId) {
+        message.warning(ui("命中的消息已不可用。"))
+        setNotificationTarget(null)
+        return
+      }
       if (index >= 0 && (index < messageStart || index >= messageEnd)) {
         const end = messagePageEnd(totalMessages, index)
         followLatestRef.current = false
@@ -1572,7 +1597,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setNotificationTarget(null)
     })
     return () => cancelAnimationFrame(frame)
-  }, [notificationTarget, conversation, messageStart, messageEnd, totalMessages, approval?.id, view])
+  }, [notificationTarget, conversation, messageStart, messageEnd, totalMessages, approval?.id, view, pendingConversationId, message])
 
   const jumpToLatest = useCallback(() => {
     followLatestRef.current = true
@@ -2058,6 +2083,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setPaletteSearch([])
       return
     }
+    setPaletteSearch([])
     let cancelled = false
     const timer = window.setTimeout(() => {
       void window.astraDesktop.searchConversations(query, true).then((results) => {
@@ -2070,7 +2096,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [paletteQuery])
+  }, [paletteQuery, snapshot?.authRevision])
+
+  const openSearchHit = useCallback((conversationId: string, messageId: string) => {
+    const revision = accountRevisionRef.current
+    setView('chat')
+    setNavigationOpen(false)
+    void execute(async () => {
+      const selection = selectionRequestRef.current + 1
+      await requestConversationSelection(conversationId)
+      if (revision === accountRevisionRef.current && selection === selectionRequestRef.current) {
+        setNotificationTarget({ conversationId, messageId, searchHit: true })
+      }
+    })
+  }, [execute, requestConversationSelection])
 
   const bookmarkedIds = useMemo(() => new Set((snapshot?.messageBookmarks ?? [])
     .filter((item) => item.conversationId === conversation?.id)
@@ -2235,13 +2274,23 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           { id: `${key}:reference`, section, icon: <LinkOutlined />, label: ui("引用收藏消息并新建会话"), detail: description, run: () => openBookmark(item.conversationId, item.messageId, true) },
         ]
       })
-    return [...secretMatches, ...bookmarks, ...commandMatches, ...conversationMatches]
+    const hitMatches = query ? paletteSearch.flatMap((item) => (item.hits ?? []).map((hit) => ({
+      id: JSON.stringify([item.conversationId, hit.messageId]),
+      section: ui("命中的消息"),
+      searchHit: true,
+      icon: <MessageOutlined />,
+      label: hit.snippet,
+      detail: `${item.workspaceName} · ${item.title}`,
+      run: () => openSearchHit(item.conversationId, hit.messageId),
+    }))) : []
+    return [...secretMatches, ...bookmarks, ...commandMatches, ...hitMatches, ...conversationMatches]
   }, [
     applyPromptTemplate,
     conversation,
     exportConversation,
     newConversation,
     openBookmark,
+    openSearchHit,
     execute,
     openImportView,
     openUsageView,
@@ -2506,12 +2555,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     else next.add(id)
     return next
   }), [])
-  const selectConversationFromSidebar = useCallback((id: string) => {
+  const selectConversationFromSidebar = useCallback((id: string, messageId?: string) => {
     setConversationPanelOpen(true)
     setBatchMode(false)
     setSelectedIds([])
-    selectConversationById(id)
-  }, [selectConversationById])
+    if (messageId) openSearchHit(id, messageId)
+    else selectConversationById(id)
+  }, [openSearchHit, selectConversationById])
   const openWorkspaceCreator = useCallback(() => setWorkspaceCreatorOpen(true), [])
   const openAstraImport = useCallback(() => setAstraImportOpen(true), [])
   const openSettings = useCallback(() => setSettingsOpen(true), [])
@@ -3603,10 +3653,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
               rowKey={(item) => item.id}
               rowHoverable={false}
               itemRender={(item, index) => (
-                  <button type="button" role="option" className={`palette-option ${index === paletteActiveIndex ? 'active' : ''}`} aria-selected={index === paletteActiveIndex} onClick={() => runPaletteItem(item)}>
+                  <button type="button" role="option" className={`palette-option${item.searchHit ? ' palette-option-message' : ''} ${index === paletteActiveIndex ? 'active' : ''}`} aria-selected={index === paletteActiveIndex} onClick={() => runPaletteItem(item)}>
                     <span className="command-icon">{item.icon}</span>
                     <span className="command-copy">
-                      <span>{item.label}</span>
+                      <span title={item.searchHit ? item.label : undefined}>{item.label}</span>
                       <small>{item.detail}</small>
                     </span>
                     <span className="command-section">{item.section}</span>

@@ -2067,6 +2067,8 @@
   "同批智能体": "This group",
   "接收端已收到": "Received by the target runtime",
   "已入队，未确认接收": "Queued, receipt unconfirmed",
+  "命中的消息": "Matching messages",
+  "命中的消息已不可用。": "The matching message is unavailable.",
   "草稿数据无效。": "Invalid draft data.",
   "草稿可能未保存。继续编辑可重试保存。": "The draft may not have been saved. Keep editing to retry.",
   "附件 {0} 无法恢复。": "Could not restore attachment {0}.",
