@@ -2066,5 +2066,12 @@
   "交接记录": "Handoff log",
   "同批智能体": "This group",
   "接收端已收到": "Received by the target runtime",
-  "已入队，未确认接收": "Queued, receipt unconfirmed"
+  "已入队，未确认接收": "Queued, receipt unconfirmed",
+  "草稿数据无效。": "Invalid draft data.",
+  "草稿可能未保存。继续编辑可重试保存。": "The draft may not have been saved. Keep editing to retry.",
+  "附件 {0} 无法恢复。": "Could not restore attachment {0}.",
+  "引用不可用": "Reference unavailable",
+  "请先移除不可用的对话引用。": "Remove unavailable conversation references first.",
+  "无法保存草稿，请重试后再更新。": "Could not save drafts. Retry before updating.",
+  "请先移除无法恢复的附件。": "Remove the attachments that could not be restored first."
 }
