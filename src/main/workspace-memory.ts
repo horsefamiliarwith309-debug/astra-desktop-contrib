@@ -416,18 +416,26 @@ export class WorkspaceMemoryStore {
       visibleIds ? 'AND conversation_index.conversation_id IN (SELECT value FROM json_each(?))' : '',
     ].join(' ')
     const parameters = [...(workspaceId ? [workspaceId] : []), ...(visibleIds ? [JSON.stringify(visibleIds)] : [])]
-    let rows: Array<ConversationRow & { content: string; rank?: number }>
+    type SearchRow = ConversationRow & { content: string; message_id?: string; role?: string }
+    let rows: SearchRow[]
     if (match) {
       rows = this.database.prepare(`
-        SELECT conversation_index.*, conversation_chunks.content, bm25(conversation_fts) AS rank
-        FROM conversation_fts
-        JOIN conversation_chunks ON conversation_chunks.rowid = conversation_fts.rowid
-        JOIN conversation_index ON conversation_index.conversation_id = conversation_chunks.conversation_id
-        WHERE conversation_fts MATCH ? ${scope}
-        ORDER BY CASE WHEN conversation_chunks.message_id = 'title' THEN 1 ELSE 0 END,
-          rank, conversation_index.updated_at DESC
-        LIMIT 120
-      `).all(match, ...parameters) as unknown as Array<ConversationRow & { content: string; rank?: number }>
+        WITH hits AS MATERIALIZED (
+          SELECT conversation_index.*, conversation_chunks.content, conversation_chunks.message_id,
+            conversation_chunks.role, conversation_chunks.chunk_index, bm25(conversation_fts) AS rank
+          FROM conversation_fts
+          JOIN conversation_chunks ON conversation_chunks.rowid = conversation_fts.rowid
+          JOIN conversation_index ON conversation_index.conversation_id = conversation_chunks.conversation_id
+          WHERE conversation_fts MATCH ? ${scope}
+        ), ranked AS (
+          SELECT *, row_number() OVER (
+            PARTITION BY conversation_id, message_id, role ORDER BY rank, chunk_index
+          ) AS chunk_rank FROM hits
+        )
+        SELECT * FROM ranked WHERE chunk_rank = 1
+        ORDER BY CASE WHEN role = '标题' THEN 1 ELSE 0 END, rank, updated_at DESC, conversation_id, message_id
+        LIMIT 160
+      `).all(match, ...parameters) as unknown as SearchRow[]
     } else {
       rows = this.database.prepare(`
         SELECT conversation_index.*, (
@@ -443,17 +451,25 @@ export class WorkspaceMemoryStore {
     }
     const results = new Map<string, ConversationSearchResult>()
     for (const row of rows) {
-      if (results.has(row.conversation_id)) continue
-      results.set(row.conversation_id, {
-        conversationId: row.conversation_id,
-        workspaceId: row.workspace_id,
-        workspaceName: row.workspace_name,
-        title: row.title,
-        updatedAt: row.updated_at,
-        snippet: searchSnippet(text(row.content), query),
-        archived: row.archived === 1,
-      })
-      if (results.size >= MAX_SEARCH_RESULTS) break
+      const snippet = searchSnippet(text(row.content), query)
+      let result = results.get(row.conversation_id)
+      if (!result) {
+        if (results.size >= MAX_SEARCH_RESULTS) continue
+        result = {
+          conversationId: row.conversation_id,
+          workspaceId: row.workspace_id,
+          workspaceName: row.workspace_name,
+          title: row.title,
+          updatedAt: row.updated_at,
+          snippet,
+          archived: row.archived === 1,
+        }
+        results.set(row.conversation_id, result)
+      }
+      if (row.message_id && row.role !== '标题') {
+        const hits = result.hits ??= []
+        hits.push({ messageId: row.message_id, snippet })
+      }
     }
     return [...results.values()]
   }

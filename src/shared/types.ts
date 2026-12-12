@@ -347,6 +347,7 @@ export interface ConversationSearchResult {
   title: string
   updatedAt: string
   snippet: string
+  hits?: Array<{ messageId: string; snippet: string }>
   archived: boolean
 }
 
