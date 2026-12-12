@@ -38,6 +38,22 @@ if (args[0] === 'model' && args[1] === 'list') {
   }))
   process.exit(0)
 }
+if (args.includes('chat') && args.includes('--no-resume')) {
+  const log = process.env.ASTRA_QA_SUGGESTION_LOG
+  if (!log) process.exit(1)
+  const chunks = []
+  for await (const chunk of process.stdin) chunks.push(chunk)
+  const prompt = Buffer.concat(chunks).toString()
+  appendFileSync(log, JSON.stringify({ args, prompt }) + '\n')
+  const gate = process.env.ASTRA_QA_SUGGESTION_GATE
+  while (gate && existsSync(gate)) await new Promise((resolve) => setTimeout(resolve, 20))
+  const messages = JSON.parse(prompt.split('\n').at(-1))
+  const latestRequest = messages.filter((message) => message.role === 'user').at(-1)?.text
+  if (latestRequest === '模拟模型暂不可用') process.exit(1)
+  const suggestion = latestRequest === '没有合适的建议' ? '' : '把报告里的核心结论和后续待办整理成一条可以发到工作群里的消息。'
+  console.log(JSON.stringify({ success: true, tool_calls_count: 0, text: JSON.stringify({ suggestion }) }))
+  process.exit(0)
+}
 
 let turnSequence = 0
 const liveGuidance = process.env.ASTRA_QA_LIVE_GUIDANCE === '1'
