@@ -373,6 +373,21 @@ export interface ConversationSearchResult {
   archived: boolean
 }
 
+export type ConversationArtifactResult = {
+  conversationId: string
+  messageId: string
+  attachmentId: string
+  name: string
+  conversationTitle: string
+  workspaceName: string
+  createdAt: string
+}
+
+export type ConversationArtifactPreview =
+  | { kind: 'image'; url: string }
+  | { kind: 'text'; content: string }
+  | { kind: 'external' }
+
 export interface AstraHistoryItem {
   id: string
   sourcePath: string
@@ -1168,6 +1183,9 @@ export type DesktopApi = {
   confirmWorkspaceMemory(id: string): Promise<WorkspaceMemory>
   deleteWorkspaceMemory(id: string): Promise<void>
   clearWorkspaceMemories(workspaceId: string): Promise<number>
+  searchConversationArtifacts(revision: number, query: string): Promise<ConversationArtifactResult[]>
+  previewConversationArtifact(revision: number, target: ConversationArtifactResult): Promise<ConversationArtifactPreview>
+  openConversationArtifact(revision: number, target: ConversationArtifactResult): Promise<void>
   searchConversations(query: string, allWorkspaces?: boolean): Promise<ConversationSearchResult[]>
   referenceConversations(ids: string[]): Promise<Conversation>
   attachConversationReferences(conversationId: string, ids: string[]): Promise<Conversation>

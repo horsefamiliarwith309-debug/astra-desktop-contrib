@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import os from 'node:os'
@@ -18,7 +18,7 @@ const workspace = path.join(root, '工作 区')
 // Test conversations are created through the real Desktop sendMessage path.
 const screenshots = path.join(userData, 'automation', 'screenshots')
 const artifactLog = path.join(root, 'artifacts.jsonl')
-const evidence = path.join(appRoot, 'test-evidence', 'artifact-publishing')
+const evidence = path.join(appRoot, 'test-evidence', 'artifact-search')
 const unique = `${Date.now()}-${process.pid}`
 const sourceA = path.join(screenshots, `回归 ${unique} A.png`)
 const sourceB = path.join(screenshots, `回归 ${unique} B.png`)
@@ -391,6 +391,63 @@ try {
   await waitFor('document.querySelectorAll(".conversation-artifact").length === 1', 'other conversation has one artifact')
   assert(await evaluate('!document.querySelector(".conversation-artifacts-list").textContent.includes("回归报告.md")'))
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+
+  const palette = 'document.querySelector(".command-palette input")'
+  const artifactRows = '[...document.querySelectorAll(".command-palette-list [role=option]")]'
+  async function searchArtifact(fileName) {
+    await evaluate('document.querySelector(\'button[aria-label="打开命令面板"]\').click()')
+    await waitFor('Boolean(' + palette + ')', 'command palette open')
+    await evaluate(palette + '.focus()')
+    await send('Input.insertText', { text: fileName })
+    const result = artifactRows + '.find((row) => row.textContent.includes("会话成果") && row.textContent.includes('
+      + JSON.stringify(fileName) + '))'
+    await waitFor('Boolean(' + result + ')', 'search hit for ' + fileName)
+    return result
+  }
+  const reportResult = await searchArtifact('回归报告.md')
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  async function captureSearchPanel(selector, filename) {
+    // Capture only the panel, to keep test paths and the session behind it out of the published screenshot.
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const clip = await evaluate('(() => { const { x, y, width, height } = document.querySelector('
+      + JSON.stringify(selector) + ').getBoundingClientRect(); return { x, y, width, height, scale: 1 }; })()')
+    const screenshot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, clip })
+    await writeFile(path.join(evidence, filename), Buffer.from(screenshot.data, 'base64'))
+  }
+  await captureSearchPanel('.command-palette', 'artifact-search.png')
+  await evaluate(reportResult + '.click()')
+  await waitFor('document.querySelector(".artifact-search-text")?.textContent.includes("全部路径通过")', 'text preview opened across conversations')
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+  await waitFor('document.querySelector(".artifact-search-preview")?.getBoundingClientRect().right <= innerWidth + 2', 'preview fits narrow viewport')
+  await captureSearchPanel('.artifact-search-preview', 'artifact-search-preview.png')
+  await evaluate('[...document.querySelectorAll(".artifact-search-preview button")].find(button => button.textContent === "跳到来源消息").click()')
+  await waitFor('document.getElementById(' + JSON.stringify('message-' + source.id) + ')?.classList.contains("notification-focus")', 'search jumps to exact source')
+  const revision = await evaluate('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.authRevision)')
+  const lookup = (query) => evaluate('window.astraDesktop.searchConversationArtifacts(' + revision + ', ' + JSON.stringify(query) + ')')
+  const reportMatches = await lookup('回归报告.MD')
+  assert.equal(reportMatches.length, 1)
+  assert.equal(reportMatches[0].messageId, source.id)
+  assert.equal(reportMatches[0].path, undefined)
+  const stale = await evaluate('window.astraDesktop.searchConversationArtifacts(' + (revision + 1) + ', "回归报告").then(() => false, () => true)')
+  assert.equal(stale, true)
+  const imgResult = await searchArtifact(path.basename(sourceB))
+  await evaluate(imgResult + '.click()')
+  await waitFor('document.querySelector(".artifact-search-preview img")?.naturalWidth > 0', 'image preview decoded')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await waitFor('!document.querySelector(".artifact-search-preview")', 'image preview closed')
+  const imageSource = (await lookup(path.basename(sourceB)))[0]
+  const existingPublishedImage = logs[1].result.attachment
+  const originalImage = await readFile(existingPublishedImage.path)
+  await unlink(existingPublishedImage.path)
+  assert.equal(imageSource.attachmentId, existingPublishedImage.id)
+  const missingResult = await searchArtifact(path.basename(sourceB))
+  await evaluate(missingResult + '.click()')
+  await waitFor('document.querySelector(".artifact-search-preview [role=alert]")?.textContent.includes("成果文件已不可用")', 'missing file notice')
+  await evaluate('[...document.querySelectorAll(".artifact-search-preview button")].find(button => button.textContent === "跳到来源消息").click()')
+  await waitFor('document.getElementById(' + JSON.stringify('message-' + imageSource.messageId) + ')?.classList.contains("notification-focus")', 'missing file retains source jump')
+  await writeFile(existingPublishedImage.path, originalImage)
+
+
   const browserImages = await evaluate(`(() => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 2;
