@@ -23,6 +23,7 @@ import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnec
 import { countRunningTasks, pauseRunningTurns } from './turn-shutdown'
 import { cliError, findExecutable, loginAstra, logoutMoi, moiCliArgs, moiDeploymentUrl, readAuth, readModels, readSupportedVersion, refreshCredentials, runCli, startThreadWithAuthRecovery, supportsMoiCliGeneration } from './cli'
 import { DesktopStore } from './store'
+import { ComposerDraftStore } from './composer-drafts'
 import { DesktopIpc, type DesktopCommands } from './desktop-ipc'
 import { ConversationPersistence } from './conversation-persistence'
 import { extendConversationFromJournal, listAstraJournals, readAstraJournal, resolveAstraJournalSelection } from './journal'
@@ -331,6 +332,28 @@ function activeDocumentWorkspace(): Workspace {
 
 function selectedConversationTarget(): ConversationTarget {
   return { workspaceId: activeWorkspace().id, conversationId: activeConversation()?.id || null }
+}
+
+let composerDraftStore: ComposerDraftStore | undefined
+
+function composerDrafts() {
+  return composerDraftStore ??= new ComposerDraftStore(path.join(app.getPath('userData'), 'composer-drafts.sqlite'))
+}
+
+function composerDraftOwner(revision: number): string {
+  if (revision !== authRevision || authChange || (auth.state !== 'signed_in' && auth.state !== 'not_configured')) {
+    throw new Error('MOI 会话已变更。请在当前账号下重新操作。')
+  }
+  return moiOwner(auth.session) ?? 'local'
+}
+
+function composerDraftTarget(key: string): ConversationTarget {
+  const ids = JSON.parse(key)
+  if (!Array.isArray(ids) || ids.length !== 2 || typeof ids[0] !== 'string' || !ids[0]
+    || (ids[1] !== null && typeof ids[1] !== 'string')) throw new Error('草稿数据无效。')
+  const target = { workspaceId: ids[0], conversationId: ids[1] }
+  resolveConversationTarget(target)
+  return target
 }
 
 function resolveConversationTarget(target: ConversationTarget): Conversation | null {
@@ -3229,11 +3252,21 @@ async function sendMessage(
   mode: SendMessageMode = 'steer',
   revision = authRevision,
   referenceIds: string[] = [],
+  draftAttempt?: string,
 ): Promise<SendMessageResult> {
   let recorded = false
   let draftTarget: ConversationTarget | undefined
   try {
     const observed = await requireRuntimeAuth(revision)
+    if (draftAttempt !== undefined && (typeof draftAttempt !== 'string' || !/^[\da-f-]{36}$/i.test(draftAttempt))) throw new Error('草稿数据无效。')
+    const key = conversationTargetKey(target)
+    const owner = draftAttempt ? composerDraftOwner(revision) : undefined
+    const consumeDraft = () => {
+      if (owner && draftAttempt) {
+        try { composerDrafts().consume(owner, key, draftAttempt) } catch (error) { console.error('Could not clear recorded draft:', errorText(error)) }
+      }
+    }
+    if (owner && draftAttempt) composerDrafts().begin(owner, key, draftAttempt)
     const prompt = text.trim()
     await conversationPersistence.hydrate()
     let conversation = resolveConversationTarget(target)
@@ -3267,6 +3300,7 @@ async function sendMessage(
     const busy = isConversationBusy(conversation.id)
     if (busy && intent === 'stop' && !attachments.length && !references.length) {
       await interruptConversation(conversation.id)
+      consumeDraft()
       return { ok: true, receipt: { action: 'stop' } }
     }
     const interjection = busy && (intent === 'redirect' || intent === 'replace')
@@ -3275,7 +3309,7 @@ async function sendMessage(
     const live = active && !active.scheduledRunId && textOnlyFollowUp && active.process.supportsActiveRunGuidance
       && !active.terminalOutcome && !interruptedTurns.has(conversation.id) && !recoveryOperations.has(active) ? active : undefined
     const message: ChatMessage = {
-      id: crypto.randomUUID(),
+      id: draftAttempt ?? crypto.randomUUID(),
       role: 'user',
       text: prompt,
       createdAt: now,
@@ -3313,6 +3347,7 @@ async function sendMessage(
       throw error
     }
     recorded = true
+    consumeDraft()
     if (live) {
       live.guidanceDelivery = (live.guidanceDelivery ?? Promise.resolve())
         .then(() => deliverLiveGuidance(conversation, message, live))
@@ -4001,6 +4036,25 @@ function desktopCommands(): DesktopCommands {
     resize: (target, bounds) => browser(target).resize(bounds),
   }
   return {
+    loadComposerDrafts: async (revision) => {
+      const owner = composerDraftOwner(revision)
+      await conversationPersistence.hydrate()
+      composerDraftOwner(revision)
+      const conversations = store.getCurrent().conversations.filter(visibleConversation)
+      return composerDrafts().list(owner).flatMap((row) => {
+        let target: ConversationTarget
+        try { target = composerDraftTarget(row.target) } catch { return [] }
+        if (row.attempt && conversations.some((conversation) => conversation.messages.some((item) => item.id === row.attempt))) {
+          composerDrafts().consume(owner, row.target, row.attempt)
+          return []
+        }
+        return [{ key: conversationTargetKey(target), draft: row.draft, unavailableFiles: row.unavailableFiles }]
+      })
+    },
+    saveComposerDraft: async (revision, key, patch) => {
+      const owner = composerDraftOwner(revision)
+      composerDrafts().save(owner, conversationTargetKey(composerDraftTarget(key)), patch)
+    },
     getSnapshot: () => snapshot(),
     refreshSnapshot: broadcast,
     requestDocumentsAccess,
@@ -4971,6 +5025,8 @@ if (!singleInstanceLock) {
     clearInterval(updateCheckTimer)
     void collaborationServer?.stop()
     collaborationServer = null
+    composerDraftStore?.close()
+    composerDraftStore = undefined
     memoryStore?.close()
     memoryStore = null
     for (const conversationId of subagentPollers.keys()) stopSubagentPolling(conversationId)
