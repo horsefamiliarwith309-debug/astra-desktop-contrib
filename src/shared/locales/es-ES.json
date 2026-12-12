@@ -2066,5 +2066,7 @@
   "交接记录": "Registro de traspasos",
   "同批智能体": "Este grupo",
   "接收端已收到": "Recibido por el destinatario",
-  "已入队，未确认接收": "En cola, recepción sin confirmar"
+  "已入队，未确认接收": "En cola, recepción sin confirmar",
+  "命中的消息": "Mensajes coincidentes",
+  "命中的消息已不可用。": "El mensaje coincidente ya no está disponible."
 }

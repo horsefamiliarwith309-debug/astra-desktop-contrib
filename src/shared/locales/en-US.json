@@ -2066,5 +2066,7 @@
   "交接记录": "Handoff log",
   "同批智能体": "This group",
   "接收端已收到": "Received by the target runtime",
-  "已入队，未确认接收": "Queued, receipt unconfirmed"
+  "已入队，未确认接收": "Queued, receipt unconfirmed",
+  "命中的消息": "Matching messages",
+  "命中的消息已不可用。": "The matching message is unavailable."
 }
