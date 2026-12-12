@@ -64,7 +64,9 @@ import { appendThinkingDetail, completeMessageStep, completeRunningSteps, comple
 import { applySubagentInspection, applySubagentStatusToParentStep, isSubagentControlAction, linkSubagentStep, messagesForRun, parseAstraSessionInspection, subagentHandoffs, subagentModelInstructions } from './subagents'
 import { controlSubagent } from './subagent-control'
 import { attachmentRoot, isAttachmentPath, publishFileAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
-import { withFilePrompt } from './file-policy'
+import { attachmentProtocolUrl, withFilePrompt } from './file-policy'
+import { findConversationArtifacts } from './conversation-artifact-search'
+import type { ConversationArtifactResult } from '@shared/types'
 import { fileAccessSnapshot, inspectDocumentsAccess, openFilesAndFoldersSettings } from './file-access'
 import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, workspaceDefinition } from './workspace-policy'
 import { activeWorkspaceConversationIds, applyWorkspaceMetadata, normalizeWorkspaceName, orderWorkspaces } from './workspace-metadata'
@@ -2195,6 +2197,23 @@ async function rebuildConversationSearch(): Promise<void> {
   } finally {
     conversationSearchInitialized = true
   }
+}
+
+function checkArtifactSearchAccount(revision: number) {
+  if (revision !== authRevision || authChange) throw new Error('MOI 会话已变更。请在当前账号下重新操作。')
+}
+
+async function resolveConversationArtifact(revision: number, target: ConversationArtifactResult) {
+  checkArtifactSearchAccount(revision)
+  await conversationPersistence.hydrate()
+  checkArtifactSearchAccount(revision)
+  const conversation = store.getCurrent().conversations.find((item) => item.id === target.conversationId && visibleConversation(item))
+  const message = conversation?.messages.find((item) => item.id === target.messageId && item.role === 'assistant')
+  const file = message?.attachments?.find((item) => item.id === target.attachmentId)
+  if (!file || !isAttachmentPath(file.path)) throw new Error(ui("成果文件已不可用。"))
+  const resolved = await resolveDocumentFile(attachmentRoot(), file.path)
+  checkArtifactSearchAccount(revision)
+  return { file, resolved }
 }
 
 async function searchConversations(query: string, allWorkspaces = false) {
@@ -4499,6 +4518,27 @@ function desktopCommands(): DesktopCommands {
     deleteWorkspaceMemory: async (id) => workspaceMemories().deleteMemory(id),
     clearWorkspaceMemories: async (workspaceId) => workspaceMemories().clearMemories(workspaceId),
     searchConversations,
+    searchConversationArtifacts: async (revision, query) => {
+      checkArtifactSearchAccount(revision)
+      await conversationPersistence.hydrate()
+      checkArtifactSearchAccount(revision)
+      const data = store.getCurrent()
+      return findConversationArtifacts(data.conversations.filter(visibleConversation), data.workspaces, String(query || '').slice(0, 500))
+    },
+    previewConversationArtifact: async (revision, target) => {
+      const { file, resolved } = await resolveConversationArtifact(revision, target)
+      if ((file.kind === 'image' || !file.kind) && file.url) {
+        return { kind: 'image', url: attachmentProtocolUrl(path.basename(resolved)) }
+      }
+      const preview = await readDocumentPreview(attachmentRoot(), resolved).catch(() => null)
+      checkArtifactSearchAccount(revision)
+      return preview ? { kind: 'text', content: preview.content } : { kind: 'external' }
+    },
+    openConversationArtifact: async (revision, target) => {
+      const { resolved } = await resolveConversationArtifact(revision, target)
+      const error = await shell.openPath(resolved)
+      if (error) throw new Error(error)
+    },
     referenceConversations,
     attachConversationReferences,
     dispatchConversationInstruction: (origin, target, instruction, requestId, scope, agentId) => dispatchConversationInstruction(origin, target, instruction, requestId, undefined, scope, agentId),

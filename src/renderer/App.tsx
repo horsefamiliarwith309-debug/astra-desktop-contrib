@@ -78,6 +78,8 @@ import { BrowserPanel } from './BrowserPanel'
 import { ContextDrawer } from './ContextDrawer'
 import { WorkspaceTaskTemplates } from './WorkspaceTaskTemplates'
 import { ConversationArtifacts } from './ConversationArtifacts'
+import { ArtifactSearchPreview } from './ArtifactSearchPreview'
+import type { ConversationArtifactResult } from '@shared/types'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
 import { SubagentActivityRail } from './SubagentActivityRail'
@@ -1016,6 +1018,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteQuery, setPaletteQuery] = useState('')
   const [paletteSearch, setPaletteSearch] = useState<Awaited<ReturnType<typeof window.astraDesktop.searchConversations>>>([])
+  const [artifactMatches, setArtifactMatches] = useState<{ revision: number; query: string; results: ConversationArtifactResult[] }>()
+  const [searchArtifact, setSearchArtifact] = useState<{ revision: number; item: ConversationArtifactResult }>()
   const [paletteActiveIndex, setPaletteActiveIndex] = useState(0)
   const [slashIndex, setSlashIndex] = useState(0)
   // The browser owns a native child view, so its visibility is coordinated with the React panel.
@@ -2098,6 +2102,25 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
   }, [paletteQuery, snapshot?.authRevision])
 
+  useEffect(() => {
+    const revision = snapshot?.authRevision
+    const query = paletteQuery.trim()
+    setArtifactMatches(undefined)
+    if (!paletteOpen || !query || revision === undefined) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void window.astraDesktop.searchConversationArtifacts(revision, query).then((results) => {
+        if (!cancelled && revision === accountRevisionRef.current) setArtifactMatches({ revision, query, results })
+      }).catch(() => undefined)
+    }, 150)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [paletteOpen, paletteQuery, snapshot?.authRevision])
+
+  useEffect(() => setSearchArtifact(undefined), [snapshot?.authRevision])
+
   const openSearchHit = useCallback((conversationId: string, messageId: string) => {
     const revision = accountRevisionRef.current
     setView('chat')
@@ -2283,9 +2306,19 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       detail: `${item.workspaceName} · ${item.title}`,
       run: () => openSearchHit(item.conversationId, hit.messageId),
     }))) : []
-    return [...secretMatches, ...bookmarks, ...commandMatches, ...hitMatches, ...conversationMatches]
+    const artifacts = artifactMatches && artifactMatches.query === paletteQuery.trim()
+      && artifactMatches.revision === snapshot?.authRevision ? artifactMatches.results.map((item) => ({
+        id: JSON.stringify(['artifact', item.conversationId, item.messageId, item.attachmentId]),
+        section: ui("会话成果"),
+        icon: <FileTextOutlined />,
+        label: item.name,
+        detail: item.workspaceName + ' · ' + item.conversationTitle,
+        run: () => setSearchArtifact({ revision: artifactMatches.revision, item }),
+      })) : []
+    return [...secretMatches, ...bookmarks, ...commandMatches, ...artifacts, ...hitMatches, ...conversationMatches]
   }, [
     applyPromptTemplate,
+    artifactMatches,
     conversation,
     exportConversation,
     newConversation,
@@ -3613,6 +3646,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         onSave={saveWorkspaceAppearance}
       />
 
+      {searchArtifact?.revision === snapshot.authRevision && (
+        <ArtifactSearchPreview
+          revision={searchArtifact.revision}
+          item={searchArtifact.item}
+          onClose={() => setSearchArtifact(undefined)}
+          onReveal={() => {
+            setSearchArtifact(undefined)
+            openSearchHit(searchArtifact.item.conversationId, searchArtifact.item.messageId)
+          }}
+        />
+      )}
       {paletteOpen && (
       <Modal
         title={ui("命令面板")}
@@ -3624,8 +3668,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         width="min(640px, calc(100vw - 32px))"
       >
         <Input
-          aria-label={ui("搜索命令、提示词和会话")}
-          placeholder={ui("搜索命令、提示词或所有工作区会话")}
+          aria-label={ui("搜索命令、提示词、会话和成果")}
+          placeholder={ui("搜索命令、提示词、会话和成果")}
           prefix={<SearchOutlined />}
           value={paletteQuery}
           autoFocus
