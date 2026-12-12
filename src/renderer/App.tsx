@@ -106,6 +106,7 @@ import { MemoryCenter } from './MemoryCenter'
 import { NotificationButton, NotificationSettings } from './NotificationCenter'
 import { CompletionSoundSettings } from './CompletionSoundSettings'
 import { MessageNavigation } from './MessageNavigation'
+import { captureChatReadingPosition, type ChatReadingPosition } from './chat-reading-position'
 import { MessageList } from './MessageList'
 import { formatReplyQuote, replyQuoteSources } from './reply-quote'
 import { MESSAGE_PAGE_SIZE, messagePageEnd, messageWindowStart, nextVisibleMessageCount } from './message-window'
@@ -1061,6 +1062,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const historicalPageScroll = useRef<'top' | 'bottom' | null>(null)
   const messagePrependRef = useRef<{ conversationId: string; scrollHeight: number } | null>(null)
   const followLatestRef = useRef(true)
+  const readingPositions = useRef(new Map<string, ChatReadingPosition>())
+  const readingView = useRef<{ revision: number | undefined; id: string | null } | undefined>(undefined)
+  const restoreReadingPosition = useRef<(ChatReadingPosition & { end: number }) | undefined>(undefined)
   const documentRequestRef = useRef(0)
   const accountRevisionRef = useRef(0)
   const inputRef = useRef<ComponentRef<typeof Input.TextArea>>(null)
@@ -1526,13 +1530,29 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     return () => { active = false }
   }, [draftAuthRevision, draftAuthState])
 
+  const conversationId = conversation?.id ?? null
+  const readingConversationId = view === 'chat' ? conversationId : null
+  const readingRevision = snapshot?.authRevision
+  const readingPosition = readingConversationId && readingView.current?.revision === readingRevision
+    ? readingPositions.current.get(readingConversationId) : undefined
+  const newReadingMessages = readingPosition ? Math.max(0, totalMessages - readingPosition.messageCount) : 0
+
   const handleChatScroll = useCallback(() => {
     const element = scrollRef.current
-    if (!element) return
+    if (!element || restoreReadingPosition.current) return
     const atLatest = element.scrollHeight - element.scrollTop - element.clientHeight <= 72
-    followLatestRef.current = atLatest && !browsingHistory
-    setShowJumpToLatest(browsingHistory || (!atLatest && element.scrollHeight > element.clientHeight))
-  }, [browsingHistory])
+    const following = atLatest && !browsingHistory
+    followLatestRef.current = following
+    setShowJumpToLatest(!following && (browsingHistory || element.scrollHeight > element.clientHeight))
+    if (readingConversationId) {
+      if (following) readingPositions.current.delete(readingConversationId)
+      else {
+        const baseline = readingPositions.current.get(readingConversationId)?.messageCount ?? totalMessages
+        const position = captureChatReadingPosition(element, baseline)
+        if (position) readingPositions.current.set(readingConversationId, position)
+      }
+    }
+  }, [browsingHistory, readingConversationId, totalMessages])
 
   const handleChatWheel = useCallback((event: WheelEvent<HTMLDivElement>) => {
     const element = scrollRef.current
@@ -1546,13 +1566,47 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     followLatestRef.current = false
   }, [])
 
-  useEffect(() => {
-    setHistoricalPage(null)
-    followLatestRef.current = true
-    setShowJumpToLatest(false)
+  useLayoutEffect(() => {
+    const previous = readingView.current
+    if (previous?.id === readingConversationId && previous.revision === readingRevision) return
+    if (previous?.revision !== readingRevision) readingPositions.current.clear()
+    readingView.current = { revision: readingRevision, id: readingConversationId }
+    restoreReadingPosition.current = undefined
+    historicalPageScroll.current = null
+    messagePrependRef.current = null
+    setMessageWindow(null)
+    const saved = readingConversationId ? readingPositions.current.get(readingConversationId) : undefined
+    const index = saved && conversation ? conversation.messages.findIndex((item) => item.id === saved.messageId) : -1
+    if (saved && index >= 0 && readingConversationId && notificationTarget?.conversationId !== readingConversationId) {
+      const end = messagePageEnd(totalMessages, index)
+      restoreReadingPosition.current = { ...saved, end: end ?? totalMessages }
+      followLatestRef.current = false
+      setHistoricalPage(end !== null && end < totalMessages ? { conversationId: readingConversationId, end } : null)
+      setShowJumpToLatest(true)
+    } else {
+      if (readingConversationId && index < 0) readingPositions.current.delete(readingConversationId)
+      setHistoricalPage(null)
+      followLatestRef.current = true
+      setShowJumpToLatest(false)
+      const element = scrollRef.current
+      if (element) element.scrollTo({ top: element.scrollHeight, behavior: 'instant' })
+    }
+  }, [conversation, notificationTarget?.conversationId, readingConversationId, readingRevision, totalMessages])
+
+  useLayoutEffect(() => {
+    const position = restoreReadingPosition.current
     const element = scrollRef.current
-    if (element) element.scrollTo({ top: element.scrollHeight, behavior: 'auto' })
-  }, [conversation?.id])
+    if (!position || !element || position.end !== messageEnd) return
+    if (notificationTarget && notificationTarget.conversationId === readingConversationId) {
+      restoreReadingPosition.current = undefined
+      return
+    }
+    const messageElement = document.getElementById('message-' + position.messageId)
+    if (!messageElement || !element.contains(messageElement)) return
+    restoreReadingPosition.current = undefined
+    const offset = messageElement.getBoundingClientRect().top - element.getBoundingClientRect().top
+    element.scrollTo({ top: element.scrollTop + offset - position.offset, behavior: 'instant' })
+  }, [messageStart, messageEnd, notificationTarget, readingConversationId])
 
   useEffect(() => {
     const element = scrollRef.current
@@ -1661,6 +1715,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
 
   const jumpToLatest = useCallback(() => {
     followLatestRef.current = true
+    if (readingConversationId) readingPositions.current.delete(readingConversationId)
     setShowJumpToLatest(false)
     if (browsingHistory) {
       historicalPageScroll.current = 'bottom'
@@ -1668,8 +1723,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setMessageWindow(null)
       return
     }
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' })
-  }, [browsingHistory])
+    if (scrollRef.current) scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'instant' })
+  }, [browsingHistory, readingConversationId])
 
   const execute = useCallback(async (action: () => Promise<unknown>, success?: string) => {
     setError('')
@@ -3128,7 +3183,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           />
         )}
         {(showJumpToLatest || browsingHistory) && totalMessages > 0 && (
-          <Button className="jump-to-latest" icon={<ArrowDownOutlined />} onClick={jumpToLatest}>{ui("回到最新")}</Button>
+          <Button className="jump-to-latest" icon={<ArrowDownOutlined />} onClick={jumpToLatest}>{newReadingMessages > 0 ? ui`回到最新 · ${newReadingMessages} 条新消息` : ui("回到最新")}</Button>
         )}
         </div>
 

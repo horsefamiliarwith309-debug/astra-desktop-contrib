@@ -168,6 +168,32 @@ try {
   await capture('narrow.png', 390, 844)
   await evaluate(`[...document.querySelectorAll(".command-palette-list [role=option]")].find(option => option.textContent.includes("other marker")).click()`)
   await waitFor(() => evaluate('document.getElementById("message-other-0")?.classList.contains("notification-focus")'), 'cross-workspace navigation')
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await call('selectConversation', 'long')
+  const anchor = 'document.getElementById("message-long-5")'
+  const readingOffset = anchor + '?.getBoundingClientRect().top - document.querySelector(".chat-scroll").getBoundingClientRect().top'
+  await waitFor(() => evaluate('Boolean(' + anchor + ')'), 'saved historical page restored')
+  await evaluate('(() => { const scroll = document.querySelector(".chat-scroll"); const target = ' + anchor + '; '
+    + 'scroll.scrollTop += target.getBoundingClientRect().top - scroll.getBoundingClientRect().top + 15; })()')
+  await waitFor(() => evaluate('Math.abs((' + readingOffset + ') + 15) < 3'), 'scroll to the middle of a saved reply')
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  await call('selectConversation', 'in-other')
+  await waitFor(() => evaluate('!document.getElementById("message-long-5")'), 'other conversation visible')
+  const result = await call('sendMessage', '新的背景回复', [], { workspaceId: 'workspace', conversationId: 'long' }, 'queue')
+  assert.equal(result.ok, true, JSON.stringify(result))
+  await waitFor(async () => {
+    const snapshot = await call('getSnapshot')
+    return !snapshot.runningConversationIds.includes('long') && snapshot.conversations.find((item) => item.id === 'long').messageCount >= 169
+  }, 'two new messages while away')
+  await call('selectConversation', 'long')
+  await waitFor(() => evaluate('Math.abs((' + readingOffset + ') + 15) < 3'), 'restored relative offset')
+  await waitFor(() => evaluate('document.querySelector(".jump-to-latest")?.textContent.includes("2 条新消息")'), 'new messages count')
+  await capture('reading-position-1440.png', 1440, 900)
+  await capture('reading-position-390.png', 390, 844)
+  await evaluate('document.querySelector(".jump-to-latest").click()')
+  await waitFor(() => evaluate('!document.querySelector(".jump-to-latest") && document.querySelector(".chat-scroll")?.textContent.includes("新的背景回复")'), 'explicit jump to latest')
+
   console.log('PASS:', evidence)
 } finally {
   await stop()
