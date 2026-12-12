@@ -1103,6 +1103,7 @@ export interface DesktopSnapshot {
     notificationsEnabled?: boolean
     notificationDoNotDisturb?: boolean
     completionSound?: CompletionSound
+    nextMessageSuggestions?: boolean
     moiDeployment?: string
   }
 }
@@ -1114,6 +1115,7 @@ export type DesktopApi = {
   readMessageBookmark(conversationId: string, messageId: string): Promise<string>
   loadComposerDrafts(revision: number): Promise<RecoveredComposerDraft[]>
   saveComposerDraft(revision: number, key: string, patch: ComposerDraftPatch): Promise<void>
+  suggestNextMessage(revision: number, conversationId: string, messageId: string): Promise<string | null>
   getSnapshot(): Promise<DesktopSnapshot>
   refreshSnapshot(): Promise<void>
   requestDocumentsAccess(): Promise<FileAccessSnapshot>

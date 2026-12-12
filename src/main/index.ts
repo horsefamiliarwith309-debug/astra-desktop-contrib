@@ -16,6 +16,7 @@ import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, taskSandbox } 
 import { receiveTaskDelivery, taskCheckoutHead, taskDelivery, taskDeliveryDiff } from './task-delivery'
 import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidance, releaseSettledGuidance, settleGuidance, submitGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
+import { nextMessagePrompt, requestNextMessageSuggestion } from './next-message-suggestion'
 import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
 import { AppCloseGuard } from './app-close-guard'
 import { activeRunRetryPolicy, describeTurnError, isActiveRunError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
@@ -168,6 +169,7 @@ let executable = ''
 let version = ''
 let auth: AuthInfo = { state: 'checking' }
 let authRevision = 0
+let nextMessageCompletions = new WeakMap<Conversation, string>()
 let pendingNativeThreads = 0
 let authRead: Promise<AuthInfo> | undefined
 let authReadError: unknown
@@ -559,6 +561,7 @@ async function publishAuth(next: AuthInfo): Promise<AuthInfo> {
   if (sessionChanged) {
     displayedConversationId = null
     authRevision += 1
+    nextMessageCompletions = new WeakMap()
     models = []
     modelCatalogLoaded = false
     modelError = undefined
@@ -1641,6 +1644,9 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       activeTurns.delete(conversationId)
       reconnectingTurns.delete(conversationId)
       interruptedTurns.delete(conversationId)
+      if (terminalOutcome === 'completed' && !active.scheduledRunId && message?.text.trim()) {
+        nextMessageCompletions.set(conversation, message.id)
+      }
       clearApprovals(conversationId)
       setRunning()
       void broadcast()
@@ -4055,6 +4061,32 @@ function desktopCommands(): DesktopCommands {
       const owner = composerDraftOwner(revision)
       composerDrafts().save(owner, conversationTargetKey(composerDraftTarget(key)), patch)
     },
+    suggestNextMessage: async (revision, conversationId, messageId) => {
+      const conversation = activeConversation()
+      const available = () => Boolean(
+        executable && !pausingForQuit && !authChange && revision === authRevision
+        && displayedConversationId === conversationId && activeConversation() === conversation
+        && store.getCurrent().settings.nextMessageSuggestions !== false
+        && !isConversationBusy(conversationId) && !conversation?.archivedAt
+        && !conversation?.delegatedWorkspace?.releasedAt && !conversation?.snapshotReadError,
+      )
+      if (!conversation || conversation.id !== conversationId || !available()
+        || nextMessageCompletions.get(conversation) !== messageId) return null
+      nextMessageCompletions.delete(conversation)
+      const prompt = nextMessagePrompt(conversation.messages, messageId)
+      const model = conversation.messages.find((item) => item.id === messageId)?.model || conversation.model
+      if (!prompt || !models.some((item) => item.name === model && item.active !== false)) return null
+      try {
+        const observed = await requireRuntimeAuth(revision)
+        if (!available()) return null
+        const result = await requestNextMessageSuggestion(executable, observed.session, model, prompt)
+        if (!result || !available()) return null
+        await requireRuntimeAuth(revision)
+        return available() ? result : null
+      } catch {
+        return null
+      }
+    },
     getSnapshot: () => snapshot(),
     refreshSnapshot: broadcast,
     requestDocumentsAccess,
@@ -4379,6 +4411,7 @@ function desktopCommands(): DesktopCommands {
       if (input.notificationsEnabled !== undefined && typeof input.notificationsEnabled !== 'boolean') throw new Error('通知设置无效。')
       if (input.notificationDoNotDisturb !== undefined && typeof input.notificationDoNotDisturb !== 'boolean') throw new Error('免打扰设置无效。')
       if (input.completionSound !== undefined && !isCompletionSound(input.completionSound)) throw new Error('消息完成提示音设置无效。')
+      if (input.nextMessageSuggestions !== undefined && typeof input.nextMessageSuggestions !== 'boolean') throw new Error(ui('下一条消息建议设置无效。'))
       const selectedModel = models.find((model) => model.name === (input.model || data.settings.model))
       if (input.reasoningEffort && !selectedModel?.reasoningEfforts.includes(input.reasoningEffort)) {
         throw new Error('当前模型未声明这个推理强度，已保持模型默认设置。')

@@ -1,6 +1,6 @@
 import { ui } from '@shared/ui-language'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type TouchEvent, type WheelEvent } from 'react'
-import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Grid, Image, Input, Listy, Modal, Progress, Select, Skeleton, Tabs, Tag, Tooltip, type MenuProps } from 'antd'
+import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Grid, Image, Input, Listy, Modal, Progress, Select, Skeleton, Switch, Tabs, Tag, Tooltip, type MenuProps } from 'antd'
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -108,7 +108,7 @@ import { MessageList } from './MessageList'
 import { MESSAGE_PAGE_SIZE, messagePageEnd, messageWindowStart, nextVisibleMessageCount } from './message-window'
 import { beginPendingConversationSelection, clearAcknowledgedConversationSelection, completePendingConversationSelection, failPendingConversationSelection, type PendingConversationSelection } from './conversation-selection'
 import { createCompletionSoundPlayer } from './completion-sound-player'
-import { observeMessageCompletions, type MessageCompletionState } from './message-completion'
+import { messageCompletionKey, observeMessageCompletions, type MessageCompletionState } from './message-completion'
 import { WorkCenter } from './WorkCenter'
 import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
@@ -946,6 +946,7 @@ type ComposerFocusRequest = {
 
 const EMPTY_COMPOSER: ComposerDraft = { text: '', files: [], references: [] }
 const MENTION_LIST_ID = 'composer-conversation-mentions'
+const NEXT_MESSAGE_SUGGESTION_ID = 'composer-next-message-suggestion'
 
 function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: WorkspaceAppProps) {
   const { message, modal } = AntApp.useApp()
@@ -953,6 +954,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [snapshot, setSnapshot] = useState<DesktopSnapshot | null>(null)
   const [completionSoundPlayer] = useState(() => createCompletionSoundPlayer())
   const messageCompletionRef = useRef<MessageCompletionState | null>(null)
+  const [suggestionCandidate, setSuggestionCandidate] = useState<{ revision: number; conversationId: string; messageId: string } | null>(null)
+  const [nextMessageSuggestion, setNextMessageSuggestion] = useState('')
+  const dismissNextMessageSuggestion = useCallback(() => {
+    setSuggestionCandidate(null)
+    setNextMessageSuggestion('')
+  }, [])
+  const [voiceInputActive, setVoiceInputActive] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({})
   const draftValues = useRef<Record<string, ComposerDraft>>({})
   const draftWrites = useRef<Promise<void>>(Promise.resolve())
@@ -1085,19 +1093,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
   }, [refresh])
 
-  useEffect(() => {
-    if (!snapshot) return
-    const observed = observeMessageCompletions(messageCompletionRef.current, snapshot)
-    messageCompletionRef.current = observed.state
-    if (observed.completedMessageKeys.length === 0) return
-    const sound = normalizeCompletionSound(snapshot.settings.completionSound)
-    if (sound === 'off') return
-    void (async () => {
-      for (let index = 0; index < observed.completedMessageKeys.length; index += 1) {
-        await completionSoundPlayer.play(sound)
-      }
-    })().catch(() => undefined)
-  }, [completionSoundPlayer, snapshot])
+  useEffect(() => window.astraDesktop.onVoiceState(({ status }) => {
+    setVoiceInputActive(status === 'requesting' || status === 'recording' || status === 'transcribing')
+  }), [])
 
   useEffect(() => window.astraDesktop.onCodexImportProgress(setCodexImportProgress), [])
 
@@ -1409,6 +1407,51 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       || template.prompt.toLocaleLowerCase().includes(search)
     ))
   }, [draft])
+
+  const suggestionsEnabled = snapshot?.settings.nextMessageSuggestions !== false
+  const suggestionAuthReady = snapshot?.auth.state === 'signed_in' || snapshot?.auth.state === 'not_configured'
+  const suggestionBlocked = !suggestionsEnabled || !draftsReady || !displayedConversationId || !suggestionAuthReady
+    || Boolean(pendingConversationId || conversationReadOnly || draft || pendingFiles.length || draftReferences.length
+      || draftWarnings[composerKey]?.length || attachmentReads.current || mentionComposing || mention || slashOptions.length
+      || voiceInputActive || (voicePreview.key === composerKey && voicePreview.text) || voicePermissionOpen
+      || referenceOpen || taskTemplateTarget === composerKey || browsingHistory || checkpointBusy || pendingQueue.length)
+  const latestReply = useMemo(() => [...(conversation?.messages || [])].reverse().find((item) => item.role === 'assistant'), [conversation?.messages])
+  const candidateMatches = Boolean(suggestionCandidate && suggestionCandidate.revision === snapshot?.authRevision
+    && suggestionCandidate.conversationId === displayedConversationId && suggestionCandidate.messageId === latestReply?.id)
+  const canShowSuggestion = candidateMatches && !suggestionBlocked && !running && !sending
+  const visibleSuggestion = canShowSuggestion ? nextMessageSuggestion : ''
+
+  useEffect(() => {
+    if (!snapshot) return
+    const observed = observeMessageCompletions(messageCompletionRef.current, snapshot)
+    messageCompletionRef.current = observed.state
+    if (!observed.completedMessageKeys.length) return
+    if (!suggestionBlocked && conversation && displayedConversationId === conversation.id) {
+      if (latestReply?.text.trim() && observed.completedMessageKeys.includes(messageCompletionKey(conversation.id, latestReply.id))) {
+        setNextMessageSuggestion('')
+        setSuggestionCandidate({ revision: snapshot.authRevision, conversationId: conversation.id, messageId: latestReply.id })
+      }
+    }
+    const sound = normalizeCompletionSound(snapshot.settings.completionSound)
+    if (sound === 'off') return
+    void (async () => {
+      for (const _key of observed.completedMessageKeys) await completionSoundPlayer.play(sound)
+    })().catch(() => undefined)
+  }, [completionSoundPlayer, conversation, displayedConversationId, latestReply, snapshot, suggestionBlocked])
+
+  useEffect(() => {
+    if ((!candidateMatches || suggestionBlocked) && suggestionCandidate) dismissNextMessageSuggestion()
+  }, [candidateMatches, dismissNextMessageSuggestion, suggestionBlocked, suggestionCandidate])
+
+  useEffect(() => {
+    if (!canShowSuggestion || !suggestionCandidate) return
+    const { revision, conversationId, messageId } = suggestionCandidate
+    let active = true
+    void window.astraDesktop.suggestNextMessage(revision, conversationId, messageId).then((text) => {
+      if (active && revision === accountRevisionRef.current) setNextMessageSuggestion(text || '')
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [canShowSuggestion, suggestionCandidate])
 
   useEffect(() => {
     setSlashIndex((current) => Math.max(0, Math.min(slashOptions.length - 1, current)))
@@ -2315,6 +2358,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
 
   async function addFiles(files: File[]) {
     if (files.length === 0 || updateHandoff.current) return
+    dismissNextMessageSuggestion()
     const available = MAX_FILE_ATTACHMENTS - pendingFiles.length
     if (available <= 0) {
       message.warning(ui("每条消息最多添加 4 个文件。"))
@@ -3110,88 +3154,108 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             {voicePreview.key === composerKey && voicePreview.text && (
               <div className="composer-voice-preview" aria-label={ui("语音识别预览")}>{voicePreview.text}</div>
             )}
-            <Input.TextArea
-              ref={inputRef}
-              value={draft}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || mentionComposing || event.keyCode === 229) return
-                if (mention) {
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    setMentionCaret((current) => current ? { ...current, dismissed: true } : current)
-                    return
+            <div className="composer-editor">
+              <Input.TextArea
+                ref={inputRef}
+                value={draft}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || mentionComposing || event.keyCode === 229) return
+                  if (mention) {
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      setMentionCaret((current) => current ? { ...current, dismissed: true } : current)
+                      return
+                    }
+                    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && mentionOptions.length) {
+                      event.preventDefault()
+                      const offset = event.key === 'ArrowDown' ? 1 : -1
+                      const next = (activeMentionIndex + offset + mentionOptions.length) % mentionOptions.length
+                      setMentionIndex(next)
+                      document.getElementById(`${MENTION_LIST_ID}-${next}`)?.scrollIntoView({ block: 'nearest' })
+                      return
+                    }
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault()
+                      const choice = mentionOptions[activeMentionIndex]
+                      if (choice) chooseMention(choice)
+                      return
+                    }
                   }
-                  if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && mentionOptions.length) {
+                  if (slashOptions.length > 0) {
+                    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                      event.preventDefault()
+                      const offset = event.key === 'ArrowDown' ? 1 : -1
+                      setSlashIndex((current) => (current + offset + slashOptions.length) % slashOptions.length)
+                      return
+                    }
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault()
+                      applyPromptTemplate(slashOptions[slashIndex] || slashOptions[0])
+                      return
+                    }
+                    if (event.key === 'Escape') {
+                      event.preventDefault()
+                      setDraft('')
+                      return
+                    }
+                  }
+                  if (visibleSuggestion && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+                    && (event.key === 'Tab' || event.key === 'Escape')) {
                     event.preventDefault()
-                    const offset = event.key === 'ArrowDown' ? 1 : -1
-                    const next = (activeMentionIndex + offset + mentionOptions.length) % mentionOptions.length
-                    setMentionIndex(next)
-                    document.getElementById(`${MENTION_LIST_ID}-${next}`)?.scrollIntoView({ block: 'nearest' })
+                    dismissNextMessageSuggestion()
+                    if (event.key === 'Tab') setDraft(visibleSuggestion)
                     return
                   }
                   if (event.key === 'Enter' && !event.shiftKey) {
                     event.preventDefault()
-                    const choice = mentionOptions[activeMentionIndex]
-                    if (choice) chooseMention(choice)
-                    return
+                    void submit()
                   }
-                }
-                if (slashOptions.length > 0) {
-                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                }}
+                onChange={(event) => {
+                  dismissNextMessageSuggestion()
+                  setDraft(event.target.value)
+                  readMentionCaret(event.target, true)
+                }}
+                onSelect={(event) => readMentionCaret(event.currentTarget)}
+                onBlur={() => setMentionCaret(null)}
+                onCompositionStart={() => {
+                  dismissNextMessageSuggestion()
+                  setMentionComposing(true)
+                }}
+                onCompositionEnd={(event) => {
+                  setMentionComposing(false)
+                  readMentionCaret(event.currentTarget, true)
+                }}
+                aria-controls={mention ? MENTION_LIST_ID : undefined}
+                aria-activedescendant={mention && mentionOptions.length ? `${MENTION_LIST_ID}-${activeMentionIndex}` : undefined}
+                onPaste={(event) => {
+                  const files = Array.from(event.clipboardData.files)
+                  if (files.some((file) => file.type.startsWith('image/'))) {
                     event.preventDefault()
-                    const offset = event.key === 'ArrowDown' ? 1 : -1
-                    setSlashIndex((current) => (current + offset + slashOptions.length) % slashOptions.length)
-                    return
+                    void addFiles(files)
                   }
-                  if (event.key === 'Enter' && !event.shiftKey) {
+                }}
+                onDrop={(event) => {
+                  const files = Array.from(event.dataTransfer.files)
+                  if (files.length > 0) {
                     event.preventDefault()
-                    applyPromptTemplate(slashOptions[slashIndex] || slashOptions[0])
-                    return
+                    void addFiles(files)
                   }
-                  if (event.key === 'Escape') {
-                    event.preventDefault()
-                    setDraft('')
-                    return
-                  }
-                }
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault()
-                  void submit()
-                }
-              }}
-              onChange={(event) => {
-                setDraft(event.target.value)
-                readMentionCaret(event.target, true)
-              }}
-              onSelect={(event) => readMentionCaret(event.currentTarget)}
-              onBlur={() => setMentionCaret(null)}
-              onCompositionStart={() => setMentionComposing(true)}
-              onCompositionEnd={(event) => {
-                setMentionComposing(false)
-                readMentionCaret(event.currentTarget, true)
-              }}
-              aria-controls={mention ? MENTION_LIST_ID : undefined}
-              aria-activedescendant={mention && mentionOptions.length ? `${MENTION_LIST_ID}-${activeMentionIndex}` : undefined}
-              onPaste={(event) => {
-                const files = Array.from(event.clipboardData.files)
-                if (files.some((file) => file.type.startsWith('image/'))) {
-                  event.preventDefault()
-                  void addFiles(files)
-                }
-              }}
-              onDrop={(event) => {
-                const files = Array.from(event.dataTransfer.files)
-                if (files.length > 0) {
-                  event.preventDefault()
-                  void addFiles(files)
-                }
-              }}
-              disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId)}
-              placeholder={conversationReadOnly ? ui("此会话仅可查看") : running ? ui("输入补充或写明新的执行方向…") : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? ui("发送消息将新建 Astra 会话…") : ui`给 ${activeWorkspace?.name || 'Astra'} 发送消息，输入 @ 引用对话…`}
-              autoSize={{ minRows: 2, maxRows: 7 }}
-              aria-label={ui("消息输入")}
-              className="composer-input"
-            />
+                }}
+                disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId)}
+                placeholder={visibleSuggestion ? undefined : conversationReadOnly ? ui("此会话仅可查看") : running ? ui("输入补充或写明新的执行方向…") : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? ui("发送消息将新建 Astra 会话…") : ui`给 ${activeWorkspace?.name || 'Astra'} 发送消息，输入 @ 引用对话…`}
+                autoSize={{ minRows: 2, maxRows: 7 }}
+                aria-label={ui("消息输入")}
+                aria-describedby={visibleSuggestion ? NEXT_MESSAGE_SUGGESTION_ID : undefined}
+                className="composer-input"
+              />
+              {visibleSuggestion && (
+                <div id={NEXT_MESSAGE_SUGGESTION_ID} className="composer-next-message-suggestion" role="status"
+                  aria-label={ui`建议消息：${visibleSuggestion}。按 Tab 插入，按 Esc 忽略。`}>
+                  <span>{visibleSuggestion}</span><kbd>Tab</kbd>
+                </div>
+              )}
+            </div>
             {mention && (
               <div className="slash-menu composer-reference-menu" onMouseDown={(event) => event.preventDefault()}>
                 <div id={MENTION_LIST_ID} role="listbox" aria-label={ui("添加消息内容")}>
@@ -3762,6 +3826,15 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 value={normalizeCompletionSound(snapshot.settings.completionSound)}
                 onChange={(completionSound) => void execute(() => window.astraDesktop.updateSettings({ completionSound }))}
               />
+            </section>
+            <section className="settings-section">
+              <h3>{ui("下一条消息建议")}</h3>
+              <Switch aria-label={ui("下一条消息建议")} checked={suggestionsEnabled}
+                onChange={(nextMessageSuggestions) => {
+                  if (!nextMessageSuggestions) dismissNextMessageSuggestion()
+                  void execute(() => window.astraDesktop.updateSettings({ nextMessageSuggestions }))
+                }} />
+              <p className="settings-help">{ui("回复完成后，用当前模型根据本会话最近的消息生成建议。按 Tab 插入草稿。")}</p>
             </section>
             <section className="settings-section">
               <h3>{ui("通知")}</h3>

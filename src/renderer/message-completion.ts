@@ -7,7 +7,7 @@ export interface MessageCompletionState {
   runningConversationIds: ReadonlySet<string>
 }
 
-function messageKey(conversationId: string, messageId: string): string {
+export function messageCompletionKey(conversationId: string, messageId: string): string {
   return JSON.stringify([conversationId, messageId])
 }
 
@@ -17,7 +17,7 @@ function initialState(snapshot: DesktopSnapshot): MessageCompletionState {
   for (const conversation of snapshot.conversations) {
     for (const message of conversation.messages) {
       if (message.role !== 'assistant') continue
-      const key = messageKey(conversation.id, message.id)
+      const key = messageCompletionKey(conversation.id, message.id)
       statuses.set(key, message.status)
       if (message.status === 'completed') completed.add(key)
     }
@@ -44,7 +44,7 @@ export function observeMessageCompletions(
   for (const conversation of snapshot.conversations) {
     for (const message of conversation.messages) {
       if (message.role !== 'assistant') continue
-      const key = messageKey(conversation.id, message.id)
+      const key = messageCompletionKey(conversation.id, message.id)
       const previousStatus = previous.statuses.get(key)
       if (
         message.status === 'completed'
