@@ -105,6 +105,7 @@ import { NotificationButton, NotificationSettings } from './NotificationCenter'
 import { CompletionSoundSettings } from './CompletionSoundSettings'
 import { MessageNavigation } from './MessageNavigation'
 import { MessageList } from './MessageList'
+import { formatReplyQuote, replyQuoteSources } from './reply-quote'
 import { MESSAGE_PAGE_SIZE, messagePageEnd, messageWindowStart, nextVisibleMessageCount } from './message-window'
 import { beginPendingConversationSelection, clearAcknowledgedConversationSelection, completePendingConversationSelection, failPendingConversationSelection, type PendingConversationSelection } from './conversation-selection'
 import { createCompletionSoundPlayer } from './completion-sound-player'
@@ -1281,6 +1282,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setDraft((current) => [current, text].filter(Boolean).join('\n\n'))
     requestAnimationFrame(() => inputRef.current?.focus())
   }, [setDraft])
+  const addReplyQuote = useCallback((messageId: string, text: string) => {
+    if (!draftsReady || draftRevision !== accountRevisionRef.current || pendingConversationId || conversationReadOnly || updateHandoff.current) return false
+    const quote = formatReplyQuote(messageId, text)
+    setDraft((current) => [current, quote].filter(Boolean).join('\n\n') + '\n\n')
+    requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }))
+    return true
+  }, [conversationReadOnly, draftRevision, draftsReady, pendingConversationId, setDraft])
+  const draftQuoteSources = useMemo(() => replyQuoteSources(draft), [draft])
   const setPendingFiles = useCallback((value: FileAttachmentInput[] | ((current: FileAttachmentInput[]) => FileAttachmentInput[])) => {
     updateDraft((current) => ({ ...current, files: typeof value === 'function' ? value(current.files) : value }))
   }, [updateDraft])
@@ -1557,6 +1566,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     if (!conversation) return
     setNotificationTarget({ conversationId: conversation.id, messageId })
   }, [conversation])
+
+  const revealReplyQuote = useCallback((messageId: string) => {
+    if (conversation) setNotificationTarget({ conversationId: conversation.id, messageId, searchHit: true })
+  }, [conversation?.id])
 
   const revealOriginalDiff = useCallback((messageId: string) => {
     if (conversation?.messages.some((item) => item.id === messageId && item.changes)) {
@@ -2969,6 +2982,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 bookmarkedIds={bookmarkedIds}
                 onBookmarkMessage={bookmarkMessage}
                 onDiffCommentDraft={conversationReadOnly ? undefined : addDiffCommentDraft}
+                onQuoteReply={conversationReadOnly || !draftsReady ? undefined : addReplyQuote}
+                onRevealQuote={revealReplyQuote}
                 onRevealDiff={revealOriginalDiff}
                 onBranchMessage={branchFromMessage}
                 canRetry={!running && !messageActionBusy}
@@ -3090,6 +3105,15 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     </figure>
                   )
                 })}
+              </div>
+            )}
+            {draftQuoteSources.length > 0 && (
+              <div className="composer-reference-tags" aria-label={ui("引用原文")}>
+                {draftQuoteSources.map((id, index) => (
+                  <Button type="link" size="small" key={id} onClick={() => revealReplyQuote(id)}>
+                    {ui("回到引用原文")}{draftQuoteSources.length > 1 ? ' ' + (index + 1) : ''}
+                  </Button>
+                ))}
               </div>
             )}
             {draftReferences.length > 0 && (

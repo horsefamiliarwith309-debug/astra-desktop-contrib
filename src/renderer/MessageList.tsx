@@ -64,6 +64,8 @@ export const MessageList = memo(function MessageList({
   onEditMessage,
   onRegenerateMessage,
   onDiffCommentDraft,
+  onQuoteReply,
+  onRevealQuote,
   onRevealDiff,
   onBranchMessage,
   onBookmarkMessage,
@@ -91,6 +93,8 @@ export const MessageList = memo(function MessageList({
   bookmarkedIds?: ReadonlySet<string>
   onBookmarkMessage?: (messageId: string, saved: boolean) => void
   onDiffCommentDraft?: (text: string) => void
+  onQuoteReply?: (messageId: string, text: string) => boolean
+  onRevealQuote?: (messageId: string) => void
   onRevealDiff?: (id: string) => void
   onRegenerateMessage: (message: ChatMessage) => void
   onBranchMessage: (message: ChatMessage) => void
@@ -148,6 +152,8 @@ export const MessageList = memo(function MessageList({
             onBookmarkMessage={onBookmarkMessage}
             bookmarked={bookmarkedIds?.has(item.id)}
             onDiffCommentDraft={onDiffCommentDraft}
+            onQuoteReply={onQuoteReply}
+            onRevealQuote={onRevealQuote}
             onRevealDiff={onRevealDiff}
             onBranchMessage={onBranchMessage}
             canRetry={canRetry}

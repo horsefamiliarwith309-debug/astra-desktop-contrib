@@ -30,6 +30,8 @@ import {
 import { AstraMark } from './AstraMark'
 import { ChangeSummaryCard } from './ChangeSummaryCard'
 import { MarkdownContent } from './MarkdownContent'
+import { ReplyQuote } from './ReplyQuote'
+import { replyQuoteSources } from './reply-quote'
 import { TaskCheckpointCard } from './TaskCheckpointCard'
 import type { ChatMessage, Conversation, RunStep, SubagentStatus, TaskCheckpoint } from '@shared/types'
 import { formatFileSize } from '@shared/files'
@@ -451,6 +453,8 @@ export const MessageView = memo(function MessageView({
   onEditMessage,
   onRegenerateMessage,
   onDiffCommentDraft,
+  onQuoteReply,
+  onRevealQuote,
   onRevealDiff,
   onBranchMessage,
   onBookmarkMessage,
@@ -472,6 +476,8 @@ export const MessageView = memo(function MessageView({
   bookmarked?: boolean
   onBookmarkMessage?: (messageId: string, saved: boolean) => void
   onDiffCommentDraft?: (text: string) => void
+  onQuoteReply?: (messageId: string, text: string) => boolean
+  onRevealQuote?: (messageId: string) => void
   onRevealDiff?: (id: string) => void
   onRegenerateMessage?: (message: ChatMessage) => void
   onBranchMessage?: (message: ChatMessage) => void
@@ -511,6 +517,9 @@ export const MessageView = memo(function MessageView({
             </div>
           )}
           {message.text && <div className="user-bubble">{message.text}</div>}
+          {onRevealQuote && replyQuoteSources(message.text).map((id) => (
+            <Button type="link" size="small" key={id} onClick={() => onRevealQuote(id)}>{ui("回到引用原文")}</Button>
+          ))}
           {onRevealDiff && [...new Set(Array.from(message.text.matchAll(/^\[Diff ref: ([\w-]+)\]$/gm), ([, id]) => id))].map((id) => (
             <Button type="link" key={id} onClick={() => onRevealDiff(id)}>{ui("回到原始 Diff")}</Button>
           ))}
@@ -548,7 +557,9 @@ export const MessageView = memo(function MessageView({
           />
         )}
         {message.text ? (
-          <MarkdownContent content={message.text} onOpenLink={handleOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
+          <ReplyQuote onQuote={message.status !== 'streaming' && onQuoteReply ? (text) => onQuoteReply(message.id, text) : undefined}>
+            <MarkdownContent content={message.text} onOpenLink={handleOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
+          </ReplyQuote>
         ) : message.status === 'streaming' ? (
           <div className="thinking-indicator" role="status" aria-live="polite" aria-label={ui("Astra 正在思考")}>
             <span /><span /><span /><em>{ui("正在思考")}</em>
