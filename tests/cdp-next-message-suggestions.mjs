@@ -271,6 +271,39 @@ try {
     await settle()
     assert.equal((await count()).length, beforeBlocked + 3)
     assert.equal(await preview(), undefined)
+
+    assert.equal(await evaluate('document.querySelector(".composer-send").getAttribute("aria-keyshortcuts")'), 'Enter')
+    await evaluate('document.querySelector(\'button[aria-label="设置"]\').click()')
+    const shortcut = 'document.querySelector(\'[role="combobox"][aria-label="发送快捷键"]\')'
+    await waitFor(() => evaluate('Boolean(' + shortcut + ')'), 'send shortcut settings')
+    await evaluate(shortcut + '.focus()')
+    await key('ArrowDown', 40)
+    await waitFor(() => evaluate('[...document.querySelectorAll(".ant-select-item-option")].some((item) => item.textContent.includes("⌘Enter"))'), 'both send shortcuts')
+    await evaluate('[...document.querySelectorAll(".ant-select-item-option")].find((item) => item.textContent.includes("⌘Enter")).click()')
+    await waitFor(async () => (await call('getSnapshot')).settings.sendShortcut === 'command-enter', 'shortcut selected')
+    await capture('shortcut-setting.png', 1440, 900)
+    await stop()
+    await launch()
+    await waitFor(() => evaluate('document.querySelector(".composer-send")?.getAttribute("aria-keyshortcuts") === "Meta+Enter"'), 'restart restored shortcut')
+    await focus()
+    await send('Input.insertText', { text: '第一行' })
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+    await send('Input.insertText', { text: '第二行' })
+    assert.equal(await editor(), '第一行\n第二行')
+    await send('Input.imeSetComposition', { text: 'zhong', selectionStart: 5, selectionEnd: 5 })
+    await evaluate(input + '.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, isComposing: true, bubbles: true, cancelable: true }))')
+    await send('Input.insertText', { text: '中文' })
+    assert.equal(await editor(), '第一行\n第二行中文')
+    await capture('shortcut-draft-390.png', 390, 844)
+    await key('Enter', 13, 4)
+    await waitFor(async () => {
+      const snapshot = await call('getSnapshot')
+      const chat = snapshot.conversations.find((item) => item.id === second.id)
+      return chat?.messages.filter((item) => item.role === 'user' && item.text === '第一行\n第二行中文').length === 1
+    }, 'Command+Enter sends the multiline draft once')
+    await waitFor(async () => !(await call('getSnapshot')).runningConversationIds.includes(second.id), 'shortcut turn completed')
+
   }
   console.log(realCli
     ? 'PASS: real Kimi K3.1 Pro suggestions and draft insertion at 1440px and 390px'

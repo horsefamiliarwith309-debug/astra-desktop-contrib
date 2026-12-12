@@ -65,7 +65,7 @@ import esES from 'antd/locale/es_ES'
 import { getUiLanguage, productText, setUiLanguage, uiLanguageOptions, type UiLanguage } from '@shared/ui-language'
 import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS } from '@shared/constants'
 import { classifyFile, FILE_ACCEPT, formatFileSize, maxBytesForFile } from '@shared/files'
-import type { AuthInfo, AutomationState, ChatMessage, ComposerDraft, ComposerDraftPatch, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, InterjectionReceipt, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
+import type { AuthInfo, AutomationState, ChatMessage, ComposerDraft, ComposerDraftPatch, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, InterjectionReceipt, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, SendShortcut, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
 import { conversationTargetKey, VISIBLE_PERMISSION_MODES } from '@shared/types'
 import { conversationModel, DEFAULT_ASTRA_MODEL, defaultSubagentModel } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance, resolveThemeMode, type AppearancePreferences, type ResolvedThemeMode } from '@shared/appearance'
@@ -1421,6 +1421,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     ))
   }, [draft])
 
+  const sendShortcut = snapshot?.settings.sendShortcut === 'command-enter' ? 'command-enter' : 'enter'
+  const commandEnterSends = sendShortcut === 'command-enter'
   const suggestionsEnabled = snapshot?.settings.nextMessageSuggestions !== false
   const suggestionAuthReady = snapshot?.auth.state === 'signed_in' || snapshot?.auth.state === 'not_configured'
   const suggestionBlocked = !suggestionsEnabled || !draftsReady || !displayedConversationId || !suggestionAuthReady
@@ -3104,7 +3106,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                   <ThunderboltOutlined /><span><strong>{ui("制定计划")}</strong><small>{ui("拆分任务和验证步骤")}</small></span>
                 </button>
               </div>
-              <div className="welcome-hint"><KeyOutlined />{" " + ui("Enter 发送 · Shift + Enter 换行 · 支持粘贴图片与拖拽文件 · ⌘N 新建会话")}</div>
+              <div className="welcome-hint"><KeyOutlined />{" " + (commandEnterSends ? ui("⌘Enter 发送 · Enter 换行 · 支持粘贴图片与拖拽文件 · ⌘N 新建会话") : ui("Enter 发送 · Shift + Enter 换行 · 支持粘贴图片与拖拽文件 · ⌘N 新建会话"))}</div>
             </div>
             {activeWorkspace && <WorkspaceBriefingPanel key={`${snapshot.authRevision}:${activeWorkspace.id}`} workspaceId={activeWorkspace.id} compact />}
             </div>
@@ -3217,6 +3219,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 value={draft}
                 onKeyDown={(event) => {
                   if (event.nativeEvent.isComposing || mentionComposing || event.keyCode === 229) return
+                  const plainEnter = event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
                   if (mention) {
                     if (event.key === 'Escape') {
                       event.preventDefault()
@@ -3231,7 +3234,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                       document.getElementById(`${MENTION_LIST_ID}-${next}`)?.scrollIntoView({ block: 'nearest' })
                       return
                     }
-                    if (event.key === 'Enter' && !event.shiftKey) {
+                    if (plainEnter) {
                       event.preventDefault()
                       const choice = mentionOptions[activeMentionIndex]
                       if (choice) chooseMention(choice)
@@ -3245,7 +3248,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                       setSlashIndex((current) => (current + offset + slashOptions.length) % slashOptions.length)
                       return
                     }
-                    if (event.key === 'Enter' && !event.shiftKey) {
+                    if (plainEnter) {
                       event.preventDefault()
                       applyPromptTemplate(slashOptions[slashIndex] || slashOptions[0])
                       return
@@ -3263,9 +3266,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     if (event.key === 'Tab') setDraft(visibleSuggestion)
                     return
                   }
-                  if (event.key === 'Enter' && !event.shiftKey) {
+                  const sendKey = commandEnterSends
+                    ? event.key === 'Enter' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+                    : plainEnter
+                  if (sendKey) {
                     event.preventDefault()
-                    void submit()
+                    if (!event.repeat) void submit()
                   }
                 }}
                 onChange={(event) => {
@@ -3469,7 +3475,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     ? ui("文字补充和提问会进入当前任务")
                     : ui("补充消息将排队，明确指令可停止或改向")
                   : ui("发送消息")}>
-                  <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId) || checkpointBusy || !hasComposerInput} onClick={() => void submit()} aria-label={ui("发送消息")} className={running ? 'composer-send is-interjection' : 'composer-send'} />
+                  <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId) || checkpointBusy || !hasComposerInput} onClick={() => void submit()} aria-label={ui("发送消息")} aria-keyshortcuts={commandEnterSends ? "Meta+Enter" : "Enter"} title={commandEnterSends ? ui("⌘Enter 发送") : ui("Enter 发送")} className={running ? 'composer-send is-interjection' : 'composer-send'} />
                 </Tooltip>
               </div>
             </div>
@@ -3885,6 +3891,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 value={normalizeAppearance(snapshot.settings)}
                 resolvedMode={resolvedMode}
                 onChange={(patch) => void execute(() => window.astraDesktop.updateSettings(patch))}
+              />
+            </section>
+            <section className="settings-section">
+              <h3>{ui("发送快捷键")}</h3>
+              <Select<SendShortcut> aria-label={ui("发送快捷键")}
+                value={sendShortcut}
+                options={[
+                  { value: 'enter', label: ui("Enter 发送，Shift+Enter 换行") },
+                  { value: 'command-enter', label: ui("⌘Enter 发送，Enter 换行") },
+                ]}
+                onChange={(sendShortcut) => void execute(() => window.astraDesktop.updateSettings({ sendShortcut }))}
               />
             </section>
             <section className="settings-section">

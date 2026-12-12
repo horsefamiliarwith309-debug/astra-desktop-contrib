@@ -19,6 +19,8 @@ export type PermissionMode = (typeof PERMISSION_MODES)[number]
 export const VISIBLE_PERMISSION_MODES = ['prompt', 'auto', 'bypass'] as const
 export type ConversationTarget = { workspaceId: string; conversationId: string | null }
 
+export type SendShortcut = 'enter' | 'command-enter'
+
 export type SendMessageMode = 'steer' | 'queue' | 'redirect' | 'replace'
 
 export type InterjectionReceipt =
@@ -1119,6 +1121,7 @@ export interface DesktopSnapshot {
     notificationDoNotDisturb?: boolean
     completionSound?: CompletionSound
     nextMessageSuggestions?: boolean
+    sendShortcut?: SendShortcut
     moiDeployment?: string
   }
 }

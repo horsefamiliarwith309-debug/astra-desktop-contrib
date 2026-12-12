@@ -4431,6 +4431,9 @@ function desktopCommands(): DesktopCommands {
       if (input.notificationDoNotDisturb !== undefined && typeof input.notificationDoNotDisturb !== 'boolean') throw new Error('免打扰设置无效。')
       if (input.completionSound !== undefined && !isCompletionSound(input.completionSound)) throw new Error('消息完成提示音设置无效。')
       if (input.nextMessageSuggestions !== undefined && typeof input.nextMessageSuggestions !== 'boolean') throw new Error(ui('下一条消息建议设置无效。'))
+      if (input.sendShortcut !== undefined && input.sendShortcut !== 'enter' && input.sendShortcut !== 'command-enter') {
+        throw new Error(ui("发送快捷键设置无效。"))
+      }
       const selectedModel = models.find((model) => model.name === (input.model || data.settings.model))
       if (input.reasoningEffort && !selectedModel?.reasoningEfforts.includes(input.reasoningEffort)) {
         throw new Error('当前模型未声明这个推理强度，已保持模型默认设置。')
