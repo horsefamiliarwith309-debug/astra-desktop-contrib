@@ -2066,5 +2066,21 @@
   "交接记录": "Registro de traspasos",
   "同批智能体": "Este grupo",
   "接收端已收到": "Recibido por el destinatario",
-  "已入队，未确认接收": "En cola, recepción sin confirmar"
+  "已入队，未确认接收": "En cola, recepción sin confirmar",
+  "接收子任务改动": "Recibir cambios de la subtarea",
+  "审阅可接收提交": "Revisar commits disponibles",
+  "已接收 {0} 个提交。": "Se recibieron {0} commits.",
+  "预检发现冲突，目标工作区未改动。": "La vista previa detectó conflictos. El espacio de destino se conserva.",
+  "来源分支": "Rama de origen",
+  "目标分支": "Rama de destino",
+  "目标目录": "Directorio de destino",
+  "目标工作区有未提交改动或正在执行 Git 操作。": "El espacio de destino tiene cambios sin confirmar o una operación Git en curso.",
+  "已接收": "Recibido",
+  "合并提交不可单独接收": "No se puede recibir un commit de fusión por separado",
+  "查看 Diff": "Ver diff",
+  "将 {0} 个提交接收到 {1}？": "¿Recibir {0} commits en {1}?",
+  "确认接收": "Confirmar recepción",
+  "接收所选提交": "Recibir commits seleccionados",
+  "只有可写 Git 子任务可以交付提交。": "Los commits están disponibles para subtareas Git con escritura.",
+  "此任务没有可接收的提交。请在子任务分支提交需要交付的改动后刷新。": "No hay commits disponibles. Confirma los cambios en la rama de la subtarea y actualiza."
 }

@@ -1535,3 +1535,11 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .subagent-handoff-details li { display: grid; gap: 4px; padding-block: 4px; }
 .subagent-handoff-details li span { color: var(--color-muted); font-size: 12px; }
 .subagent-handoff-details li p { margin: 0; }
+
+.task-delivery { display: grid; gap: 8px; min-width: 0; }
+.task-delivery > button { justify-self: start; }
+.task-delivery-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; overflow-wrap: anywhere; }
+.task-delivery-details dd { margin: 0; }
+.task-delivery-commits { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.task-delivery-commits li { min-width: 0; overflow-wrap: anywhere; border-bottom: 1px solid var(--color-border); padding-block: 4px; }
+.task-delivery-commits small { display: block; color: var(--color-muted); }

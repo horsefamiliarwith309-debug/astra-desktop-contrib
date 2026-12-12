@@ -13,6 +13,7 @@ import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
 import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, taskSandbox } from './task-workspace'
+import { receiveTaskDelivery, taskCheckoutHead, taskDelivery, taskDeliveryDiff } from './task-delivery'
 import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidance, releaseSettledGuidance, settleGuidance, submitGuidance, updateGuidance } from './interjection'
 import { fallbackConversationTitle, requestConversationTitle } from './conversation-title'
 import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoint-policy'
@@ -2229,6 +2230,9 @@ async function finishCollaborationTask(
   const task = data.collaborationTasks.find((item) => item.id === taskId)
   if (!task || ['completed', 'failed', 'interrupted'].includes(task.status)) return
   const now = new Date().toISOString()
+  if (status === 'completed' && task.deliveryBase) {
+    task.deliveryHead = await taskCheckoutHead(task.executionWorkspace)
+  }
   task.status = status
   task.updatedAt = now
   task.result = result?.slice(0, 4_000)
@@ -2481,6 +2485,27 @@ async function retryCollaborationTask(taskId: string): Promise<CollaborationTask
   if (!task) throw new Error('协作任务不存在。')
   if (!['failed', 'interrupted'].includes(task.status)) throw new Error('只有失败或已停止的任务可以重试。')
   return dispatchConversationInstruction(task.originConversationId, task.targetConversationId, task.instruction, undefined, task.id)
+}
+
+const receivingTaskWorkspaces = new Set<string>()
+
+function deliveryContext(taskId: string) {
+  const data = store.getCurrent()
+  const task = data.collaborationTasks.find((item) => item.id === taskId && item.status === 'completed')
+  const origin = task && data.conversations.find((item) => item.id === task.originConversationId && visibleConversation(item))
+  const child = task && data.conversations.find((item) => item.id === task.targetConversationId && visibleConversation(item))
+  const workspace = child?.delegatedWorkspace
+  if (!task || !origin || !child || !workspace || child.delegatedByConversationId !== origin.id) {
+    throw new Error('找不到此任务与原工作区的关联。')
+  }
+  const exclusive = data.collaborationTasks.filter((item) => item.targetConversationId === child.id).length === 1
+    && child.messages.filter((item) => item.role === 'user').every((item) => item.collaborationTaskId === task.id)
+  return {
+    workspace, sourceId: child.id, targetPath: workspaceForConversation(origin).path,
+    from: task.deliveryBase, through: exclusive ? undefined : task.deliveryHead,
+    allowLegacy: exclusive,
+    origin, child,
+  }
 }
 
 async function releaseCollaborationWorkspace(taskId: string): Promise<void> {
@@ -2820,6 +2845,10 @@ async function startTurn(
     const workspace = workspaceForConversation(conversation)
     changeBaseline = await captureWorkspaceTree(workspace.path).catch(() => null)
     if (changeBaseline) startingTurnBaselines.set(conversationId, changeBaseline)
+    if (collaborationTask && conversation.delegatedWorkspace?.mode === 'worktree') {
+      collaborationTask.deliveryBase = await taskCheckoutHead(conversation.delegatedWorkspace)
+      if (collaborationTask.deliveryBase) await store.save()
+    }
     const instructions = workspace.instructionsEnabled === false ? null : await readWorkspaceInstructions(workspace)
     const turnInstructions = [
       instructions?.content,
@@ -4431,6 +4460,34 @@ function desktopCommands(): DesktopCommands {
     },
     cancelCollaborationTask,
     retryCollaborationTask,
+    getTaskDelivery: async (taskId) => {
+      await conversationPersistence.hydrate()
+      return taskDelivery(deliveryContext(taskId))
+    },
+    readTaskDeliveryDiff: async (taskId, id) => {
+      await conversationPersistence.hydrate()
+      return taskDeliveryDiff(deliveryContext(taskId), id)
+    },
+    receiveTaskDelivery: async (taskId, request) => {
+      await conversationPersistence.hydrate()
+      const context = deliveryContext(taskId)
+      const revision = authRevision
+      const workspaceId = context.origin.workspaceId
+      const check = () => {
+        if (revision !== authRevision || authChange) throw new Error('当前会话已变更，请重新打开任务。')
+        const current = deliveryContext(taskId)
+        if (current.targetPath !== context.targetPath || current.child !== context.child || current.origin !== context.origin
+          || isConversationBusy(context.child.id) || store.getCurrent().conversations.some((item) =>
+            item.workspaceId === workspaceId && !item.delegatedWorkspace && isConversationBusy(item.id))) {
+          throw new Error('请先结束目标工作区或子任务正在运行的操作。')
+        }
+      }
+      if (receivingTaskWorkspaces.has(workspaceId)) throw new Error('目标工作区正在接收改动。')
+      check()
+      receivingTaskWorkspaces.add(workspaceId)
+      try { return await receiveTaskDelivery(context, request, check) }
+      finally { receivingTaskWorkspaces.delete(workspaceId) }
+    },
     releaseCollaborationWorkspace,
     continueCollaborationTask,
     importHistory,
