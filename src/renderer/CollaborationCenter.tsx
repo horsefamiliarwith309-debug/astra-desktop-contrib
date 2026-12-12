@@ -2,6 +2,7 @@ import { getUiLanguage, ui } from '@shared/ui-language'
 import { useMemo, useState } from 'react'
 import { App as AntApp, Alert, Button, Drawer, Empty, Popconfirm, Tabs, Tag, Tooltip } from 'antd'
 import { ArrowLeftOutlined, MessageOutlined, PlayCircleOutlined, ReadOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons'
+import { TaskDeliveryPanel } from './TaskDeliveryPanel'
 import { DelegatedAgentEditor } from './DelegatedAgentEditor'
 import type { CollaborationTask, DesktopSnapshot } from '@shared/types'
 import {
@@ -187,6 +188,9 @@ export function CollaborationCenter({
                 )}
               </section>
             )}
+            {selected.status === 'completed' && (selected.executionWorkspace?.mode === 'worktree'
+              ? <TaskDeliveryPanel key={selected.id} taskId={selected.id} />
+              : <p>{ui("只有可写 Git 子任务可以交付提交。")}</p>)}
             <section>
               <h3>{ui("原始指令")}</h3>
               <div className="collaboration-result-text">{selected.instruction}</div>

@@ -2075,5 +2075,21 @@
   "引用不可用": "Reference unavailable",
   "请先移除不可用的对话引用。": "Remove unavailable conversation references first.",
   "无法保存草稿，请重试后再更新。": "Could not save drafts. Retry before updating.",
-  "请先移除无法恢复的附件。": "Remove the attachments that could not be restored first."
+  "请先移除无法恢复的附件。": "Remove the attachments that could not be restored first.",
+  "接收子任务改动": "Receive subtask changes",
+  "审阅可接收提交": "Review available commits",
+  "已接收 {0} 个提交。": "Received {0} commits.",
+  "预检发现冲突，目标工作区未改动。": "Preview found conflicts. The target workspace was left intact.",
+  "来源分支": "Source branch",
+  "目标分支": "Target branch",
+  "目标目录": "Target directory",
+  "目标工作区有未提交改动或正在执行 Git 操作。": "The target workspace has uncommitted changes or an ongoing Git operation.",
+  "已接收": "Received",
+  "合并提交不可单独接收": "Merge commit cannot be received individually",
+  "查看 Diff": "View diff",
+  "将 {0} 个提交接收到 {1}？": "Receive {0} commits into {1}?",
+  "确认接收": "Confirm receipt",
+  "接收所选提交": "Receive selected commits",
+  "只有可写 Git 子任务可以交付提交。": "Commits are available from writable Git subtasks.",
+  "此任务没有可接收的提交。请在子任务分支提交需要交付的改动后刷新。": "There are no commits to receive. Commit the changes on the subtask branch, then refresh."
 }

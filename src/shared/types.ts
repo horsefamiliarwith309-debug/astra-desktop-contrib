@@ -325,6 +325,18 @@ export interface DelegatedTaskWorkspace {
   releasedAt?: string
 }
 
+export interface TaskDelivery {
+  targetRoot: string
+  targetHead: string
+  sourceHead: string
+  targetBranch: string
+  sourceBranch: string
+  dirty: string[]
+  busy: boolean
+  commits: Array<{ id: string; subject: string; merge: boolean; received: boolean }>
+}
+export type TaskDeliveryRequest = Pick<TaskDelivery, 'targetHead' | 'targetBranch' | 'sourceHead'> & { commits: string[] }
+
 export interface CollaborationTask {
   id: string
   originConversationId: string
@@ -338,6 +350,8 @@ export interface CollaborationTask {
   result?: string
   error?: string
   retryOf?: string
+  deliveryBase?: string
+  deliveryHead?: string
   executionWorkspace?: DelegatedTaskWorkspace
   agent?: ResolvedDelegatedAgent
 }
@@ -1162,6 +1176,9 @@ export type DesktopApi = {
   saveDelegatedAgents(workspaceId: string, scope: DelegatedAgentScope, input: string): Promise<void>
   cancelCollaborationTask(taskId: string): Promise<CollaborationTask>
   retryCollaborationTask(taskId: string): Promise<CollaborationTask>
+  getTaskDelivery(taskId: string): Promise<TaskDelivery>
+  readTaskDeliveryDiff(taskId: string, id: string): Promise<string>
+  receiveTaskDelivery(taskId: string, request: TaskDeliveryRequest): Promise<{ count: number; conflicts: string[] }>
   releaseCollaborationWorkspace(taskId: string): Promise<void>
   continueCollaborationTask(taskId: string): Promise<Conversation>
   listAstraHistory(): Promise<AstraHistoryItem[]>
