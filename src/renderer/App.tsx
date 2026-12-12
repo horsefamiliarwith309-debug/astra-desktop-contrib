@@ -65,7 +65,7 @@ import esES from 'antd/locale/es_ES'
 import { getUiLanguage, productText, setUiLanguage, uiLanguageOptions, type UiLanguage } from '@shared/ui-language'
 import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS } from '@shared/constants'
 import { classifyFile, FILE_ACCEPT, formatFileSize, maxBytesForFile } from '@shared/files'
-import type { AuthInfo, AutomationState, ChatMessage, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, InterjectionReceipt, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
+import type { AuthInfo, AutomationState, ChatMessage, ComposerDraft, ComposerDraftPatch, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, InterjectionReceipt, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
 import { conversationTargetKey, VISIBLE_PERMISSION_MODES } from '@shared/types'
 import { conversationModel, DEFAULT_ASTRA_MODEL, defaultSubagentModel } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance, resolveThemeMode, type AppearancePreferences, type ResolvedThemeMode } from '@shared/appearance'
@@ -935,7 +935,6 @@ type ComposerMentionOption = {
   reference?: DraftReference
   attach?: true
 }
-type ComposerDraft = { text: string; files: FileAttachmentInput[]; references: DraftReference[] }
 type ComposerFocusRequest = {
   conversationId: string
   navigation: number
@@ -955,6 +954,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [completionSoundPlayer] = useState(() => createCompletionSoundPlayer())
   const messageCompletionRef = useRef<MessageCompletionState | null>(null)
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({})
+  const draftValues = useRef<Record<string, ComposerDraft>>({})
+  const draftWrites = useRef<Promise<void>>(Promise.resolve())
+  const draftWriteFailed = useRef(new Set<string>())
+  const [draftRevision, setDraftRevision] = useState<number>()
+  const [draftWarnings, setDraftWarnings] = useState<Record<string, string[]>>({})
+  const [draftSaveError, setDraftSaveError] = useState(false)
   const [mentionCaret, setMentionCaret] = useState<{ key: string; start: number; end: number; dismissed?: boolean } | null>(null)
   const [mentionComposing, setMentionComposing] = useState(false)
   const [mentionIndex, setMentionIndex] = useState(0)
@@ -1235,18 +1240,40 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     || Boolean(running && lastUserIndex >= 0))
     && !conversation?.messages.slice(lastUserIndex + 1).some((item) => item.role === 'assistant')
   const hasComposerInput = Boolean(draft.trim() || pendingFiles.length || draftReferences.length)
-  composerDirty.current = Object.values(drafts).some((entry) => Boolean(entry.text || entry.files.length || entry.references.length))
-    || sendingScopes.size > 0 || Boolean(queuedEditValue || messageEditValue)
-  const updateDraft = useCallback((update: (current: ComposerDraft) => ComposerDraft, key = composerKey) => {
-    setDrafts((current) => {
-      const next = update(current[key] || EMPTY_COMPOSER)
-      if (next.text || next.files.length || next.references.length) return { ...current, [key]: next }
-      if (!(key in current)) return current
-      const remaining = { ...current }
-      delete remaining[key]
-      return remaining
+  const draftsReady = draftRevision !== undefined && draftRevision === snapshot?.authRevision
+  composerDirty.current = sendingScopes.size > 0 || Boolean(queuedEditValue || messageEditValue)
+  const persistDraft = useCallback((revision: number, key: string, patch: ComposerDraftPatch, full: ComposerDraft) => {
+    draftWrites.current = draftWrites.current.then(async () => {
+      if (revision !== accountRevisionRef.current) return
+      try {
+        await window.astraDesktop.saveComposerDraft(revision, key, draftWriteFailed.current.has(key) ? full : patch)
+        draftWriteFailed.current.delete(key)
+        setDraftSaveError(draftWriteFailed.current.size > 0)
+      } catch {
+        if (revision !== accountRevisionRef.current) return
+        draftWriteFailed.current.add(key)
+        setDraftSaveError(true)
+      }
     })
-  }, [composerKey])
+    return draftWrites.current
+  }, [])
+  const updateDraft = useCallback((update: (current: ComposerDraft) => ComposerDraft, key = composerKey, persist = true) => {
+    if (!draftsReady || draftRevision !== accountRevisionRef.current) return
+    const previous = draftValues.current[key] || EMPTY_COMPOSER
+    const next = update(previous)
+    const all = { ...draftValues.current }
+    if (next.text || next.files.length || next.references.length) all[key] = next
+    else delete all[key]
+    draftValues.current = all
+    setDrafts(all)
+    if (persist && !submittingRef.current.has(key)) {
+      const patch: ComposerDraftPatch = {}
+      if (previous.text !== next.text) patch.text = next.text
+      if (previous.files !== next.files) patch.files = next.files
+      if (previous.references !== next.references) patch.references = next.references
+      if (Object.keys(patch).length > 0) void persistDraft(draftRevision, key, patch, next)
+    }
+  }, [composerKey, draftRevision, draftsReady, persistDraft])
   const setDraft = useCallback((value: string | ((current: string) => string)) => {
     updateDraft((current) => ({ ...current, text: typeof value === 'function' ? value(current.text) : value }))
   }, [updateDraft])
@@ -1393,7 +1420,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
 
 
   useEffect(() => {
+    draftValues.current = {}
+    draftWriteFailed.current.clear()
     setDrafts({})
+    setDraftWarnings({})
+    setDraftRevision(undefined)
+    setDraftSaveError(false)
     setInterjectionFeedbacks({})
     setAstraImportOpen(false)
     setQueuedEditTarget(null)
@@ -1416,6 +1448,27 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setDocumentError('')
     setBrowserOpen(false)
   }, [snapshot?.authRevision])
+
+  const draftAuthState = snapshot?.auth.state
+  const draftAuthRevision = snapshot?.authRevision
+  useEffect(() => {
+    const revision = draftAuthRevision
+    if (revision === undefined || (draftAuthState !== 'signed_in' && draftAuthState !== 'not_configured')) return
+    let active = true
+    void draftWrites.current.then(() => window.astraDesktop.loadComposerDrafts(revision)).then((rows) => {
+      if (!active || revision !== accountRevisionRef.current) return
+      draftValues.current = Object.fromEntries(rows.map((row) => [row.key, row.draft]))
+      setDrafts(draftValues.current)
+      setDraftWarnings(Object.fromEntries(rows.filter((row) => row.unavailableFiles.length).map((row) => [row.key, row.unavailableFiles])))
+      setDraftRevision(revision)
+    }).catch(() => {
+      if (active) {
+        setDraftSaveError(true)
+        setDraftRevision(revision)
+      }
+    })
+    return () => { active = false }
+  }, [draftAuthRevision, draftAuthState])
 
   const handleChatScroll = useCallback(() => {
     const element = scrollRef.current
@@ -1982,8 +2035,25 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const newConversation = useCallback(() => {
     setBatchMode(false)
     setSelectedIds([])
-    navigateToComposer(async () => (await window.astraDesktop.newConversation()).id)
-  }, [navigateToComposer])
+    const revision = accountRevisionRef.current
+    navigateToComposer(async () => {
+      const created = await window.astraDesktop.newConversation()
+      await draftWrites.current
+      if (revision !== accountRevisionRef.current) return created.id
+      const source = conversationTargetKey({ workspaceId: created.workspaceId, conversationId: null })
+      const target = conversationTargetKey({ workspaceId: created.workspaceId, conversationId: created.id })
+      const queued = draftValues.current[source]
+      if (queued && !draftValues.current[target] && !submittingRef.current.has(source)) {
+        await persistDraft(revision, target, queued, queued)
+        if (revision === accountRevisionRef.current && !draftWriteFailed.current.has(target)) {
+          updateDraft(() => queued, target, false)
+          updateDraft(() => EMPTY_COMPOSER, source, false)
+          await persistDraft(revision, source, EMPTY_COMPOSER, EMPTY_COMPOSER)
+        }
+      }
+      return created.id
+    })
+  }, [navigateToComposer, persistDraft, updateDraft])
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -2259,7 +2329,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     const accepted = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
     if (accepted.length) {
       composerDirty.current = true
-      setPendingFiles((current) => [...current, ...accepted].slice(0, MAX_FILE_ATTACHMENTS))
+      updateDraft((current) => ({ ...current, files: [...current.files, ...accepted].slice(0, MAX_FILE_ATTACHMENTS) }))
     }
     const rejected = results.find((result) => result.status === 'rejected')
     if (rejected?.status === 'rejected') {
@@ -2303,35 +2373,63 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }
 
   async function submit(mode: SendMessageMode = 'steer') {
-    if (updateHandoff.current || pendingConversationId) return
+    if (updateHandoff.current || pendingConversationId || !draftsReady) return
     const text = draft.trim()
     if (conversationReadOnly || !hasComposerInput || submittingRef.current.has(composerKey) || checkpointBusy) return
+    if (draftWarnings[composerKey]?.length) {
+      message.error(ui("请先移除无法恢复的附件。"))
+      return
+    }
+    if (draftReferences.some((reference) => !conversations.some((item) => item.id === reference.conversationId && !item.snapshotReadError))) {
+      message.error(ui("请先移除不可用的对话引用。"))
+      return
+    }
     const files = pendingFiles
     const revision = accountRevisionRef.current
-    const restoreDraft = (target = conversationTarget) => {
+    const restoreDraft = () => {
       if (revision !== accountRevisionRef.current) return
       updateDraft((current) => ({
         text: [draft, current.text].filter(Boolean).join('\n'),
         files: [...files, ...current.files].slice(0, MAX_FILE_ATTACHMENTS),
         references: [...new Map([...draftReferences, ...current.references].map((reference) => [reference.conversationId, reference])).values()]
           .slice(0, MAX_CONVERSATION_REFERENCES),
-      }), conversationTargetKey(target))
+      }), composerKey, false)
     }
     submittingRef.current.add(composerKey)
     setSendingScopes(new Set(submittingRef.current))
-    updateDraft(() => EMPTY_COMPOSER)
+    updateDraft(() => EMPTY_COMPOSER, composerKey, false)
     setMentionCaret(null)
     followLatestRef.current = true
     inputRef.current?.focus()
     const finishFeedback = beginInterjectionFeedback(running)
     let failure: string | undefined
     try {
-      const result = await window.astraDesktop.sendMessage(text, files, conversationTarget, mode, snapshot?.authRevision, draftReferences.map((reference) => reference.conversationId))
+      await draftWrites.current
+      const result = await window.astraDesktop.sendMessage(text, files, conversationTarget, mode, snapshot?.authRevision,
+        draftReferences.map((reference) => reference.conversationId), crypto.randomUUID())
       if (result.ok) {
         finishFeedback(result.receipt)
       } else {
         finishFeedback(undefined, true)
-        if (!result.recorded) restoreDraft(result.draftTarget)
+        if (!result.recorded) {
+          restoreDraft()
+          if (result.draftTarget && revision === accountRevisionRef.current) {
+            const targetKey = conversationTargetKey(result.draftTarget)
+            const restored = draftValues.current[composerKey]
+            if (restored && targetKey !== composerKey) {
+              const destination = draftValues.current[targetKey] || EMPTY_COMPOSER
+              const retained = {
+                text: [restored.text, destination.text].filter(Boolean).join('\n'),
+                files: [...restored.files, ...destination.files].slice(0, MAX_FILE_ATTACHMENTS),
+                references: [...new Map([...restored.references, ...destination.references].map((item) => [item.conversationId, item])).values()]
+                  .slice(0, MAX_CONVERSATION_REFERENCES),
+              }
+              updateDraft(() => retained, targetKey, false)
+              updateDraft(() => EMPTY_COMPOSER, composerKey, false)
+              await persistDraft(revision, targetKey, retained, retained)
+            }
+          }
+        }
         failure = result.error
       }
     } catch (cause) {
@@ -2340,6 +2438,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       failure = cause instanceof Error ? cause.message : String(cause)
     } finally {
       submittingRef.current.delete(composerKey)
+      if (revision === accountRevisionRef.current) {
+        const current = draftValues.current[composerKey] || EMPTY_COMPOSER
+        void persistDraft(revision, composerKey, current, current)
+      }
       setSendingScopes(new Set(submittingRef.current))
     }
     if (failure) {
@@ -2373,6 +2475,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       }
       updateHandoff.current = true
       setUpdateRestarting(true)
+      await draftWrites.current
+      if (draftWriteFailed.current.size) throw new Error(ui("无法保存草稿，请重试后再更新。"))
       await window.astraDesktop.installUpdate()
     } catch (error) {
       setUpdateActionError(error instanceof Error ? error.message : String(error))
@@ -2961,6 +3065,16 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 <span>{taskStatusForReceipt}</span>
               </div>
             )}
+            {draftSaveError && <p role="status">{ui("草稿可能未保存。继续编辑可重试保存。")}</p>}
+            {draftWarnings[composerKey]?.map((name, index) => (
+              <div role="status" key={index}>
+                {ui`附件 ${name} 无法恢复。`}
+                <Button type="text" onClick={() => {
+                  setDraftWarnings((current) => ({ ...current, [composerKey]: current[composerKey].filter((_, position) => position !== index) }))
+                  void persistDraft(accountRevisionRef.current, composerKey, { files: pendingFiles }, draftValues.current[composerKey] || EMPTY_COMPOSER)
+                }}>{ui("移除")}</Button>
+              </div>
+            ))}
             {pendingFiles.length > 0 && (
               <div className="attachment-preview" aria-label={ui("待发送文件")}>
                 {pendingFiles.map((file, index) => {
@@ -2988,6 +3102,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                       references: current.references.filter((item) => item.conversationId !== reference.conversationId),
                     }))}>
                     <HistoryOutlined /> {reference.title}
+                    {!conversations.some((item) => item.id === reference.conversationId && !item.snapshotReadError) && <> · {ui("引用不可用")}</>}
                   </Tag>
                 ))}
               </div>
@@ -3071,7 +3186,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                   void addFiles(files)
                 }
               }}
-              disabled={conversationReadOnly || Boolean(pendingConversationId)}
+              disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId)}
               placeholder={conversationReadOnly ? ui("此会话仅可查看") : running ? ui("输入补充或写明新的执行方向…") : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? ui("发送消息将新建 Astra 会话…") : ui`给 ${activeWorkspace?.name || 'Astra'} 发送消息，输入 @ 引用对话…`}
               autoSize={{ minRows: 2, maxRows: 7 }}
               aria-label={ui("消息输入")}
@@ -3233,7 +3348,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     ? ui("文字补充和提问会进入当前任务")
                     : ui("补充消息将排队，明确指令可停止或改向")
                   : ui("发送消息")}>
-                  <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || Boolean(pendingConversationId) || checkpointBusy || !hasComposerInput} onClick={() => void submit()} aria-label={ui("发送消息")} className={running ? 'composer-send is-interjection' : 'composer-send'} />
+                  <Button type="primary" icon={<ArrowUpOutlined />} loading={sending} disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId) || checkpointBusy || !hasComposerInput} onClick={() => void submit()} aria-label={ui("发送消息")} className={running ? 'composer-send is-interjection' : 'composer-send'} />
                 </Tooltip>
               </div>
             </div>

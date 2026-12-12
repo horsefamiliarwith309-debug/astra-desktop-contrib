@@ -25,6 +25,14 @@ export type InterjectionReceipt =
   | { action: 'stop' }
   | { action: 'queued' | 'guidance' | 'switch'; messageId: string }
 
+export type ComposerDraft = {
+  text: string
+  files: FileAttachmentInput[]
+  references: Array<Pick<ConversationSearchResult, 'conversationId' | 'title' | 'workspaceName'>>
+}
+export type ComposerDraftPatch = Partial<ComposerDraft>
+export type RecoveredComposerDraft = { key: string; draft: ComposerDraft; unavailableFiles: string[] }
+
 export type SendMessageResult =
   | { ok: true; receipt?: InterjectionReceipt }
   | { ok: false; error: string; recorded: boolean; draftTarget?: ConversationTarget }
@@ -1090,6 +1098,8 @@ export type DesktopApi = {
   deleteTaskTemplate(workspaceId: string, id: string): Promise<void>
   setMessageBookmark(conversationId: string, messageId: string, saved: boolean): Promise<void>
   readMessageBookmark(conversationId: string, messageId: string): Promise<string>
+  loadComposerDrafts(revision: number): Promise<RecoveredComposerDraft[]>
+  saveComposerDraft(revision: number, key: string, patch: ComposerDraftPatch): Promise<void>
   getSnapshot(): Promise<DesktopSnapshot>
   refreshSnapshot(): Promise<void>
   requestDocumentsAccess(): Promise<FileAccessSnapshot>
@@ -1179,7 +1189,7 @@ export type DesktopApi = {
   branchFromMessage(conversationId: string, messageId: string): Promise<Conversation>
   resendMessage(conversationId: string, messageId: string, text: string): Promise<void>
   regenerateMessage(conversationId: string, messageId: string): Promise<void>
-  sendMessage(text: string, files?: FileAttachmentInput[], target?: ConversationTarget, mode?: SendMessageMode, revision?: number, referenceIds?: string[]): Promise<SendMessageResult>
+  sendMessage(text: string, files?: FileAttachmentInput[], target?: ConversationTarget, mode?: SendMessageMode, revision?: number, referenceIds?: string[], draftAttempt?: string): Promise<SendMessageResult>
   updateConversationModel(target: ConversationTarget, patch: Partial<ConversationModelSelection>): Promise<void>
   updateQueuedMessage(conversationId: string, messageId: string, text: string): Promise<void>
   cancelQueuedMessage(conversationId: string, messageId: string): Promise<void>
