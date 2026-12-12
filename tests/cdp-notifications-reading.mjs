@@ -570,7 +570,14 @@ try {
   assert.equal(approvalItem.conversationId, other.id)
   assert.deepEqual(new Set(results.map((item) => item.conversationId)), new Set([target.id, completeChat.id]))
   const openInbox = async () => {
-    await evaluate('document.querySelector(\'button[aria-label="待我处理"]\').click()')
+    const inboxButton = 'document.querySelector(\'button[aria-label="待我处理"]\')'
+    if (await evaluate('Boolean(' + inboxButton + '?.getClientRects().length)')) {
+      await evaluate(inboxButton + '.click()')
+    } else {
+      await evaluate('document.querySelector(".header-notification-badge button").click()')
+      await waitFor('Boolean(document.querySelector(".notification-inbox-entry"))')
+      await evaluate('document.querySelector(".notification-inbox-entry").closest("li").click()')
+    }
     await waitFor('Boolean(document.querySelector(".task-inbox-drawer"))')
   }
   await openInbox()

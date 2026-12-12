@@ -2975,6 +2975,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
               snapshot={snapshot}
               onOpen={(id) => void execute(() => window.astraDesktop.openNotification(id))}
               onClear={() => void execute(() => window.astraDesktop.markAllNotificationsRead())}
+              onOpenInbox={() => setTaskInboxOpen(true)}
             />
             <Tooltip title={ui("设置（⌘,）")}><Button type="text" icon={<SettingOutlined />} aria-label={ui("设置")} onClick={() => setSettingsOpen(true)} /></Tooltip>
           </div>
