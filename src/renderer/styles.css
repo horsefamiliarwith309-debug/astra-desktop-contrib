@@ -398,6 +398,8 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .assistant-message { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 32px; }
 .assistant-avatar { width: 28px; height: 28px; flex: 0 0 28px; display: grid; place-items: center; color: var(--color-accent); background: var(--color-accent-soft); border-radius: var(--radius-panel); }
 .assistant-body { flex: 1; min-width: 0; }
+.reply-quote { position: relative; }
+.reply-quote-action { position: absolute; z-index: 2; margin-top: 4px; }
 .assistant-name { margin: 3px 0 12px; font-size: 12px; font-weight: 650; }
 .tool-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .tool-row { border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: color-mix(in srgb, var(--color-canvas) 60%, var(--color-surface)); overflow: hidden; }

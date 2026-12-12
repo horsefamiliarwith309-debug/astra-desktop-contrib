@@ -25,7 +25,7 @@ const otherDir = path.join(root, 'other')
 await mkdir(otherDir)
 const assistants = (id, contents) => contents.map((text, i) => ({ id: id + '-' + i, role: 'assistant', text, status: 'completed', createdAt: now, tools: [] }))
 const conversations = [
-  ['long', 'workspace', 'Long conversation', assistants('long', ['uniqueword earliest marker', ...Array(165).fill('unrelated history'), 'uniqueword second marker'])],
+  ['long', 'workspace', 'Long conversation', assistants('long', ['uniqueword earliest marker', '```js\nconst total = 1\nconsole.log(total)\n```', ...Array(164).fill('unrelated history'), 'uniqueword second marker'])],
   ['in-other', 'other', 'Other workspace', assistants('other', ['uniqueword other marker'])],
   ['third', 'workspace', 'uniqueword title only', assistants('third', ['plain content'])],
 ].map(([id, workspaceId, title, messages]) => ({
@@ -123,6 +123,43 @@ try {
   await evaluate(`[...document.querySelectorAll(".conversation-search-hits button")].find(button => button.textContent.includes("earliest marker")).click()`)
   await waitFor(() => evaluate('document.getElementById("message-long-0")?.classList.contains("notification-focus")'), 'history page and precise highlight')
   assert(await evaluate('Boolean(document.querySelector(".jump-to-latest"))'))
+
+  const selectReply = async (startSelector, endSelector = startSelector) => {
+    await evaluate("(() => { const start = document.querySelector(" + JSON.stringify(startSelector)
+      + "); const end = document.querySelector(" + JSON.stringify(endSelector)
+      + "); start.scrollIntoView({ block: 'center' }); const range = document.createRange(); "
+      + "range.selectNodeContents(start); range.setEndAfter(end.lastChild); const selection = window.getSelection(); "
+      + "selection.removeAllRanges(); selection.addRange(range); "
+      + "start.dispatchEvent(new PointerEvent('pointerup', { bubbles: true })); })()")
+  }
+  const quoteButton = '.reply-quote-action button'
+  const draft = 'document.querySelector(".composer-input")'
+  await evaluate(draft + '.focus()')
+  await send('Input.insertText', { text: '已有草稿' })
+  await selectReply('#message-long-0 .markdown-body p', '#message-long-1 .markdown-body pre')
+  assert(!await evaluate('Boolean(document.querySelector(' + JSON.stringify(quoteButton) + '))'))
+  await selectReply('#message-long-1 .markdown-body pre code')
+  await waitFor(() => evaluate('Boolean(document.querySelector(' + JSON.stringify(quoteButton) + '))'), 'quote selected code')
+  await capture('quote-action.png', 1440, 900)
+  const clickPoint = await evaluate('(() => { const rect = document.querySelector(' + JSON.stringify(quoteButton)
+    + ').getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()')
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...clickPoint, button: 'left', clickCount: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...clickPoint, button: 'left', clickCount: 1 })
+  await waitFor(() => evaluate(draft + '.value.includes("> const total = 1\\n> console.log(total)")'), 'multiline quote preserved')
+  assert(await evaluate(draft + '.value.startsWith("已有草稿")'))
+  await waitFor(() => evaluate('document.activeElement === ' + draft), 'composer focused')
+  await capture('quote-draft-narrow.png', 390, 844)
+  await evaluate('document.querySelector(".jump-to-latest").click()')
+  await waitFor(() => evaluate('!document.getElementById("message-long-1")'), 'source no longer mounted')
+  await evaluate('[...document.querySelectorAll(".composer button")].find((button) => button.textContent === "回到引用原文").click()')
+  await waitFor(() => evaluate('document.getElementById("message-long-1")?.classList.contains("notification-focus")'), 'quote source paged back')
+  const restoredQuote = await waitFor(async () => {
+    const snapshot = await call('getSnapshot')
+    const drafts = await call('loadComposerDrafts', snapshot.authRevision)
+    return drafts.find((item) => item.draft.text.includes('Astra quote: long-1'))
+  }, 'quote persisted with the draft')
+  assert(restoredQuote.draft.text.includes('> console.log(total)'))
+
   await evaluate(`document.querySelector('button[aria-label="打开命令面板"]').click()`)
   await waitFor(() => evaluate('Boolean(document.querySelector(".command-palette input"))'), 'palette')
   await evaluate('document.querySelector(".command-palette input").focus()')
