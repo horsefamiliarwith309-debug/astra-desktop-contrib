@@ -104,6 +104,7 @@ import { UpdateSettings } from './UpdateSettings'
 import { acceptSnapshot, applyMessageDelta } from './streamed-messages'
 import { MemoryCenter } from './MemoryCenter'
 import { NotificationButton, NotificationSettings } from './NotificationCenter'
+import { TaskInbox, TaskInboxButton } from './TaskInbox'
 import { CompletionSoundSettings } from './CompletionSoundSettings'
 import { MessageNavigation } from './MessageNavigation'
 import { MessageList } from './MessageList'
@@ -1045,6 +1046,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [codexImporting, setCodexImporting] = useState(false)
   const [codexImportProgress, setCodexImportProgress] = useState<CodexImportProgress | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
+  const [taskInboxOpen, setTaskInboxOpen] = useState(false)
   const [taskTemplateTarget, setTaskTemplateTarget] = useState<string | null>(null)
   const [artifactConversationId, setArtifactConversationId] = useState<string | null>(null)
   const [compacting, setCompacting] = useState(false)
@@ -1162,7 +1164,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   useEffect(() => {
     setPendingSelection((current) => clearAcknowledgedConversationSelection(current, snapshot?.revision ?? 0))
   }, [snapshot?.revision, pendingSelection?.acknowledgedRevision])
-  const displayedConversationId = view === 'chat' && !settingsOpen && !workspaceCreatorOpen && !paletteOpen && !navigationOpen
+  const displayedConversationId = view === 'chat' && !taskInboxOpen && !settingsOpen && !workspaceCreatorOpen && !paletteOpen && !navigationOpen
     ? conversation?.id ?? null
     : null
   const displayAuthRevision = snapshot?.authRevision
@@ -1492,6 +1494,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setReferenceOpen(false)
     setContextOpen(false)
     setTaskTemplateTarget(null)
+    setTaskInboxOpen(false)
     setArtifactConversationId(null)
     setRenameTarget(null)
     setGroupTarget(null)
@@ -2228,6 +2231,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         run: newConversation,
       },
       {
+        id: 'task-inbox',
+        section: ui("命令"),
+        icon: <InboxOutlined />,
+        label: ui("待我处理"),
+        detail: ui("查看等待审批、失败和已完成未读的任务"),
+        run: () => setTaskInboxOpen(true),
+      },
+      {
         id: 'work',
         section: ui("命令"),
         icon: <FlagOutlined />,
@@ -2959,6 +2970,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             )}
             {conversation && !conversationReadOnly && <Tooltip title={ui("派发到新会话")}><Button type="text" icon={<TeamOutlined />} aria-label={ui("派发到新会话")} onClick={() => setDispatchTarget("new")} /></Tooltip>}
             <Tooltip title={ui("内置浏览器")}><Button type="text" icon={<GlobalOutlined />} aria-label={ui("打开内置浏览器")} aria-pressed={browserOpen} className={browserOpen ? 'active' : ''} onClick={() => { closeDocument(); setBrowserOpen(true) }} /></Tooltip>
+            <TaskInboxButton count={snapshot.taskInbox?.length ?? 0} onClick={() => setTaskInboxOpen(true)} />
             <NotificationButton
               snapshot={snapshot}
               onOpen={(id) => void execute(() => window.astraDesktop.openNotification(id))}
@@ -3734,6 +3746,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         onSave={saveWorkspaceAppearance}
       />
 
+      {taskInboxOpen && (
+        <TaskInbox items={snapshot.taskInbox ?? []}
+          onClose={() => setTaskInboxOpen(false)}
+          onOpen={(id) => {
+            void execute(async () => {
+              await window.astraDesktop.openTaskInboxItem(snapshot.authRevision, id)
+              setTaskInboxOpen(false)
+            })
+          }}
+        />
+      )}
       {searchArtifact?.revision === snapshot.authRevision && (
         <ArtifactSearchPreview
           revision={searchArtifact.revision}

@@ -550,6 +550,58 @@ try {
   assert.doesNotMatch(lastChunk, /changed after the snapshot/)
   await key('Escape', 'Escape', 27)
   await waitFor('!document.querySelector(".change-file-review")')
+
+  const call = (method, ...args) => evaluate('window.astraDesktop.' + method + '(' + args.map((arg) => JSON.stringify(arg)).join(',') + ')')
+  const inbox = () => evaluate('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.taskInbox)')
+  await call('updateSettings', { notificationsEnabled: false })
+  const secondWorkspace = await call('addWorkspace', path.join(temporary, '另一工作区'))
+  await call('activateWorkspace', secondWorkspace.id)
+  const other = await call('newConversation')
+  await call('selectConversation', origin.id)
+  await call('sendMessage', '事项需要审批', [], { workspaceId: secondWorkspace.id, conversationId: other.id }, 'queue')
+  await call('sendMessage', '本轮验证失败', [], { workspaceId: target.workspaceId, conversationId: target.id }, 'queue')
+  const completeChat = await call('newConversation')
+  await call('updateConversationMetadata', [completeChat.id], { title: '已完成的验证报告' })
+  await call('selectConversation', origin.id)
+  await call('sendMessage', '整理新报告', [], { workspaceId: completeChat.workspaceId, conversationId: completeChat.id }, 'queue')
+  await waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.taskInbox.length === 3 && snapshot.taskInbox.some((item) => item.kind === "approval") && snapshot.taskInbox.some((item) => item.kind === "failed") && snapshot.taskInbox.some((item) => item.kind === "completed"))')
+  const [approvalItem, ...results] = await inbox()
+  assert.equal(approvalItem.workspaceName, secondWorkspace.name)
+  assert.equal(approvalItem.conversationId, other.id)
+  assert.deepEqual(new Set(results.map((item) => item.conversationId)), new Set([target.id, completeChat.id]))
+  const openInbox = async () => {
+    await evaluate('document.querySelector(\'button[aria-label="待我处理"]\').click()')
+    await waitFor('Boolean(document.querySelector(".task-inbox-drawer"))')
+  }
+  await openInbox()
+  await waitFor('document.querySelectorAll(".task-inbox-item").length === 3')
+  await screenshot('task-inbox-1440', 1440, 900)
+  await screenshot('task-inbox-390', 390, 844)
+  assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true)
+  await evaluate('document.querySelector(".task-inbox-item").click()')
+  await waitFor('document.getElementById(' + JSON.stringify('approval-' + approvalItem.approvalId) + ')?.classList.contains("notification-focus")')
+  await call('respondApproval', approvalItem.approvalId, 'allow_once')
+  await waitFor('window.astraDesktop.getSnapshot().then((snapshot) => !snapshot.taskInbox.some((item) => item.kind === "approval"))')
+  await waitFor('window.astraDesktop.getSnapshot().then((snapshot) => !snapshot.runningConversationIds.includes(' + JSON.stringify(other.id) + '))')
+  await call('selectConversation', other.id)
+
+  for (const expected of results) {
+    await openInbox()
+    const items = await inbox()
+    const index = items.findIndex((item) => item.id === expected.id)
+    assert(index >= 0)
+    // The drawer groups approvals first, then failures, then completed results.
+    const indexInSection = items.filter((item) => item.kind === expected.kind).findIndex((item) => item.id === expected.id)
+    const section = expected.kind === 'failed' ? '执行失败' : '已完成未读'
+    await evaluate('[...document.querySelectorAll(".task-inbox-group")].find((group) => group.querySelector("h3").textContent.includes('
+      + JSON.stringify(section) + ')).querySelectorAll(".task-inbox-item")[' + indexInSection + '].click()')
+    await waitFor('document.getElementById(' + JSON.stringify('message-' + expected.messageId) + ')?.classList.contains("notification-focus")')
+    assert(!(await inbox()).some((item) => item.id === expected.id))
+  }
+  await openInbox()
+  await waitFor('document.querySelector(".task-inbox-drawer")?.textContent.includes("没有待处理的任务")')
+  await key('Escape', 'Escape', 27)
+
   assert.deepEqual(notificationKinds, ['completed', 'failed', 'approval', 'collaboration'])
   assert.equal(errors.length, 0, JSON.stringify(errors))
   const result = {

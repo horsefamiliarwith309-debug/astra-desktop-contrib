@@ -77,6 +77,7 @@ import { collaborationContinuationPrompt, collaborationInstructionPrompt, collab
 import { interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
+import { buildTaskInbox } from './task-inbox'
 import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from './change-set'
 import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, repairTaskCheckpointAnchors, saveTaskCheckpointMessage } from './task-checkpoints'
 import { launchAstraWorkContinue, launchAstraWorkStart, showAstraWork } from './work'
@@ -389,6 +390,7 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
   }
   const conversations = data.conversations.filter(visibleConversation)
   const visibleIds = new Set(conversations.map((conversation) => conversation.id))
+  const visibleApprovals = [...approvals.values()].map(({ approval }) => approval).filter((approval) => visibleIds.has(approval.conversationId))
   const children = data.subagents.filter((conversation) => Boolean(conversation.parentId && visibleIds.has(conversation.parentId)))
   const retryTargets = data.collaborationTasks.filter((task) => task.retryOf && visibleIds.has(task.originConversationId) && visibleIds.has(task.targetConversationId))
     .filter((task) => task.id === subagentRetryRequestId(task.retryOf!))
@@ -436,7 +438,8 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
       .map(([conversationId, attempt]) => ({ conversationId, attempt, maxAttempts: MAX_RECONNECT_ATTEMPTS })),
     quietConversationIds: [...activeTurns.values()].filter((turn) => turn.quiet && visibleIds.has(turn.conversationId))
       .map((turn) => turn.conversationId),
-    approvals: [...approvals.values()].map(({ approval }) => approval).filter((approval) => visibleIds.has(approval.conversationId)),
+    approvals: visibleApprovals,
+    taskInbox: buildTaskInbox(conversations, data.workspaces, visibleApprovals),
     notifications: notificationCenter.snapshot(),
     automation: currentAutomationState(),
     codexImport: data.codexImport || null,
@@ -1157,6 +1160,12 @@ async function denyScheduledApprovals(runId: string): Promise<void> {
   void broadcast()
 }
 
+function recordTaskInboxResult(conversation: Conversation, message: ChatMessage | undefined, status: 'completed' | 'failed' | 'interrupted'): void {
+  conversation.taskInboxResult = { status, messageId: message?.id, createdAt: new Date().toISOString() }
+  const focused = window?.isFocused() && window.isVisible() && !window.isMinimized()
+  if (status !== 'interrupted' && (displayedConversationId !== conversation.id || !focused)) conversation.unread = true
+}
+
 function notifyTurnResult(
   conversation: Conversation,
   message: ChatMessage | undefined,
@@ -1622,6 +1631,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       } else {
         await finishCollaborationTask(active.collaborationTaskId, outcome, message?.text, collaborationError)
       }
+      recordTaskInboxResult(conversation, outcomeMessage, outcome)
       notifyTurnResult(conversation, outcomeMessage, outcome, active.collaborationTaskId)
       await settleScheduledConversation(conversation, outcome, message || outcomeMessage, collaborationError)
       if (store.getCurrent().settings.activeConversationId !== conversationId) conversation.unread = true
@@ -1734,6 +1744,7 @@ async function failTurn(
       conversation.updatedAt = new Date().toISOString()
       if (streaming) await attachWorkspaceChangeSet(conversation, message, changeBaseline)
       await finalizeTurnCheckpoint(conversation, active, interrupted ? 'interrupted' : 'failed', message)
+      recordTaskInboxResult(conversation, outcomeMessage, interrupted ? 'interrupted' : 'failed')
       await conversationPersistence.save(conversation)
       await store.save()
     }
@@ -3894,6 +3905,17 @@ async function activateMainWindow(): Promise<void> {
   window.focus()
 }
 
+async function markDisplayedTaskRead(): Promise<void> {
+  if (!displayedConversationId || !window?.isFocused() || !window.isVisible() || window.isMinimized()) return
+  const conversation = activeConversation()
+  if (conversation?.id !== displayedConversationId) return
+  notificationCenter.markConversationRead(conversation.id, 'completed')
+  if (!conversation.unread || !conversation.taskInboxResult || conversation.taskInboxResult.status === 'interrupted') return
+  conversation.unread = false
+  await store.save()
+  await broadcast()
+}
+
 async function revealNotification(target: NotificationTarget): Promise<void> {
   const data = await store.load()
   const conversation = data.conversations.find((item) => item.id === target.conversationId && visibleConversation(item))
@@ -4631,9 +4653,7 @@ function desktopCommands(): DesktopCommands {
     reportDisplayedConversation: async (id, revision) => {
       if (revision !== authRevision) return
       displayedConversationId = id === store.getCurrent().settings.activeConversationId ? id : null
-      if (displayedConversationId && window?.isFocused() && window.isVisible() && !window.isMinimized()) {
-        notificationCenter.markConversationRead(displayedConversationId, 'completed')
-      }
+      await markDisplayedTaskRead()
     },
     selectConversation: async (id) => {
       const data = await store.load()
@@ -4648,6 +4668,17 @@ function desktopCommands(): DesktopCommands {
     },
     openNotification: (id) => notificationCenter.open(String(id)),
     markAllNotificationsRead: async () => notificationCenter.clear(),
+    openTaskInboxItem: async (revision, id) => {
+      await conversationPersistence.hydrate()
+      if (revision !== authRevision || authChange) throw new Error('MOI 会话已变更。请在当前账号下重新操作。')
+      const data = store.getCurrent()
+      const visible = data.conversations.filter(visibleConversation)
+      const item = buildTaskInbox(visible, data.workspaces, [...approvals.values()].map(({ approval }) => approval))
+        .find((entry) => entry.id === id)
+      if (!item) return
+      await revealNotification(item)
+      if (item.kind !== 'approval') notificationCenter.markConversationRead(item.conversationId, item.kind)
+    },
     updateConversationMetadata,
     deleteConversations,
     deleteConversation: (id) => deleteConversations([id]),
@@ -4999,7 +5030,7 @@ async function createWindow(): Promise<void> {
     if (!waitForAuthBeforeQuit(event)) closeGuard.handleClose(event)
   })
   window.on('focus', () => {
-    if (displayedConversationId) notificationCenter.markConversationRead(displayedConversationId, 'completed')
+    void markDisplayedTaskRead().catch(console.error)
     if (executable && !authChange) void readDesktopAuth()
   })
   window.on('closed', () => {

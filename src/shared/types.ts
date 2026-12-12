@@ -702,6 +702,7 @@ export type DocumentPreview = {
 export type DocumentOpenTarget = 'default' | 'preview' | 'choose'
 
 export interface Conversation {
+  taskInboxResult?: TaskInboxResult
   id: string
   workspaceId: string
   title: string
@@ -1007,6 +1008,21 @@ export interface NotificationTarget {
   scheduledRunId?: string
 }
 
+export type TaskInboxResult = {
+  status: 'completed' | 'failed' | 'interrupted'
+  messageId?: string
+  createdAt: string
+}
+
+export interface TaskInboxItem extends NotificationTarget {
+  id: string
+  kind: 'approval' | 'failed' | 'completed'
+  title: string
+  workspaceName: string
+  createdAt: string
+  detail?: string
+}
+
 export interface DesktopNotificationItem extends NotificationTarget {
   id: string
   kind: DesktopNotificationKind
@@ -1103,6 +1119,7 @@ export interface DesktopSnapshot {
   revision?: number
   approvals: Approval[]
   notifications: DesktopNotificationSnapshot
+  taskInbox?: TaskInboxItem[]
   automation: AutomationState
   codexImport: CodexImportSummary | null
   fileAccess: FileAccessSnapshot
@@ -1214,6 +1231,7 @@ export type DesktopApi = {
   reportDisplayedConversation(id: string | null, authRevision: number): Promise<void>
   openNotification(id: string): Promise<void>
   markAllNotificationsRead(): Promise<void>
+  openTaskInboxItem(revision: number, id: string): Promise<void>
   updateConversationMetadata(ids: string[], patch: ConversationMetadataPatch): Promise<void>
   deleteConversations(ids: string[]): Promise<void>
   deleteConversation(id: string): Promise<void>
