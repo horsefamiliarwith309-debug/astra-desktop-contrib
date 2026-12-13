@@ -233,3 +233,11 @@ docs/          发布与维护文档
 ## 反馈和贡献
 
 [反馈问题或建议](https://github.com/matrixorigin/astra-desktop/issues/new/choose)前，请先搜索现有 Issue。尽量提供应用版本、运行环境、复现步骤，以及脱敏后的截图或日志。提交 PR 的流程见[贡献指南](CONTRIBUTING.md)。
+
+### 本地界面验收
+
+项目可以在 .astra/ui-checks.json 中登记可重复运行的界面验收用例。仅在可信工作区登记项目自己的 Node.js 脚本。每个用例包含 id、项目相对路径 entry 和参数 args，配置版本为 1，列表键为 checks。脚本通过 ASTRA_UI_CHECK_OUTPUT 获取本次证据目录，写入 result.json，包含 build、checks 和 screenshots。断言包含 name、passed、width 与 height，可选 actual。截图使用同目录的 PNG 文件名。
+
+构建或启动步骤由脚本管理。脚本启动 Electron 时应显式指定隔离的 user-data-dir；运行器为每次验收提供单独的 HOME、状态和凭据目录。脚本应在完成后关闭部署或窗口。普通会话可通过 astra-desktop-automate verify_local_ui 调用登记的用例。断言失败仍会发布验收报告和可用截图。
+
+本仓库的 desktop-inbox 用例验收自身 Electron 界面。先执行 pnpm build，再运行 node tests/cdp-verify-inbox.mjs。加 --bridge 可通过测试会话验证调用和成果发布链路。历史负例采用临时恢复窄窗顶栏入口并限制标题压缩的样式，验证 390px 截图和溢出断言，再恢复主线样式复验。

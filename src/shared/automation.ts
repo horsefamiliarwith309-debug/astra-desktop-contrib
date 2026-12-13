@@ -50,6 +50,11 @@ export type AutomationToolDefinition = {
 
 export const AUTOMATION_TOOLS: AutomationToolDefinition[] = [
   {
+    name: 'verify_local_ui',
+    description: '运行当前项目在 .astra/ui-checks.json 登记的本地界面验收用例，保存断言记录与截图到会话成果。可在修改前后重复运行同一 ID。',
+    inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
+  },
+  {
     name: 'browser_open',
     description: '在后台打开 Astra Desktop 内置浏览器，可选地导航到 HTTP/HTTPS 网址；不会自动显示浏览器面板。',
     inputSchema: { type: 'object', properties: { url: { type: 'string' } }, additionalProperties: false },

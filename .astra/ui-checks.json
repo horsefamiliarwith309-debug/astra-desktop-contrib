@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "checks": [
+    { "id": "desktop-inbox", "entry": "tests/cdp-verify-inbox.mjs", "args": [] }
+  ]
+}
