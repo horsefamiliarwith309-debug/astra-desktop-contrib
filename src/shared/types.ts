@@ -1264,6 +1264,7 @@ export type DesktopApi = {
   readDocumentContent(path: string): Promise<string>
   revealDocument(path: string): Promise<void>
   writeClipboard(text: string): Promise<void>
+  exportMessageSelection(revision: number, id: string, messageIds: string[]): Promise<string | null>
   exportConversation(id: string, format: 'markdown' | 'json'): Promise<string | null>
   reviewConversationChanges(conversationId: string, messageId: string): Promise<{ patch: string }>
   listConversationChangeFiles(conversationId: string, messageId: string, page: number): Promise<WorkspaceReviewPage>

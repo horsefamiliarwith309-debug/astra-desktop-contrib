@@ -150,7 +150,7 @@ function codeLanguage(text: string): string {
   return match?.[1] || 'text'
 }
 
-export function conversationToMarkdown(conversation: Conversation): string {
+export function conversationToMarkdown(conversation: Conversation, describeAttachment: (attachment: FileAttachment) => string = (attachment) => attachment.name): string {
   const details = [
     `- Workspace ID：${conversation.workspaceId}`,
     `- Model：${conversation.model}`,
@@ -162,7 +162,7 @@ export function conversationToMarkdown(conversation: Conversation): string {
     const sections = [
       `## ${messageHeading(message, index)}`,
       message.text ? `${codeFence(message.text)}${codeLanguage(message.text)}\n${message.text}\n${codeFence(message.text)}` : null,
-      message.attachments?.length ? `附件：${message.attachments.map((attachment) => attachment.name).join('、')}` : null,
+      message.attachments?.length ? `附件：${message.attachments.map(describeAttachment).join('、')}` : null,
       message.tools.length ? `工具：${message.tools.map((tool) => `${tool.name}（${tool.status}）`).join('、')}` : null,
       message.usage ? `Token：输入 ${message.usage.input}，输出 ${message.usage.output}` : null,
     ].filter(Boolean)

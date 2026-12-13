@@ -25,6 +25,7 @@ import { countRunningTasks, pauseRunningTurns } from './turn-shutdown'
 import { cliError, findExecutable, loginAstra, logoutMoi, moiCliArgs, moiDeploymentUrl, readAuth, readModels, readSupportedVersion, refreshCredentials, runCli, startThreadWithAuthRecovery, supportsMoiCliGeneration } from './cli'
 import { DesktopStore } from './store'
 import { ComposerDraftStore } from './composer-drafts'
+import { exportMessageSelection } from './selection-export'
 import { DesktopIpc, type DesktopCommands } from './desktop-ipc'
 import { ConversationPersistence } from './conversation-persistence'
 import { extendConversationFromJournal, listAstraJournals, readAstraJournal, resolveAstraJournalSelection } from './journal'
@@ -4893,6 +4894,25 @@ function desktopCommands(): DesktopCommands {
     },
     writeClipboard: async (text) => {
       clipboard.writeText(String(text))
+    },
+    exportMessageSelection: async (revision, id, messageIds) => {
+      await conversationPersistence.hydrate()
+      const checkCurrent = () => {
+        if (revision !== authRevision || authChange || activeConversation()?.id !== id) {
+          throw new Error(ui("会话已切换，请重新选择要导出的消息。"))
+        }
+      }
+      checkCurrent()
+      if (!Array.isArray(messageIds) || !messageIds.length || messageIds.some((entry) => typeof entry !== 'string')) throw new Error(ui("请选择要导出的消息。"))
+      const conversation = activeConversation()!
+      const selected = new Set(messageIds)
+      const messages = conversation.messages.filter((item) => selected.has(item.id) && item.status !== 'queued' && item.status !== 'streaming')
+      if (messages.length !== selected.size) throw new Error(ui("部分消息已不可用，请重新选择。"))
+      const { canceled, filePaths: [parent] } = await dialog.showOpenDialog(window!, {
+        title: ui("选择导出目录"), properties: ['openDirectory', 'createDirectory'], defaultPath: app.getPath('downloads'),
+      })
+      if (canceled || !parent) return null
+      return exportMessageSelection(parent, { ...conversation, messages }, attachmentRoot(), checkCurrent)
     },
     exportConversation,
     reviewConversationChanges: async (conversationId, messageId) => {
