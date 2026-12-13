@@ -94,7 +94,7 @@ try {
   }
 
   await wait(() => evaluate('Boolean(document.querySelector(".main-header") && window.astraDesktop)'), 'Desktop did not load')
-  const snapshot = await evaluate('window.astraDesktop.getSnapshot()')
+  const snapshot = await wait(() => evaluate('window.astraDesktop.getSnapshot().then((state) => state.astraVersion && state.auth.state === "not_configured" ? state : null)'), 'isolated CLI not ready')
   build = snapshot.build.appVersion + ' @ ' + snapshot.build.commit
   const capture = async (name) => {
     const shot = await send('Page.captureScreenshot', { format: 'png' })
