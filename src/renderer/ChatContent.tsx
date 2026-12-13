@@ -1,5 +1,5 @@
 import { productText, ui } from '@shared/ui-language'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { App as AntApp, Button, Image, Tag, Tooltip } from 'antd'
 import {
   BranchesOutlined,
@@ -283,6 +283,23 @@ function RunSteps({
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [selectedStep, setSelectedStep] = useState('')
+  const runRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const element = runRef.current?.closest('[data-message-id]')
+    const show = (event: Event) => { setExpanded(true); setSelectedStep((event as CustomEvent<string>).detail) }
+    element?.addEventListener('astra-reveal-step', show)
+    return () => element?.removeEventListener('astra-reveal-step', show)
+  }, [])
+  useEffect(() => {
+    if (!selectedStep) return
+    const row = [...(runRef.current?.querySelectorAll<HTMLElement>('[data-run-step]') ?? [])]
+      .find((item) => item.dataset.runStep === selectedStep)
+    row?.scrollIntoView({ block: 'center', behavior: 'instant' })
+    row?.classList.add('notification-focus')
+    const timer = window.setTimeout(() => { row?.classList.remove('notification-focus'); setSelectedStep('') }, 1800)
+    return () => { window.clearTimeout(timer); row?.classList.remove('notification-focus') }
+  }, [selectedStep])
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!streaming) return
@@ -300,7 +317,7 @@ function RunSteps({
   const current = [...steps].reverse().find((step) => step.status === 'running')
   const tones = subagentToneAssignments(directSubagents(subagents ?? [], conversationId))
   return (
-    <div className={`run-steps ${streaming ? 'is-running' : ''}`}>
+    <div ref={runRef} className={`run-steps ${streaming ? 'is-running' : ''}`}>
       <button className="run-steps-header" type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
         <span className="run-steps-chevron">{expanded ? <DownOutlined /> : <RightOutlined />}</span>
         {running ? <LoadingOutlined className="run-steps-spinner" spin /> : unsuccessful || failed > 0 ? <CloseCircleFilled className="run-steps-failed" /> : <CheckCircleFilled className="run-steps-done" />}
@@ -308,7 +325,7 @@ function RunSteps({
         <span className="run-steps-count">{ui("步骤") + " "}{completed}/{steps.length}</span>
       </button>
       <div className="run-steps-body">
-          {groupConsecutiveToolSteps(steps, expanded ? undefined : 3).map((entry) => {
+          {(selectedStep ? steps.map((step) => ({ type: "step" as const, step })) : groupConsecutiveToolSteps(steps, expanded ? undefined : 3)).map((entry) => {
             if (entry.type === 'group') return <ToolStepGroup key={entry.id} steps={entry.steps} />
             const step = entry.step
             if (step.kind === 'subagent') {
@@ -326,7 +343,7 @@ function RunSteps({
               )
             }
             return (
-              <div className={`run-step run-step-${step.status}`} key={step.id}>
+              <div className={`run-step run-step-${step.status}`} data-run-step={step.id} key={step.id}>
                 <StepIcon step={step} />
                 <div className="run-step-copy">
                   <div className="run-step-title">{productText(step.title)}{step.durationMs !== undefined && step.status !== 'running' && <span>{formatDuration(step.durationMs)}</span>}</div>
@@ -362,7 +379,7 @@ function ToolStepGroup({ steps }: { steps: RunStep[] }) {
         <span>{completed}/{steps.length}</span>
       </button>
       {expanded && <div className="run-tool-group-body">{steps.map((step) => (
-        <div className={`run-step run-step-${step.status}`} key={step.id}>
+        <div className={`run-step run-step-${step.status}`} data-run-step={step.id} key={step.id}>
           <StepIcon step={step} />
           <div className="run-step-copy">
             <div className="run-step-title">{productText(step.title)}{step.durationMs !== undefined && step.status !== 'running' && <span>{formatDuration(step.durationMs)}</span>}</div>
@@ -440,6 +457,7 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
 
 export const MessageView = memo(function MessageView({
   message,
+  recapCard,
   onOpenLink,
   baseDirectory,
   onLinkAction,
@@ -462,6 +480,7 @@ export const MessageView = memo(function MessageView({
   canRetry,
 }: {
   message: ChatMessage
+  recapCard?: ReactNode
   onOpenLink: (href: string, baseDirectory?: string) => void
   baseDirectory?: string
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
@@ -489,6 +508,7 @@ export const MessageView = memo(function MessageView({
     return (
       <div className={`system-message system-${message.status || 'info'}`} role="status" id={`message-${message.id}`} data-message-id={message.id}>
         {productText(message.text)}
+        {recapCard}
       </div>
     )
   }
@@ -542,6 +562,7 @@ export const MessageView = memo(function MessageView({
       <div className="assistant-avatar"><AstraMark size={19} /></div>
       <div className="assistant-body">
         <div className="assistant-name">{agentName || 'Astra'}</div>
+        {recapCard}
         {message.steps && message.steps.length > 0 ? (
           <RunSteps steps={message.steps} streaming={message.status === 'streaming'} status={message.status} conversationId={conversationId} subagents={subagents} onOpenLink={handleOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
         ) : message.tools.length > 0 && (

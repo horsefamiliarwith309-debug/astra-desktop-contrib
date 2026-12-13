@@ -137,6 +137,7 @@ export interface RunStep {
   completedAt?: string
   durationMs?: number
   toolName?: string
+  exitCode?: number
   subagentConversationId?: string
 }
 

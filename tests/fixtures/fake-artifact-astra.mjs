@@ -63,6 +63,14 @@ input.on('line', (line) => {
           timeout: 30_000,
         })
         log({ ok: true, sourcePath, ...context, result: JSON.parse(stdout) })
+        if (sourcePath === '回归报告.md') {
+          for (const [index, command, failed] of [[1, 'pnpm test', false], [2, 'pnpm lint', true]]) {
+            const item = { id: 'recap-check-' + index, type: 'dynamicToolCall', name: 'shell', arguments: { command } }
+            send({ method: 'item/started', params: { item } })
+            send({ method: 'item/completed', params: { item: { ...item, exitCode: failed ? 1 : 0 } } })
+          }
+        }
+
         complete(turnId, /\.(png|jpe?g|webp|gif)$/i.test(sourcePath) ? '图片已发布。' : '文件已发布。')
       } catch (error) {
         log({ ok: false, sourcePath, ...context, error: String(error.stderr || error.stdout || error.message) })

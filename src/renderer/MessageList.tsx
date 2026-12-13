@@ -5,6 +5,8 @@ import { ui } from '@shared/ui-language'
 import type { ChatMessage, Conversation, TaskCheckpoint } from '@shared/types'
 import type { LinkAction, LinkActionContext } from './links'
 import { MessageReferences, MessageView } from './ChatContent'
+import { buildTaskRecaps } from './task-recap'
+import { TaskRecapCard } from './TaskRecapCard'
 
 function QueuedMessageView({
   message,
@@ -71,6 +73,8 @@ export const MessageList = memo(function MessageList({
   onQuoteReply,
   onRevealQuote,
   onRevealDiff,
+  onRevealCheck,
+  onPreviewTaskArtifact,
   onBranchMessage,
   onBookmarkMessage,
   bookmarkedIds,
@@ -101,6 +105,8 @@ export const MessageList = memo(function MessageList({
   onQuoteReply?: (messageId: string, text: string) => boolean
   onRevealQuote?: (messageId: string) => void
   onRevealDiff?: (id: string) => void
+  onRevealCheck?: (id: string, stepId: string) => void
+  onPreviewTaskArtifact?: (id: string, fileId: string) => void
   onRegenerateMessage: (message: ChatMessage) => void
   onBranchMessage: (message: ChatMessage) => void
   canRetry: boolean
@@ -111,6 +117,7 @@ export const MessageList = memo(function MessageList({
   onRecallQueued?: (messageId: string) => void
 }) {
   const messages = conversation.messages
+  const recaps = useMemo(() => buildTaskRecaps(messages), [messages])
   const visibleMessages = useMemo(() => messages.slice(start, end), [messages, start, end])
   return (
     <>
@@ -141,10 +148,15 @@ export const MessageList = memo(function MessageList({
             />
           )
         }
+        const recap = recaps.get(item.id)
+        const recapCard = recap && onRevealDiff && onRevealCheck && onPreviewTaskArtifact ? (
+          <TaskRecapCard recap={recap} onDiff={onRevealDiff} onCheck={onRevealCheck} onArtifact={onPreviewTaskArtifact} />
+        ) : undefined
         return (
           <MessageView
             key={item.id}
             message={item}
+            recapCard={recapCard}
             onOpenLink={onOpenLink}
             baseDirectory={baseDirectory}
             onLinkAction={onLinkAction}

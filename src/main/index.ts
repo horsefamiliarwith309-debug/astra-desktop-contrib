@@ -1511,7 +1511,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       }
     }
   } else if (method === 'item/completed') {
-    const item = params.item as { type?: string; text?: string; name?: string; tool?: string; durationMs?: number }
+    const item = params.item as { type?: string; text?: string; name?: string; tool?: string; durationMs?: number; exitCode?: number }
     if (item?.type === 'agentMessage' && typeof item.text === 'string') {
       const message = streamingMessage(conversation)
       if (message.role !== 'assistant') return
@@ -1524,6 +1524,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       if (message?.role === 'assistant') {
         const completedSteps = completeToolCall(message, name, item.durationMs, now)
         const step = completedSteps.at(-1)
+        if (completedSteps.length === 1 && step?.kind === 'command' && Number.isInteger(item.exitCode)) step.exitCode = item.exitCode
         if (step) await queueStepCheckpoint(conversation, message, step)
       }
     }

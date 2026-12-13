@@ -1055,7 +1055,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
-  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean; searchHit?: boolean }) | null>(null)
+  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean; searchHit?: boolean; stepId?: string }) | null>(null)
   const [pendingSelection, setPendingSelection] = useState<PendingConversationSelection | null>(null)
   const pendingConversationId = clearAcknowledgedConversationSelection(pendingSelection, snapshot?.revision ?? 0)?.id ?? null
   const [messageWindow, setMessageWindow] = useState<{ conversationId: string; visibleCount: number; messageCount: number } | null>(null)
@@ -1679,6 +1679,19 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     if (conversation) setNotificationTarget({ conversationId: conversation.id, messageId, searchHit: true })
   }, [conversation?.id])
 
+  const revealRecapStep = useCallback((messageId: string, stepId: string) => {
+    if (conversation) setNotificationTarget({ conversationId: conversation.id, messageId, stepId })
+  }, [conversation?.id])
+
+  const previewRecapArtifact = useCallback((messageId: string, attachmentId: string) => {
+    const file = conversation?.messages.find((item) => item.id === messageId)?.attachments?.find((item) => item.id === attachmentId)
+    if (!file || !conversation || !activeWorkspace || !snapshot) return
+    setSearchArtifact({ revision: snapshot.authRevision, item: {
+      attachmentId, messageId, conversationId: conversation.id, name: file.name,
+      conversationTitle: conversation.title, workspaceName: activeWorkspace.name, createdAt: conversation.updatedAt,
+    } })
+  }, [activeWorkspace, conversation, snapshot?.authRevision])
+
   const revealOriginalDiff = useCallback((messageId: string) => {
     if (conversation?.messages.some((item) => item.id === messageId && item.changes)) {
       setNotificationTarget({ conversationId: conversation.id, messageId, openDiff: true })
@@ -1713,6 +1726,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     element.scrollIntoView({ behavior: 'instant', block: 'center' })
     element.classList.add('notification-focus')
     if (notificationTarget.openDiff) element.querySelector<HTMLButtonElement>('.change-summary-actions button')?.click()
+    if (notificationTarget.stepId) element.dispatchEvent(new CustomEvent('astra-reveal-step', { detail: notificationTarget.stepId }))
     window.setTimeout(() => element.classList.remove('notification-focus'), 1800)
     setNotificationTarget(null)
   }, [notificationTarget, conversation, messageStart, messageEnd, totalMessages, approval?.id, view, pendingConversationId, message])
@@ -3153,6 +3167,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 onQuoteReply={conversationReadOnly || !draftsReady ? undefined : addReplyQuote}
                 onRevealQuote={revealReplyQuote}
                 onRevealDiff={revealOriginalDiff}
+                onRevealCheck={revealRecapStep}
+                onPreviewTaskArtifact={previewRecapArtifact}
                 onBranchMessage={branchFromMessage}
                 canRetry={!running && !messageActionBusy}
                 submittingFirstId={submittingFirstId}
@@ -3355,6 +3371,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     dismissNextMessageSuggestion()
                     if (event.key === 'Tab') setDraft(visibleSuggestion)
                     return
+                  }
+                  if (event.key === 'ArrowUp' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+                    && !event.repeat && !event.currentTarget.value && !hasComposerInput && !pendingConversationId && !sending
+                    && !voiceInputActive && !draftWarnings[composerKey]?.length) {
+                    const previous = conversation?.messages.slice().reverse().find((item) => item.role === 'user'
+                      && (item.status === 'completed' || item.status === undefined)
+                      && (!item.guidance || item.guidance.status === 'applied' || item.guidance.status === 'returned')
+                      && item.text.trim())
+                    if (previous) {
+                      event.preventDefault()
+                      dismissNextMessageSuggestion()
+                      setDraft(previous.text)
+                      return
+                    }
                   }
                   const sendKey = commandEnterSends
                     ? event.key === 'Enter' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
