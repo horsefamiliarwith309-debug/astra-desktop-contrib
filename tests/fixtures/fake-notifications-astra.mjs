@@ -138,6 +138,12 @@ input.on('line', (line) => {
       }
       return
     }
+    if (prompt.includes('按上次方式验收')) {
+      const instructions = frame.params.workspaceInstructions ?? frame.params.developerInstructions ?? ''
+      const ok = instructions.includes('User-confirmed workflow memory') && instructions.includes('390px') && instructions.includes('pnpm test')
+      complete(turnId, ok ? 'Workflow verified: pnpm test; 390px and 1440px' : 'Workflow memory missing')
+      return
+    }
     if (prompt.includes('验证实时补充')) {
       send({ method: 'item/started', params: { turnId, item: { type: 'reasoning' } } })
       send({ method: 'item/reasoning/textDelta', params: { turnId, delta: 'Check the sample output. ' } })
