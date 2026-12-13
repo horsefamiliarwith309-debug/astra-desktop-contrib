@@ -137,6 +137,7 @@ export interface RunStep {
   completedAt?: string
   durationMs?: number
   toolName?: string
+  exitCode?: number
   subagentConversationId?: string
 }
 
@@ -1250,6 +1251,7 @@ export type DesktopApi = {
   sendMessage(text: string, files?: FileAttachmentInput[], target?: ConversationTarget, mode?: SendMessageMode, revision?: number, referenceIds?: string[], draftAttempt?: string): Promise<SendMessageResult>
   updateConversationModel(target: ConversationTarget, patch: Partial<ConversationModelSelection>): Promise<void>
   updateQueuedMessage(conversationId: string, messageId: string, text: string): Promise<void>
+  recallQueuedMessage(revision: number, conversationId: string, messageId: string): Promise<ComposerDraft>
   cancelQueuedMessage(conversationId: string, messageId: string): Promise<void>
   flushQueuedMessages(conversationId: string): Promise<void>
   openAttachment(path: string): Promise<void>

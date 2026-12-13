@@ -1572,6 +1572,16 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .task-delivery-commits li { min-width: 0; overflow-wrap: anywhere; border-bottom: 1px solid var(--color-border); padding-block: 4px; }
 .task-delivery-commits small { display: block; color: var(--color-muted); }
 
+.task-recap { margin: 8px 0 12px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: var(--color-text); text-align: start; font-size: 13px; }
+.task-recap summary { cursor: pointer; padding: 9px 12px; font-weight: 600; }
+.task-recap summary span { margin-inline-start: 6px; font-weight: 400; color: var(--color-muted); }
+.task-recap-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); gap: 12px; padding: 0 12px 12px; }
+.task-recap-body section { min-width: 0; }
+.task-recap-body h4, .task-recap-body p { margin: 0 0 4px; }
+.task-recap-body p { color: var(--color-muted); }
+.task-recap-body ul { padding: 0; margin: 0; list-style: none; }
+.task-recap-body .ant-btn { padding-inline: 0; max-width: 100%; }
+.task-recap-body .ant-btn span { overflow: hidden; text-overflow: ellipsis; }
 .project-quick-results { max-height: min(420px, 50vh); overflow: auto; display: grid; margin-top: 12px; }
 .project-quick-results .ant-btn { min-width: 0; justify-content: flex-start; text-align: left; }
 .project-quick-results .ant-btn > span { overflow: hidden; text-overflow: ellipsis; }

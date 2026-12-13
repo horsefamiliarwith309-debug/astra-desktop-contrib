@@ -20,6 +20,10 @@ export class ComposerDraftStore {
         files TEXT NOT NULL DEFAULT '[]', refs TEXT NOT NULL DEFAULT '[]', attempt TEXT,
         PRIMARY KEY (owner, target)
       );
+      CREATE TABLE IF NOT EXISTS recalled_queue (
+        owner TEXT NOT NULL, target TEXT NOT NULL, message TEXT NOT NULL,
+        PRIMARY KEY (owner, target, message)
+      );
     `)
   }
 
@@ -63,6 +67,27 @@ export class ComposerDraftStore {
       patch.text ?? null, patch.files === undefined ? null : JSON.stringify(patch.files),
       patch.references === undefined ? null : JSON.stringify(patch.references))
     this.database.prepare("DELETE FROM drafts WHERE owner=? AND target=? AND text='' AND files='[]' AND refs='[]'").run(owner, target)
+  }
+
+  recall(owner: string, target: string, message: string, draft: ComposerDraft) {
+    this.database.exec('BEGIN IMMEDIATE')
+    try {
+      this.database.prepare('INSERT INTO recalled_queue(owner,target,message) VALUES(?,?,?)').run(owner, target, message)
+      this.save(owner, target, draft)
+      this.database.exec('COMMIT')
+    } catch (error) {
+      this.database.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  recalled(owner: string, target: string): Set<string> {
+    const rows = this.database.prepare('SELECT message FROM recalled_queue WHERE owner=? AND target=?').all(owner, target)
+    return new Set(rows.map((row) => String(row.message)))
+  }
+
+  finishRecall(owner: string, target: string, message: string) {
+    this.database.prepare('DELETE FROM recalled_queue WHERE owner=? AND target=? AND message=?').run(owner, target, message)
   }
 
   begin(owner: string, target: string, attempt: string) {

@@ -1,5 +1,5 @@
 import { isUiLanguage, setUiLanguage, ui } from '@shared/ui-language'
-import { MAX_CONVERSATION_REFERENCES } from '@shared/constants'
+import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS } from '@shared/constants'
 import { shouldNotifyTurnResult } from '@shared/notifications'
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, protocol, shell } from 'electron'
 import electronUpdater from 'electron-updater'
@@ -68,7 +68,7 @@ import { controlSubagent } from './subagent-control'
 import { attachmentRoot, isAttachmentPath, publishFileAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { attachmentProtocolUrl, withFilePrompt } from './file-policy'
 import { findConversationArtifacts } from './conversation-artifact-search'
-import type { ConversationArtifactResult } from '@shared/types'
+import type { ComposerDraft, ConversationArtifactResult } from '@shared/types'
 import { fileAccessSnapshot, inspectDocumentsAccess, openFilesAndFoldersSettings } from './file-access'
 import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, workspaceDefinition } from './workspace-policy'
 import { activeWorkspaceConversationIds, applyWorkspaceMetadata, normalizeWorkspaceName, orderWorkspaces } from './workspace-metadata'
@@ -353,6 +353,13 @@ function composerDraftOwner(revision: number): string {
   return moiOwner(auth.session) ?? 'local'
 }
 
+function recalledQueueMessages(conversation: Conversation): Set<string> {
+  if (!conversation.messages.some((message) => message.status === 'queued')) return new Set()
+  return composerDrafts().recalled(conversation.moiOwner ?? 'local', conversationTargetKey({
+    workspaceId: conversation.workspaceId, conversationId: conversation.id,
+  }))
+}
+
 function composerDraftTarget(key: string): ConversationTarget {
   const ids = JSON.parse(key)
   if (!Array.isArray(ids) || ids.length !== 2 || typeof ids[0] !== 'string' || !ids[0]
@@ -398,7 +405,10 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
     }
     await store.save()
   }
-  const conversations = data.conversations.filter(visibleConversation)
+  const conversations = data.conversations.filter(visibleConversation).map((conversation) => {
+    const recalled = recalledQueueMessages(conversation)
+    return recalled.size ? { ...conversation, messages: conversation.messages.filter((message) => message.status !== 'queued' || !recalled.has(message.id)) } : conversation
+  })
   const visibleIds = new Set(conversations.map((conversation) => conversation.id))
   const visibleApprovals = [...approvals.values()].map(({ approval }) => approval).filter((approval) => visibleIds.has(approval.conversationId))
   const children = data.subagents.filter((conversation) => Boolean(conversation.parentId && visibleIds.has(conversation.parentId)))
@@ -1511,7 +1521,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       }
     }
   } else if (method === 'item/completed') {
-    const item = params.item as { type?: string; text?: string; name?: string; tool?: string; durationMs?: number }
+    const item = params.item as { type?: string; text?: string; name?: string; tool?: string; durationMs?: number; exitCode?: number }
     if (item?.type === 'agentMessage' && typeof item.text === 'string') {
       const message = streamingMessage(conversation)
       if (message.role !== 'assistant') return
@@ -1524,6 +1534,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       if (message?.role === 'assistant') {
         const completedSteps = completeToolCall(message, name, item.durationMs, now)
         const step = completedSteps.at(-1)
+        if (completedSteps.length === 1 && step?.kind === 'command' && Number.isInteger(item.exitCode)) step.exitCode = item.exitCode
         if (step) await queueStepCheckpoint(conversation, message, step)
       }
     }
@@ -3227,9 +3238,11 @@ async function drainQueuedMessages(conversationId: string): Promise<void> {
   try {
     while (!pausingForQuit && !isConversationBusy(conversationId)) {
       const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId)
-      const queued = conversation?.messages.find(isQueuedInterjection)
-        || conversation?.messages.find((message) => message.role === 'user' && message.status === 'queued')
-      if (!conversation || !queued) return
+      if (!conversation) return
+      const recalled = recalledQueueMessages(conversation)
+      const queued = conversation.messages.find((message) => isQueuedInterjection(message) && !recalled.has(message.id))
+        || conversation.messages.find((message) => message.role === 'user' && message.status === 'queued' && !recalled.has(message.id))
+      if (!queued) return
       await startTurn(conversation, '', [], queued.id)
     }
   } catch (error) {
@@ -3454,12 +3467,64 @@ async function updateQueuedMessage(conversationId: string, messageId: string, te
   await broadcast()
 }
 
+async function recallQueuedMessage(revision: number, conversationId: string, messageId: string): Promise<ComposerDraft> {
+  const owner = composerDraftOwner(revision)
+  await conversationPersistence.hydrate()
+  const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId && visibleConversation(item))
+  const message = conversation?.messages.find((entry) => entry.id === messageId && entry.role === 'user')
+  if (!conversation || !message || message.status !== 'queued' || message.collaborationTaskId) {
+    throw new Error(ui("这条消息已不可撤回。"))
+  }
+  const target = conversationTargetKey({ workspaceId: conversation.workspaceId, conversationId })
+  const files = await Promise.all((message.attachments ?? []).map(async (file) => {
+    if (!isAttachmentPath(file.path)) throw new Error(ui("排队消息的附件已不可用。"))
+    const resolved = await resolveDocumentFile(attachmentRoot(), file.path)
+    const contents = await readFile(resolved)
+    return { name: file.name, mimeType: file.mimeType, size: contents.length,
+      dataUrl: 'data:' + file.mimeType + ';base64,' + contents.toString('base64') }
+  }))
+  composerDraftOwner(revision)
+  if (!store.getCurrent().conversations.includes(conversation) || !conversation.messages.includes(message)
+    || message.status !== 'queued' || recalledQueueMessages(conversation).has(messageId)) {
+    throw new Error(ui("这条消息已不可撤回。"))
+  }
+  const saved = composerDrafts().list(owner).find((row) => row.target === target)
+  if (saved?.attempt || saved?.unavailableFiles.length) throw new Error(ui("请先处理输入框中的草稿，再撤回排队消息。"))
+  const references = [...new Map([...(saved?.draft.references ?? []), ...(message.conversationReferences ?? [])]
+    .map(({ conversationId, title, workspaceName }) => [conversationId, { conversationId, title, workspaceName }])).values()]
+  const draft = {
+    text: [saved?.draft.text, message.text].filter(Boolean).join('\n\n'),
+    files: [...(saved?.draft.files ?? []), ...files],
+    references,
+  }
+  if (draft.files.length > MAX_FILE_ATTACHMENTS || draft.references.length > MAX_CONVERSATION_REFERENCES) {
+    throw new Error(ui("撤回会超过草稿的附件或引用数量限制，请先处理现有草稿。"))
+  }
+  // The draft and queue exclusion are durable before changing the history.
+  // If the snapshot write fails, the marker still prevents the queue from dispatching after restart.
+  composerDrafts().recall(owner, target, messageId, draft)
+  try {
+    await removeQueuedMessage(conversation, message)
+    composerDrafts().finishRecall(owner, target, messageId)
+  } catch (error) {
+    console.error('Could not compact recalled queue history:', error)
+    void broadcast()
+  }
+  return draft
+}
+
 async function cancelQueuedMessage(conversationId: string, messageId: string): Promise<void> {
   const data = await store.load()
   const conversation = data.conversations.find((item) => item.id === conversationId)
   const message = conversation?.messages.find((item) => item.id === messageId && item.role === 'user')
   if (!conversation || !message) return
   if (message.status !== 'queued') throw new Error('消息已开始发送，可停止正在运行的任务。')
+  await removeQueuedMessage(conversation, message)
+}
+
+async function removeQueuedMessage(conversation: Conversation, message: ChatMessage): Promise<void> {
+  const data = store.getCurrent()
+  const messageId = message.id
   const candidate = pendingConversationTitles.get(conversation.id)
   if (candidate?.messageId === messageId) {
     pendingConversationTitles.delete(conversation.id)
@@ -4708,6 +4773,7 @@ function desktopCommands(): DesktopCommands {
     updateConversationModel,
     updateQueuedMessage,
     cancelQueuedMessage,
+    recallQueuedMessage,
     flushQueuedMessages: (id) => drainQueuedMessages(String(id)),
     interrupt: async (conversationId = selectedConversationTarget().conversationId || undefined) => {
       if (!conversationId) return
