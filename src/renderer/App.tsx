@@ -97,6 +97,7 @@ import { CodexImportSelectionModal, type CodexImportSelection } from './CodexImp
 import { AgentImportSettings } from './AgentImportSettings'
 import { codexImportItems, codexImportPercent, codexImportRemainingMs, codexSelectionLabel, formatCodexImportRemaining } from './codex-import-view'
 import { ConversationDispatchModal } from './ConversationDispatchModal'
+import { AgentRelayPanel } from './AgentRelayPanel'
 import { CollaborationCenter } from './CollaborationCenter'
 import { FileAccessControl } from './FileAccessControl'
 import { BuildFossil, WycccMoment, WycccObservatory } from './WycccSecrets'
@@ -3154,6 +3155,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         {pendingConversationId && (
           <Alert className="connection-alert conversation-selection-loading" type="info" showIcon
             title={ui("正在切换会话…")} description={ui("已记录你的选择，正在读取目标会话；完成前不会发送消息。")} />
+        )}
+        {conversation && !pendingConversationId && !conversationReadOnly && (
+          <AgentRelayPanel key={snapshot.authRevision + ':' + conversation.id} snapshot={snapshot} conversationId={conversation.id} onOpenConversation={selectConversationById} />
         )}
         <div className="chat-scroll-region">
         {conversation && (
