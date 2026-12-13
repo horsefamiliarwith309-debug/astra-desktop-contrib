@@ -3331,6 +3331,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     if (event.key === 'Tab') setDraft(visibleSuggestion)
                     return
                   }
+                  if (event.key === 'ArrowUp' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+                    && !event.repeat && !event.currentTarget.value && !hasComposerInput && !pendingConversationId && !sending
+                    && !voiceInputActive && !draftWarnings[composerKey]?.length) {
+                    const previous = conversation?.messages.slice().reverse().find((item) => item.role === 'user'
+                      && (item.status === 'completed' || item.status === undefined)
+                      && (!item.guidance || item.guidance.status === 'applied' || item.guidance.status === 'returned')
+                      && item.text.trim())
+                    if (previous) {
+                      event.preventDefault()
+                      dismissNextMessageSuggestion()
+                      setDraft(previous.text)
+                      return
+                    }
+                  }
                   const sendKey = commandEnterSends
                     ? event.key === 'Enter' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
                     : plainEnter
