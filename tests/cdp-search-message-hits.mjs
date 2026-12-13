@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -193,6 +193,36 @@ try {
   await capture('reading-position-390.png', 390, 844)
   await evaluate('document.querySelector(".jump-to-latest").click()')
   await waitFor(() => evaluate('!document.querySelector(".jump-to-latest") && document.querySelector(".chat-scroll")?.textContent.includes("新的背景回复")'), 'explicit jump to latest')
+
+
+  await mkdir(path.join(workspace, '文档'))
+  await mkdir(path.join(workspace, '其他'))
+  await writeFile(path.join(workspace, '文档', '验收.md'), '# 项目验收')
+  await writeFile(path.join(workspace, '其他', '验收.md'), '# 另一份记录')
+  await writeFile(path.join(otherDir, '不可见.md'), '# 跨项目')
+  await symlink(path.join(otherDir, '不可见.md'), path.join(workspace, '链接.md'))
+  const quickInput = 'document.querySelector(".project-quick-open input")'
+  const key = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode, modifiers })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, modifiers })
+  }
+  await key('p', 'KeyP', 80, 4)
+  await waitFor(() => evaluate('Boolean(' + quickInput + ')'), 'Command-P opens project file finder')
+  await evaluate(quickInput + '.focus()')
+  await send('Input.insertText', { text: '验收' })
+  await waitFor(() => evaluate('document.querySelectorAll(".project-quick-results button").length === 2'), 'same filenames distinguished by path')
+  await capture('quick-open-1440.png', 1440, 900)
+  await capture('quick-open-390.png', 390, 844)
+  await key('ArrowDown', 'ArrowDown', 40)
+  await key('Enter', 'Enter', 13)
+  await waitFor(() => evaluate('document.querySelector(".document-panel")?.textContent.includes("验收.md")'), 'preview opened')
+  assert(!(await call('searchProjectFiles', (await call('getSnapshot')).authRevision, { workspaceId: 'workspace', conversationId: 'long' }, '链接')).length)
+  await key('p', 'KeyP', 80, 4)
+  await waitFor(() => evaluate('Boolean(' + quickInput + ')'), 'quick open again')
+  await evaluate(quickInput + '.focus()')
+  await send('Input.insertText', { text: '不可见' })
+  await waitFor(() => evaluate('document.querySelector(".project-quick-open")?.textContent.includes("没有匹配的项目文件")'), 'search stays in current project')
+  await key('Escape', 'Escape', 27)
 
   console.log('PASS:', evidence)
 } finally {

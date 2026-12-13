@@ -42,7 +42,8 @@ import { automationInstructions } from './automation-instructions'
 import { automationRoot, automationWrapperPath } from './automation-paths'
 import { AutomationService } from './automation-service'
 import { DesktopAutomationDriver } from './desktop-driver'
-import { readDocumentPreview, resolveDocumentFile } from './document-preview'
+import { readDocumentPreview, resolveDocumentFile, supportsDocumentPreview } from './document-preview'
+import { searchProjectFiles } from './project-file-search'
 import { copyWorkspaceDocument, documentOpenCommand, readWorkspaceDocumentContent } from './document-actions'
 import { readWorkspaceInstructions, saveWorkspaceInstructions } from './workspace-instructions'
 import { applyModelContextChange, mergeRuntimeContext, parseRuntimeFeedbackContext, parseSavedContinuation, seedConversationContext } from './runtime-context'
@@ -370,6 +371,15 @@ function resolveConversationTarget(target: ConversationTarget): Conversation | n
   const conversation = data.conversations.find((item) => item.id === target.conversationId && item.workspaceId === target.workspaceId && visibleConversation(item))
   if (!conversation) throw new Error('会话已不存在。')
   return conversation
+}
+
+function projectFileWorkspace(revision: number, target: ConversationTarget): Workspace {
+  if (revision !== authRevision || authChange || conversationTargetKey(target) !== conversationTargetKey(selectedConversationTarget())) {
+    throw new Error(ui("项目已切换，请重新搜索。"))
+  }
+  const workspace = activeDocumentWorkspace()
+  if (workspace.available === false) throw new Error(ui("项目目录不存在。"))
+  return workspace
 }
 
 async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: number }> {
@@ -4747,6 +4757,26 @@ function desktopCommands(): DesktopCommands {
       if (error) throw new Error(error)
     },
     openExternal: (url) => openExternalUrl(String(url)),
+    searchProjectFiles: async (revision, target, query) => {
+      const workspace = projectFileWorkspace(revision, target)
+      const files = await searchProjectFiles(workspace.path, String(query).slice(0, 500))
+      projectFileWorkspace(revision, target)
+      return files
+    },
+    openProjectFile: async (revision, target, file) => {
+      const workspace = projectFileWorkspace(revision, target)
+      const resolved = await resolveDocumentFile(workspace.path, String(file))
+      const info = await stat(resolved)
+      if (supportsDocumentPreview(resolved, info.size)) {
+        const preview = await readDocumentPreview(workspace.path, resolved)
+        projectFileWorkspace(revision, target)
+        return preview
+      }
+      projectFileWorkspace(revision, target)
+      const error = await shell.openPath(resolved)
+      if (error) throw new Error(error)
+      return null
+    },
     readDocument: (filePath) => {
       const workspace = activeDocumentWorkspace()
       if (workspace.available === false) throw new Error('项目目录不存在。')
