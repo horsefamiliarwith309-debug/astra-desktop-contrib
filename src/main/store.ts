@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { CodexImportSummary, CollaborationTask, Conversation, DesktopSnapshot, MessageBookmark, PermissionMode, ScheduledTask, ScheduledTaskRun, WorkRecord, Workspace, WorkspaceTaskTemplate } from '@shared/types'
+import type { AgentRelay, CodexImportSummary, CollaborationTask, Conversation, DesktopSnapshot, MessageBookmark, PermissionMode, ScheduledTask, ScheduledTaskRun, WorkRecord, Workspace, WorkspaceTaskTemplate } from '@shared/types'
 import { VISIBLE_PERMISSION_MODES } from '@shared/types'
 import { DEFAULT_ASTRA_MODEL } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance } from '@shared/appearance'
@@ -9,6 +9,7 @@ import { DEFAULT_NOTIFICATION_PREFERENCES, normalizeNotificationPreferences } fr
 import { applyWorkspacePolicy, workspaceName } from './workspace-policy'
 
 interface Store {
+  agentRelays: AgentRelay[]
   taskTemplates: Array<WorkspaceTaskTemplate & { owner?: string }>
   messageBookmarks: Array<MessageBookmark & { owner?: string }>
   workspaces: Workspace[]
@@ -78,6 +79,7 @@ export class DesktopStore {
       }
       this.data = {
         ...stored,
+        agentRelays: Array.isArray(stored.agentRelays) ? stored.agentRelays : [],
         workspaces: stored.workspaces,
         conversations: stored.conversations,
         settings: stored.settings,
@@ -101,6 +103,7 @@ export class DesktopStore {
         messageBookmarks: [],
         conversations: [],
         collaborationTasks: [],
+        agentRelays: [],
         subagents: [],
         works: [],
         scheduledTasks: [],
@@ -149,6 +152,7 @@ export class DesktopStore {
           messageBookmarks: this.data.messageBookmarks,
           conversations: policy.conversations,
           collaborationTasks: this.data.collaborationTasks.filter(keep).map(remap),
+          agentRelays: this.data.agentRelays.filter(keep).map(remap),
           subagents: this.data.subagents.filter(keep).map(remap),
           works: this.data.works.filter(keep).map(remap),
           scheduledTasks: this.data.scheduledTasks.filter(keep).map(remap),

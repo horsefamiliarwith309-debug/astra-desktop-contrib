@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import readline from 'node:readline'
 
@@ -110,6 +110,25 @@ input.on('line', (line) => {
     }
     activeTurn = { turnId, threadId: frame.params.threadId, delayedStop: /验证实时补充|验证明确停止/.test(prompt), completeOnStop: liveGuidance && /验证实时补充/.test(prompt), approvalClosedOnResponse: prompt === '[qa:approval-response-closed]' }
     send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
+    if (prompt.includes('Task objective:') && prompt.includes('[relay-qa:')) {
+      const scenario = /\[relay-qa:([a-z]+)\]/.exec(prompt)?.[1]
+      const file = 'result.txt'
+      if (scenario === 'cancel') return
+      if (prompt.includes('Independently verify')) {
+        const observed = readFileSync(file, 'utf8')
+        if (observed === 'draft') complete(turnId, 'VERDICT: FAIL\nExpected corrected output. Reproduce by reading result.txt.')
+        else complete(turnId, 'VERDICT: PASS\nRead result.txt and confirmed corrected output.')
+      } else {
+        const repair = prompt.includes('Fix the issues reported')
+        if (repair && !prompt.includes('Reproduce by reading result.txt.')) {
+          complete(turnId, 'Missing evidence from reviewer.')
+          return
+        }
+        writeFileSync(file, repair || scenario === 'pass' ? 'corrected' : 'draft')
+        complete(turnId, repair ? 'Updated result.txt from review evidence.' : 'Wrote result.txt.')
+      }
+      return
+    }
     if (prompt.includes('验证实时补充')) {
       send({ method: 'item/started', params: { turnId, item: { type: 'reasoning' } } })
       send({ method: 'item/reasoning/textDelta', params: { turnId, delta: 'Check the sample output. ' } })
