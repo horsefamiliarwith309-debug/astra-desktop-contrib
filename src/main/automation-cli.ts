@@ -26,19 +26,19 @@ async function main(): Promise<void> {
   const token = process.env.ASTRA_DESKTOP_AUTOMATION_TOKEN || ''
   if (!conversationId) throw new Error('自动化动作必须从 Astra Desktop 会话中调用。')
   if (!token) throw new Error('自动化会话凭证缺失。')
-  const result = await request(runtime, { method: 'execute', params: { action, args, conversationId, token } })
+  const result = await request(runtime, { method: 'execute', params: { action, args, conversationId, token } }, action === 'verify_local_ui' ? 150_000 : 45_000)
   console.log(JSON.stringify(result.ok ? result.result : { error: result.error || '自动化动作失败。' }, null, 2))
   if (!result.ok) process.exitCode = 1
 }
 
-function request(runtime: RuntimeFile, payload: Record<string, unknown>): Promise<BridgeResponse> {
+function request(runtime: RuntimeFile, payload: Record<string, unknown>, timeout: number): Promise<BridgeResponse> {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection(runtime.socketPath)
     let buffer = ''
     const timer = setTimeout(() => {
       socket.destroy()
       reject(new Error('自动化动作超时。'))
-    }, 45_000)
+    }, timeout)
     socket.setEncoding('utf8')
     socket.on('connect', () => socket.write(`${JSON.stringify(payload)}\n`))
     socket.on('data', (chunk: string) => {
