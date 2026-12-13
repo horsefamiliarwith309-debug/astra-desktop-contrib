@@ -579,6 +579,7 @@
   "命令：node \"$ASTRA_DESKTOP_COLLABORATION_CLI\" list": "Command: node \"$ASTRA_DESKTOP_COLLABORATION_CLI\" list",
   "响应不是有效的 JSON。": "The response is not valid JSON.",
   "回到最新": "Back to latest",
+  "回到最新 · {0} 条新消息": "Jump to latest · {0} new messages",
   "图像标签：{0}": "Image tag: {0}",
   "图片内容与格式不匹配。": "Image content and format do not match.",
   "图片内容为空。": "The image content is empty.",
