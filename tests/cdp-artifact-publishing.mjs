@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import os from 'node:os'
@@ -19,6 +19,7 @@ const workspace = path.join(root, '工作 区')
 const screenshots = path.join(userData, 'automation', 'screenshots')
 const artifactLog = path.join(root, 'artifacts.jsonl')
 const evidence = path.join(appRoot, 'test-evidence', 'artifact-search')
+const exportDirectory = path.join(root, 'exports')
 const unique = `${Date.now()}-${process.pid}`
 const sourceA = path.join(screenshots, `回归 ${unique} A.png`)
 const sourceB = path.join(screenshots, `回归 ${unique} B.png`)
@@ -71,6 +72,7 @@ const pixelsA = png(20, 160, 90)
 const pixelsB = png(180, 80, 40)
 await Promise.all([
   mkdir(runner, { recursive: true }),
+  mkdir(exportDirectory),
   mkdir(screenshots, { recursive: true }),
   mkdir(workspace, { recursive: true }),
   mkdir(evidence, { recursive: true }),
@@ -117,6 +119,7 @@ const child = spawn(electron, [runner, `--remote-debugging-port=${port}`, `--use
     ASTRA_QA_ARTIFACT_LOG: artifactLog,
     ASTRA_QA_AUTOMATION_WRAPPER: path.join(userData, 'bin', 'astra-desktop-automate'),
     ASTRA_QA_SAVE_PATH: downloaded,
+    ASTRA_QA_EXPORT_DIR: exportDirectory,
     CODEX_HOME: path.join(root, 'codex'),
     MOI_AUTH_DIR: path.join(root, 'moi'),
   },
@@ -391,6 +394,36 @@ try {
   await waitFor('document.querySelectorAll(".conversation-artifact").length === 1', 'other conversation has one artifact')
   assert(await evaluate('!document.querySelector(".conversation-artifacts-list").textContent.includes("回归报告.md")'))
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+
+
+  await waitFor('!document.querySelector(".conversation-artifacts-drawer")', 'artifact list closed')
+  await evaluate('window.astraDesktop.selectConversation(' + JSON.stringify(conversationA) + ')')
+  await evaluate('document.querySelector(\'button[aria-label="导出会话"]\').click()')
+  await waitFor('[...document.querySelectorAll("[role=menuitem]")].some((item) => item.textContent.includes("选择消息后导出"))', 'selection export menu')
+  await evaluate('[...document.querySelectorAll("[role=menuitem]")].find((item) => item.textContent.includes("选择消息后导出")).click()')
+  await waitFor('Boolean(document.querySelector(".selection-export"))', 'selection dialog')
+  await evaluate('[...document.querySelectorAll(".selection-export-message")].find((row) => row.textContent.includes("已发布文件附件：回归报告.md")).querySelector("input").click()')
+  await evaluate('[...document.querySelectorAll(".selection-export-message")].find((row) => row.textContent.includes("已发布图片附件")).querySelector("input").click()')
+  await evaluate('[...document.querySelectorAll(".selection-export button")].find((button) => button.textContent.includes("预览")).click()')
+  await waitFor('document.querySelectorAll(".selection-export-message").length === 2 && document.querySelector(".selection-export").textContent.includes("保存到本地")', 'only selected messages previewed')
+  assert(!(await evaluate('document.querySelector(".selection-export").textContent')).includes('测试结果.log'))
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const clip = await evaluate('(() => { const {x,y,width,height} = document.querySelector(".selection-export").getBoundingClientRect(); return {x,y,width,height,scale:1}; })()')
+    const shot = await send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false })
+    await writeFile(path.join(evidence, 'selection-export-' + width + '.png'), Buffer.from(shot.data, 'base64'))
+  }
+  await evaluate('[...document.querySelectorAll(".selection-export button")].find((button) => button.textContent === "保存到本地").click()')
+  await waitFor('document.querySelector(".selection-export")?.textContent.includes("已导出到")', 'selected messages saved with attachment directory')
+  const [exportedFolder] = await readdir(exportDirectory)
+  const exported = await readFile(path.join(exportDirectory, exportedFolder, 'conversation.md'), 'utf8')
+  assert.match(exported, /attachments\//)
+  assert(!exported.includes('测试结果.log'))
+  assert.equal((await readdir(path.join(exportDirectory, exportedFolder, 'attachments'))).length, 2)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await waitFor('!document.querySelector(".selection-export")', 'selection export closed')
+  await evaluate('window.astraDesktop.selectConversation(' + JSON.stringify(conversationB) + ')')
 
   const palette = 'document.querySelector(".command-palette input")'
   const artifactRows = '[...document.querySelectorAll(".command-palette-list [role=option]")]'

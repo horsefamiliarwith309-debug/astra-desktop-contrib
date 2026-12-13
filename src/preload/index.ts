@@ -129,6 +129,7 @@ const api: DesktopApi = {
   readDocumentContent: (path) => ipcRenderer.invoke('astra:readDocumentContent', path),
   revealDocument: (path) => ipcRenderer.invoke('astra:revealDocument', path),
   writeClipboard: (text) => ipcRenderer.invoke('astra:writeClipboard', text),
+  exportMessageSelection: (revision, id, messageIds) => ipcRenderer.invoke('astra:exportMessageSelection', revision, id, messageIds),
   exportConversation: (id, format) => ipcRenderer.invoke('astra:exportConversation', id, format),
   reviewConversationChanges: (conversationId, messageId) => ipcRenderer.invoke('astra:reviewConversationChanges', conversationId, messageId),
   listConversationChangeFiles: (conversationId, messageId, page) => ipcRenderer.invoke('astra:listConversationChangeFiles', conversationId, messageId, page),

@@ -109,6 +109,7 @@ import { CompletionSoundSettings } from './CompletionSoundSettings'
 import { MessageNavigation } from './MessageNavigation'
 import { captureChatReadingPosition, type ChatReadingPosition } from './chat-reading-position'
 import { MessageList } from './MessageList'
+import { MessageSelectionExport } from './MessageSelectionExport'
 import { formatReplyQuote, replyQuoteSources } from './reply-quote'
 import { MESSAGE_PAGE_SIZE, messagePageEnd, messageWindowStart, nextVisibleMessageCount } from './message-window'
 import { beginPendingConversationSelection, clearAcknowledgedConversationSelection, completePendingConversationSelection, failPendingConversationSelection, type PendingConversationSelection } from './conversation-selection'
@@ -1049,6 +1050,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [contextOpen, setContextOpen] = useState(false)
   const [taskInboxOpen, setTaskInboxOpen] = useState(false)
   const [taskTemplateTarget, setTaskTemplateTarget] = useState<string | null>(null)
+  const [exportSelection, setExportSelection] = useState<{ revision: number; id: string }>()
   const [artifactConversationId, setArtifactConversationId] = useState<string | null>(null)
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
@@ -3002,8 +3004,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 items: [
                   { key: 'markdown', label: ui("导出为 Markdown"), icon: <FileTextOutlined /> },
                   { key: 'json', label: ui("导出为 JSON"), icon: <CodeOutlined /> },
+                  { key: 'selected', label: ui("选择消息后导出"), icon: <FileTextOutlined />, disabled: !conversation || Boolean(pendingConversationId) },
                 ],
-                onClick: ({ key }) => exportConversation(key === 'json' ? 'json' : 'markdown'),
+                onClick: ({ key }) => {
+                  if (key === 'selected') {
+                    if (conversation) setExportSelection({ revision: snapshot.authRevision, id: conversation.id })
+                  } else exportConversation(key === 'json' ? 'json' : 'markdown')
+                },
               }}
               trigger={['click']}
             >
@@ -3805,6 +3812,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         onSave={saveWorkspaceAppearance}
       />
 
+      {exportSelection?.revision === snapshot.authRevision && exportSelection.id === conversation?.id && !pendingConversationId && (
+        <MessageSelectionExport key={conversation.id} revision={snapshot.authRevision}
+          conversation={conversation} onClose={() => setExportSelection(undefined)} />
+      )}
       {taskInboxOpen && (
         <TaskInbox items={snapshot.taskInbox ?? []}
           onClose={() => setTaskInboxOpen(false)}
