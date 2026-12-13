@@ -92,6 +92,7 @@ const api: DesktopApi = {
   reportDisplayedConversation: (id, revision) => ipcRenderer.invoke('astra:reportDisplayedConversation', id, revision),
   openNotification: (id) => ipcRenderer.invoke('astra:openNotification', id),
   markAllNotificationsRead: () => ipcRenderer.invoke('astra:markAllNotificationsRead'),
+  openTaskInboxItem: (revision, id) => ipcRenderer.invoke('astra:openTaskInboxItem', revision, id),
   updateConversationMetadata: (ids, patch) => ipcRenderer.invoke('astra:updateConversationMetadata', ids, patch),
   deleteConversations: (ids) => ipcRenderer.invoke('astra:deleteConversations', ids),
   deleteConversation: (id) => ipcRenderer.invoke('astra:deleteConversation', id),
