@@ -82,6 +82,7 @@ import { ArtifactSearchPreview } from './ArtifactSearchPreview'
 import type { ConversationArtifactResult } from '@shared/types'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
+import { ProjectQuickOpen } from './ProjectQuickOpen'
 import { SubagentActivityRail } from './SubagentActivityRail'
 import { conversationMentionAt } from './conversation-mentions'
 import { isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
@@ -1028,6 +1029,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [messageEditValue, setMessageEditValue] = useState('')
   const [messageActionBusy, setMessageActionBusy] = useState(false)
   const [checkpointBusy, setCheckpointBusy] = useState(false)
+  const [quickOpen, setQuickOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteQuery, setPaletteQuery] = useState('')
   const [paletteSearch, setPaletteSearch] = useState<Awaited<ReturnType<typeof window.astraDesktop.searchConversations>>>([])
@@ -2221,6 +2223,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         event.preventDefault()
         setSettingsOpen(true)
       }
+      if (event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.isComposing && event.key.toLowerCase() === 'p') {
+        event.preventDefault()
+        if (view === 'chat' && !settingsOpen && !pendingConversationId) {
+          setPaletteOpen(false)
+          setQuickOpen(true)
+        }
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setPaletteOpen(true)
@@ -2230,7 +2239,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [newConversation])
+  }, [newConversation, pendingConversationId, settingsOpen, view])
 
   useEffect(() => {
     const query = paletteQuery.trim()
@@ -2321,6 +2330,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         label: ui("新建会话"),
         detail: ui("当前工作区"),
         run: newConversation,
+      },
+      {
+        id: 'quick-open',
+        section: ui("命令"),
+        icon: <FileTextOutlined />,
+        label: ui("快速打开项目文件"),
+        detail: "⌘P",
+        run: () => { setView('chat'); setQuickOpen(true) },
       },
       {
         id: 'task-inbox',
@@ -3860,6 +3877,18 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         onSave={saveWorkspaceAppearance}
       />
 
+      {quickOpen && view === 'chat' && activeWorkspace && !pendingConversationId && (
+        <ProjectQuickOpen key={JSON.stringify([snapshot.authRevision, composerKey])}
+          revision={snapshot.authRevision} workspaceName={activeWorkspace.name} target={conversationTarget}
+          onClose={() => setQuickOpen(false)}
+          onOpen={(preview) => {
+            setQuickOpen(false)
+            if (!preview) return
+            closeDocument()
+            setBrowserOpen(false)
+            setDocumentPreview(preview)
+          }} />
+      )}
       {taskInboxOpen && (
         <TaskInbox items={snapshot.taskInbox ?? []}
           onClose={() => setTaskInboxOpen(false)}

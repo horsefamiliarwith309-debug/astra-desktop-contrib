@@ -1256,6 +1256,8 @@ export type DesktopApi = {
   flushQueuedMessages(conversationId: string): Promise<void>
   openAttachment(path: string): Promise<void>
   openExternal(url: string): Promise<void>
+  searchProjectFiles(revision: number, target: ConversationTarget, query: string): Promise<string[]>
+  openProjectFile(revision: number, target: ConversationTarget, file: string): Promise<DocumentPreview | null>
   readDocument(path: string): Promise<DocumentPreview>
   openDocument(path: string, target?: DocumentOpenTarget): Promise<void>
   saveDocumentAs(path: string): Promise<string | null>
