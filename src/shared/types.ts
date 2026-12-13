@@ -312,6 +312,31 @@ export interface DelegatedAgent {
 
 export type ResolvedDelegatedAgent = DelegatedAgent & { scope: DelegatedAgentScope }
 
+export type RoleMemorySource = {
+  conversationId: string
+  messageId: string
+  title: string
+  verifiedAt: string
+  commands: string[]
+}
+
+export type RoleMemoryInput = {
+  sourceConversationId: string
+  sourceMessageId: string
+  steps: string
+  acceptance: string
+  delivery: string
+}
+
+export type RoleMemory = Pick<RoleMemoryInput, 'steps' | 'acceptance' | 'delivery'> & {
+  owner: string
+  workspaceId: string
+  workspacePath: string
+  roleKey: string
+  source: RoleMemorySource
+  updatedAt: string
+}
+
 export interface DelegatedAgentCatalog {
   user: DelegatedAgent[]
   project: DelegatedAgent[]
@@ -1214,6 +1239,8 @@ export type DesktopApi = {
   attachConversationReferences(conversationId: string, ids: string[]): Promise<Conversation>
   dispatchConversationInstruction(originConversationId: string, targetConversationId: string | null, instruction: string, requestId?: string, scope?: DelegatedTaskWorkspace['mode'], agentId?: string): Promise<CollaborationTask>
   readDelegatedAgents(workspaceId: string): Promise<DelegatedAgentCatalog>
+  readRoleMemories(revision: number, workspaceId: string): Promise<{ memories: Omit<RoleMemory, 'owner' | 'workspacePath'>[]; sources: RoleMemorySource[] }>
+  saveRoleMemory(revision: number, workspaceId: string, roleKey: string, input: RoleMemoryInput | null): Promise<void>
   saveDelegatedAgents(workspaceId: string, scope: DelegatedAgentScope, input: string): Promise<void>
   cancelCollaborationTask(taskId: string): Promise<CollaborationTask>
   retryCollaborationTask(taskId: string): Promise<CollaborationTask>

@@ -12,6 +12,7 @@ import { UpdateService } from './update-service'
 import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
+import { confirmedRoleSources, RoleMemoryStore, roleMemoryInstructions, validateRoleMemoryInput } from './role-memory'
 import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, taskSandbox } from './task-workspace'
 import { receiveTaskDelivery, taskCheckoutHead, taskDelivery, taskDeliveryDiff } from './task-delivery'
 import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidance, releaseSettledGuidance, settleGuidance, submitGuidance, updateGuidance } from './interjection'
@@ -559,6 +560,11 @@ function releaseProcess(current: AstraProcess): void {
 async function stopProcessInstance(current: AstraProcess): Promise<void> {
   releaseProcess(current)
   await current.stop()
+}
+
+let memoriesByRole: RoleMemoryStore | undefined
+function roleMemories() {
+  return memoriesByRole ??= new RoleMemoryStore(path.join(app.getPath('userData'), 'role-memories.json'))
 }
 
 function moiOwner(session?: MoiSession): string | undefined {
@@ -2931,9 +2937,20 @@ async function startTurn(
       if (collaborationTask.deliveryBase) await store.save()
     }
     const instructions = workspace.instructionsEnabled === false ? null : await readWorkspaceInstructions(workspace)
+    const project = data.workspaces.find((item) => item.id === conversation.workspaceId)
+    const savedRole = delegatedAgent && project
+      ? (await roleMemories().list(moiOwner(observed.session) ?? 'local', project.id).catch(() => []))
+        .find((item) => item.roleKey === delegatedAgent.scope + ':' + delegatedAgent.id)
+      : undefined
+    await requireRuntimeAuth(revision)
     const turnInstructions = [
       instructions?.content,
       delegatedAgent?.prompt,
+      savedRole && project
+        ? savedRole.workspacePath === project.path
+          ? roleMemoryInstructions(savedRole)
+          : 'The project directory has changed. If asked to reuse a saved role workflow, ask the user to review it for the current directory before applying it.'
+        : '',
       !delegatedAgent && !effectiveExecution.scheduledRunId && !conversation.delegatedWorkspace
         ? 'When you choose to delegate related parts of a user task to multiple subagents, put the same short assignment roster in each spawn brief: named roles, each responsibility, inputs they depend on, and recipients of their deliverables. Give each dependent agent exact active peer handles as soon as available through the native agent messaging tool. Ask senders to share confirmed findings and evidence references with the agents that need them, and each recipient to acknowledge the usable result. If direct delivery is unavailable or a peer is no longer active, collect the outcome and relay it in the dependent child brief or report the blocked handoff. Use only the existing delegation scope, avoid sharing full transcripts, and keep independent delegations independent.'
         : '',
@@ -4680,6 +4697,42 @@ function desktopCommands(): DesktopCommands {
       const workspace = (await store.load()).workspaces.find((item) => item.id === workspaceId)
       if (!workspace) throw new Error('工作区不存在。')
       return readDelegatedAgents(app.getPath('userData'), workspace.path)
+    },
+    readRoleMemories: async (revision, workspaceId) => {
+      const owner = composerDraftOwner(revision)
+      await conversationPersistence.hydrate()
+      const data = store.getCurrent()
+      if (!data.workspaces.some((item) => item.id === workspaceId)) throw new Error('工作区不存在。')
+      const rows = await roleMemories().list(owner, workspaceId)
+      composerDraftOwner(revision)
+      const sources = data.conversations.filter((item) => item.workspaceId === workspaceId && visibleConversation(item))
+        .flatMap((item) => confirmedRoleSources(item.id, item.title, item.messages))
+        .sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt)).slice(0, 30)
+      const memories = rows.map(({ owner: _owner, workspacePath: _path, ...item }) => item)
+      return { memories, sources }
+    },
+    saveRoleMemory: async (revision, workspaceId, roleKey, input) => {
+      const owner = composerDraftOwner(revision)
+      await conversationPersistence.hydrate()
+      const data = store.getCurrent()
+      const project = data.workspaces.find((item) => item.id === workspaceId)
+      if (!project) throw new Error('工作区不存在。')
+      if (typeof roleKey !== 'string' || !/^(?:user|project):[a-z][a-z0-9-]{0,39}$/.test(roleKey)) throw new Error('Agent 定义格式无效。')
+      if (input === null) {
+        composerDraftOwner(revision)
+        return roleMemories().update(owner, workspaceId, roleKey)
+      }
+      const { effective } = await readDelegatedAgents(app.getPath('userData'), project.path)
+      if (!effective.some((agent) => agent.enabled && agent.scope + ':' + agent.id === roleKey)) throw new Error('Agent 未启用或不允许此调用。')
+      const conversation = data.conversations.find((item) => item.id === input.sourceConversationId && item.workspaceId === workspaceId && visibleConversation(item))
+      const source = conversation && confirmedRoleSources(conversation.id, conversation.title, conversation.messages)
+        .find((item) => item.messageId === input.sourceMessageId)
+      if (!source) throw new Error(ui("请选择有已确认验证结果的回复。"))
+      const fields = validateRoleMemoryInput(input)
+      composerDraftOwner(revision)
+      await roleMemories().update(owner, workspaceId, roleKey, {
+        ...fields, source, workspacePath: project.path, updatedAt: new Date().toISOString(),
+      })
     },
     saveDelegatedAgents: async (workspaceId, scope, input) => {
       const workspace = (await store.load()).workspaces.find((item) => item.id === workspaceId)
