@@ -1,6 +1,6 @@
 import { memo, useMemo, type KeyboardEvent } from 'react'
 import { Button, Tooltip } from 'antd'
-import { ArrowDownOutlined, ArrowRightOutlined, ArrowUpOutlined, CloseOutlined, CopyOutlined, EditOutlined, FileTextOutlined } from '@ant-design/icons'
+import { ArrowDownOutlined, ArrowRightOutlined, ArrowUpOutlined, CloseOutlined, CopyOutlined, EditOutlined, FileTextOutlined, RollbackOutlined } from '@ant-design/icons'
 import { ui } from '@shared/ui-language'
 import type { ChatMessage, Conversation, TaskCheckpoint } from '@shared/types'
 import type { LinkAction, LinkActionContext } from './links'
@@ -14,12 +14,14 @@ function QueuedMessageView({
   onEdit,
   onCopy,
   onCancel,
+  onRecall,
 }: {
   message: ChatMessage
   submittingFirst?: boolean
   onEdit: () => void
   onCopy: () => void
   onCancel: () => void
+  onRecall?: () => void
 }) {
   const label = message.interjection === true ? ui("插话") : submittingFirst ? ui("正在发送") : ui("等待发送")
   return (
@@ -29,6 +31,8 @@ function QueuedMessageView({
         <div className="queued-message-actions">
           <Tooltip title={ui`编辑${label}`}><Button type="text" size="small" icon={<EditOutlined />} aria-label={ui`编辑${label}`} onClick={onEdit} /></Tooltip>
           <Tooltip title={ui`复制${label}`}><Button type="text" size="small" icon={<CopyOutlined />} aria-label={ui`复制${label}`} onClick={onCopy} /></Tooltip>
+          {onRecall && <Tooltip title={ui("撤回到草稿")}><Button type="text" size="small" icon={<RollbackOutlined />}
+            aria-label={ui("撤回到草稿")} onClick={onRecall} /></Tooltip>}
           <Tooltip title={ui`取消${label}`}><Button type="text" size="small" icon={<CloseOutlined />} aria-label={ui`取消${label}`} onClick={onCancel} /></Tooltip>
         </div>
       </div>
@@ -79,6 +83,7 @@ export const MessageList = memo(function MessageList({
   onEditQueued,
   onCopyQueued,
   onCancelQueued,
+  onRecallQueued,
 }: {
   conversation: Conversation
   start: number
@@ -109,6 +114,7 @@ export const MessageList = memo(function MessageList({
   onEditQueued: (conversationId: string, message: ChatMessage) => void
   onCopyQueued: (message: ChatMessage) => void
   onCancelQueued: (conversationId: string, messageId: string) => void
+  onRecallQueued?: (messageId: string) => void
 }) {
   const messages = conversation.messages
   const recaps = useMemo(() => buildTaskRecaps(messages), [messages])
@@ -138,6 +144,7 @@ export const MessageList = memo(function MessageList({
               onEdit={() => onEditQueued(conversation.id, item)}
               onCopy={() => onCopyQueued(item)}
               onCancel={() => onCancelQueued(conversation.id, item.id)}
+              onRecall={!item.collaborationTaskId && onRecallQueued && item.id !== submittingFirstId ? () => onRecallQueued(item.id) : undefined}
             />
           )
         }

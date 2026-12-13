@@ -108,6 +108,7 @@ const api: DesktopApi = {
   sendMessage: (text, files, target, mode, revision, referenceIds, draftAttempt) => ipcRenderer.invoke('astra:sendMessage', text, files, target, mode, revision, referenceIds, draftAttempt),
   updateConversationModel: (target, patch) => ipcRenderer.invoke('astra:updateConversationModel', target, patch),
   updateQueuedMessage: (conversationId, messageId, text) => ipcRenderer.invoke('astra:updateQueuedMessage', conversationId, messageId, text),
+  recallQueuedMessage: (revision, conversationId, messageId) => ipcRenderer.invoke('astra:recallQueuedMessage', revision, conversationId, messageId),
   cancelQueuedMessage: (conversationId, messageId) => ipcRenderer.invoke('astra:cancelQueuedMessage', conversationId, messageId),
   flushQueuedMessages: (conversationId) => ipcRenderer.invoke('astra:flushQueuedMessages', conversationId),
   actOnSubagent: (parentId, childId, action) => ipcRenderer.invoke('astra:actOnSubagent', parentId, childId, action),
