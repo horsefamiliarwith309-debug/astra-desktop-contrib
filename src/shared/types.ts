@@ -339,6 +339,20 @@ export interface TaskDelivery {
 }
 export type TaskDeliveryRequest = Pick<TaskDelivery, 'targetHead' | 'targetBranch' | 'sourceHead'> & { commits: string[] }
 
+export type CollaborationRecoveryAction = 'continue' | 'redispatch' | 'dismiss' | 'recover-result'
+
+export interface CollaborationRecoveryInspection {
+  state: 'unknown' | 'active' | 'stopped' | 'completed'
+  detail: string
+  workspace?: string
+  head?: string
+  runId?: string
+  turnId?: string
+  lastTool?: { name: string; status: ToolStatus }
+  result?: string
+  actions: CollaborationRecoveryAction[]
+}
+
 export interface CollaborationTask {
   id: string
   originConversationId: string
@@ -352,6 +366,8 @@ export interface CollaborationTask {
   result?: string
   error?: string
   retryOf?: string
+  executionReceipt?: { threadId: string; turnId: string; runId?: string; messageId: string; workspace: string; generation?: string }
+  restartRecovery?: { resolved?: CollaborationRecoveryAction }
   deliveryBase?: string
   deliveryHead?: string
   executionWorkspace?: DelegatedTaskWorkspace
@@ -1216,6 +1232,8 @@ export type DesktopApi = {
   saveDelegatedAgents(workspaceId: string, scope: DelegatedAgentScope, input: string): Promise<void>
   cancelCollaborationTask(taskId: string): Promise<CollaborationTask>
   retryCollaborationTask(taskId: string): Promise<CollaborationTask>
+  inspectCollaborationRecovery(taskId: string): Promise<CollaborationRecoveryInspection>
+  resolveCollaborationRecovery(taskId: string, action: CollaborationRecoveryAction): Promise<CollaborationTask>
   getTaskDelivery(taskId: string): Promise<TaskDelivery>
   readTaskDeliveryDiff(taskId: string, id: string): Promise<string>
   receiveTaskDelivery(taskId: string, request: TaskDeliveryRequest): Promise<{ count: number; conflicts: string[] }>

@@ -3,6 +3,13 @@ import type { CollaborationTask, Conversation } from '@shared/types'
 export const COLLABORATION_RESTART_INTERRUPT_REASON = 'Astra Desktop 重启前，这次协作仍在运行。为避免重复执行，已标记停止，请确认后重试。'
 export const COLLABORATION_QUEUE_INCOMPLETE_REASON = '协作队列状态不完整。为避免重复执行，已标记停止，请确认后重试。'
 
+export function collaborationRecoveryState(status?: string): 'completed' | 'stopped' | 'active' | 'unknown' {
+  if (/^(completed|succeeded|finished)$/i.test(status ?? '')) return 'completed'
+  if (/^(failed|cancelled|canceled|interrupted|stopped)$/i.test(status ?? '')) return 'stopped'
+  if (/^(running|queued|pending|in_progress|waiting|waiting_approval)$/i.test(status ?? '')) return 'active'
+  return 'unknown'
+}
+
 export interface CollaborationRecoveryPlan {
   resumeConversationIds: string[]
   interruptTasks: Array<{ taskId: string; reason: string }>

@@ -3,6 +3,7 @@ import type { CollaborationTask, Conversation } from '@shared/types'
 import {
   COLLABORATION_QUEUE_INCOMPLETE_REASON,
   COLLABORATION_RESTART_INTERRUPT_REASON,
+  collaborationRecoveryState,
   interruptRecoveredConversationRuntime,
   planCollaborationRecovery,
 } from '../src/main/collaboration-recovery'
@@ -107,5 +108,15 @@ describe('collaboration restart recovery', () => {
     ])
     expect(plan.resumeConversationIds).toEqual([])
     expect(plan.interruptTasks.map((item) => item.taskId)).toEqual(['archived-task', 'unavailable-task', 'missing-task'])
+  })
+})
+
+describe('verified collaboration recovery', () => {
+  it('requires a recognized terminal service state', () => {
+    expect(collaborationRecoveryState('completed')).toBe('completed')
+    expect(collaborationRecoveryState('interrupted')).toBe('stopped')
+    expect(collaborationRecoveryState('waiting_approval')).toBe('active')
+    expect(collaborationRecoveryState('unreachable')).toBe('unknown')
+    expect(collaborationRecoveryState()).toBe('unknown')
   })
 })

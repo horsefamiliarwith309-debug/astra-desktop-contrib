@@ -219,6 +219,7 @@ async function launch() {
       ASTRA_FAKE_TURN_LOG: turnLog,
       ASTRA_FAKE_ISOLATED_LOG: '1',
       ASTRA_FAKE_TURN_DELAY_MS: '1200',
+      ASTRA_FAKE_SUBAGENT_STATE: path.join(evidence, 'recovery-run.json'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -580,6 +581,12 @@ async function verifyCollaboration() {
   const queuedBeforeRestart = await dispatch('origin-b', 'target-c', '重启后排队')
   await waitTask(runningBeforeRestart.id, 'running')
   await waitTask(queuedBeforeRestart.id, 'queued')
+  await waitFor(`window.astraDesktop.getSnapshot().then((value) => value.collaborationTasks.some((task) =>
+    task.id === ${JSON.stringify(runningBeforeRestart.id)} && task.executionReceipt?.runId === 'restart-recovery-run'))`, 15_000, 'persisted run receipt')
+  await writeFile(path.join(evidence, 'recovery-run.json'), JSON.stringify({
+    run_tree: { runs: [{ run_id: 'restart-recovery-run', depth: 0, status: 'completed' }] },
+    transcript: { items: [{ run_id: 'restart-recovery-run', role: 'assistant', content: '已确认的协作成果。' }] },
+  }))
   const holdTurnsBefore = (await turns()).filter((turn) => turn.text.includes('[hold] 重启前运行')).length
   assert.equal(holdTurnsBefore, 1)
   await stop('SIGKILL')
@@ -603,7 +610,22 @@ async function verifyCollaboration() {
   assert.equal(recoveredTarget.messages.some((message) => message.status === 'streaming'), false)
   await openAppNavigation(evaluate, waitFor, '协作中心')
   await waitFor('document.querySelector(".collaboration-view")?.textContent.includes("重启后排队")')
+  await evaluate(`[...document.querySelectorAll('.collaboration-task-actions button')].find((button) =>
+    button.getAttribute('aria-label')?.includes(${JSON.stringify(runningBeforeRestart.id)})).click()`)
+  await waitFor('document.querySelector(".collaboration-result-drawer")?.textContent.includes("重启中断恢复")')
+  await evaluate(`[...document.querySelectorAll('.collaboration-result-drawer button')].find((button) =>
+    button.textContent.trim() === '检查原任务').click()`)
+  await waitFor('document.querySelector(".collaboration-result-drawer")?.textContent.includes("取回已完成结果")')
   await screenshot('collaboration-restart-recovery-1440')
+  await screenshot('collaboration-restart-recovery-390', 390, 844)
+  const inspect = (method, ...args) => evaluate(`window.astraDesktop.${method}(${args.map((arg) => JSON.stringify(arg)).join(',')})`)
+  const recovery = await inspect('inspectCollaborationRecovery', runningBeforeRestart.id)
+  assert.deepEqual(recovery.actions, ['recover-result', 'dismiss'])
+  await inspect('resolveCollaborationRecovery', runningBeforeRestart.id, 'recover-result')
+  assert.equal((await waitTask(runningBeforeRestart.id, 'completed')).result, '已确认的协作成果。')
+  assert.equal((await turns()).filter((turn) => turn.text.includes('[hold] 重启前运行')).length, 1)
+  assert.deepEqual((await inspect('inspectCollaborationRecovery', runningBeforeRestart.id)).actions, [])
+  await evaluate('document.querySelector(".collaboration-result-drawer .ant-drawer-close").click()')
 
   await evaluate('window.astraDesktop.createWorkspace("collaboration-removable")')
   await evaluate('window.astraDesktop.removeWorkspace("workspace")')
