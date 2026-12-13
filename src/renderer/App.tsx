@@ -1678,8 +1678,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
   }, [conversation])
 
-  useEffect(() => {
-    if (!notificationTarget || notificationTarget.conversationId !== conversation?.id) return
+  useLayoutEffect(() => {
+    if (!notificationTarget || view !== 'chat' || notificationTarget.conversationId !== conversation?.id) return
     if (notificationTarget.messageId) {
       const index = conversation.messages.findIndex((item) => item.id === notificationTarget.messageId)
       if (index < 0 && notificationTarget.searchHit && !pendingConversationId) {
@@ -1695,22 +1695,19 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         return
       }
     }
-    const frame = requestAnimationFrame(() => {
-      const element = notificationTarget.approvalId
-        ? document.getElementById(`approval-${notificationTarget.approvalId}`)
-        : notificationTarget.messageId
-          ? document.getElementById(`message-${notificationTarget.messageId}`)
-          : null
-      if (!element) return
-      followLatestRef.current = false
-      setShowJumpToLatest(true)
-      element.scrollIntoView({ behavior: 'instant', block: 'center' })
-      element.classList.add('notification-focus')
-      if (notificationTarget.openDiff) element.querySelector<HTMLButtonElement>('.change-summary-actions button')?.click()
-      window.setTimeout(() => element.classList.remove('notification-focus'), 1800)
-      setNotificationTarget(null)
-    })
-    return () => cancelAnimationFrame(frame)
+    const element = notificationTarget.approvalId
+      ? document.getElementById(`approval-${notificationTarget.approvalId}`)
+      : notificationTarget.messageId
+        ? document.getElementById(`message-${notificationTarget.messageId}`)
+        : null
+    if (!element) return
+    followLatestRef.current = false
+    setShowJumpToLatest(true)
+    element.scrollIntoView({ behavior: 'instant', block: 'center' })
+    element.classList.add('notification-focus')
+    if (notificationTarget.openDiff) element.querySelector<HTMLButtonElement>('.change-summary-actions button')?.click()
+    window.setTimeout(() => element.classList.remove('notification-focus'), 1800)
+    setNotificationTarget(null)
   }, [notificationTarget, conversation, messageStart, messageEnd, totalMessages, approval?.id, view, pendingConversationId, message])
 
   const jumpToLatest = useCallback(() => {
