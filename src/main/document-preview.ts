@@ -29,6 +29,10 @@ export async function resolveDocumentFile(workspacePath: string, value: string):
   return resolved
 }
 
+export function supportsDocumentPreview(file: string, size: number): boolean {
+  return size <= MAX_DOCUMENT_BYTES && DOCUMENT_EXTENSIONS.has(path.extname(file).toLowerCase())
+}
+
 export async function readDocumentPreview(workspacePath: string, value: string): Promise<DocumentPreview> {
   const resolved = await resolveDocumentFile(workspacePath, value)
   const info = await stat(resolved)

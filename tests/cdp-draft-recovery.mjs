@@ -141,6 +141,32 @@ try {
   await stop()
   await launch()
   assert.equal((await call('getSnapshot')).conversations.find((chat) => chat.id === 'draft-a').messages.filter((entry) => entry.text === 'Draft Alpha').length, 1)
+
+  await call('selectConversation', 'draft-a')
+  await waitFor(async () => (await editorValue()) === '', 'active empty draft')
+  await evaluate('document.querySelector(".composer-input").focus()')
+  await send('Input.insertText', { text: '已有真实草稿' })
+  const target = { workspaceId: 'workspace', conversationId: 'draft-a' }
+  assert.equal((await call('sendMessage', '本轮演示需要审批', [], target, 'queue')).ok, true)
+  const approval = await waitFor(async () => (await call('getSnapshot')).approvals.find((item) => item.conversationId === 'draft-a'), 'first task is waiting for approval')
+  const revision = (await call('getSnapshot')).authRevision
+  const queued = await call('sendMessage', '撤回这条排队指令', [dataFile('recalled.txt', 'recalled attachment')], target, 'queue', revision, ['draft-b'])
+  assert.equal(queued.ok, true, JSON.stringify(queued))
+  await waitFor(() => evaluate('Boolean(document.querySelector(\'button[aria-label="撤回到草稿"]\'))'), 'queue recall action is available')
+  await capture('queue-recall-1440.png', 1440, 900)
+  await evaluate('document.querySelector(\'button[aria-label="撤回到草稿"]\').click()')
+  await waitFor(async () => (await editorValue()) === '已有真实草稿\n\n撤回这条排队指令', 'queue and existing draft merged')
+  assert(await evaluate('document.querySelector(".attachment-preview")?.textContent.includes("recalled.txt")'))
+  assert(await evaluate('document.querySelector(".composer-reference-tags")?.textContent.includes("draft-b")'))
+  await capture('queue-restored-390.png', 390, 844)
+  await call('respondApproval', approval.id, 'allow_once')
+  await waitFor(async () => !(await call('getSnapshot')).runningConversationIds.includes('draft-a'), 'running task completes')
+  assert(!(await call('getSnapshot')).conversations.find((chat) => chat.id === 'draft-a').messages.some((entry) => entry.text === '撤回这条排队指令'))
+  await stop()
+  await launch()
+  await waitFor(async () => (await editorValue()) === '已有真实草稿\n\n撤回这条排队指令', 'recalled draft survives restart')
+  assert(await evaluate('document.querySelector(".attachment-preview")?.textContent.includes("recalled.txt")'))
+
   console.log('PASS:', evidence)
 } finally {
   await stop()

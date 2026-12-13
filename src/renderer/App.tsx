@@ -82,6 +82,7 @@ import { ArtifactSearchPreview } from './ArtifactSearchPreview'
 import type { ConversationArtifactResult } from '@shared/types'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
+import { ProjectQuickOpen } from './ProjectQuickOpen'
 import { SubagentActivityRail } from './SubagentActivityRail'
 import { conversationMentionAt } from './conversation-mentions'
 import { isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
@@ -982,6 +983,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [interjectionFeedbacks, setInterjectionFeedbacks] = useState<Record<string, ComposerInterjectionFeedback>>({})
   const [sendingScopes, setSendingScopes] = useState<Set<string>>(() => new Set())
   const submittingRef = useRef(new Set<string>())
+  const recallingRef = useRef(new Set<string>())
+  const [recallingDrafts, setRecallingDrafts] = useState<ReadonlySet<string>>(() => new Set())
   const [updateState, setUpdateState] = useState<UpdateSnapshot>()
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false)
@@ -1027,6 +1030,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [messageEditValue, setMessageEditValue] = useState('')
   const [messageActionBusy, setMessageActionBusy] = useState(false)
   const [checkpointBusy, setCheckpointBusy] = useState(false)
+  const [quickOpen, setQuickOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteQuery, setPaletteQuery] = useState('')
   const [paletteSearch, setPaletteSearch] = useState<Awaited<ReturnType<typeof window.astraDesktop.searchConversations>>>([])
@@ -1055,7 +1059,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
-  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean; searchHit?: boolean }) | null>(null)
+  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean; searchHit?: boolean; stepId?: string }) | null>(null)
   const [pendingSelection, setPendingSelection] = useState<PendingConversationSelection | null>(null)
   const pendingConversationId = clearAcknowledgedConversationSelection(pendingSelection, snapshot?.revision ?? 0)?.id ?? null
   const [messageWindow, setMessageWindow] = useState<{ conversationId: string; visibleCount: number; messageCount: number } | null>(null)
@@ -1269,7 +1273,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     return draftWrites.current
   }, [])
   const updateDraft = useCallback((update: (current: ComposerDraft) => ComposerDraft, key = composerKey, persist = true) => {
-    if (!draftsReady || draftRevision !== accountRevisionRef.current) return
+    if (!draftsReady || draftRevision !== accountRevisionRef.current || recallingRef.current.has(key)) return
     const previous = draftValues.current[key] || EMPTY_COMPOSER
     const next = update(previous)
     const all = { ...draftValues.current }
@@ -1679,6 +1683,19 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     if (conversation) setNotificationTarget({ conversationId: conversation.id, messageId, searchHit: true })
   }, [conversation?.id])
 
+  const revealRecapStep = useCallback((messageId: string, stepId: string) => {
+    if (conversation) setNotificationTarget({ conversationId: conversation.id, messageId, stepId })
+  }, [conversation?.id])
+
+  const previewRecapArtifact = useCallback((messageId: string, attachmentId: string) => {
+    const file = conversation?.messages.find((item) => item.id === messageId)?.attachments?.find((item) => item.id === attachmentId)
+    if (!file || !conversation || !activeWorkspace || !snapshot) return
+    setSearchArtifact({ revision: snapshot.authRevision, item: {
+      attachmentId, messageId, conversationId: conversation.id, name: file.name,
+      conversationTitle: conversation.title, workspaceName: activeWorkspace.name, createdAt: conversation.updatedAt,
+    } })
+  }, [activeWorkspace, conversation, snapshot?.authRevision])
+
   const revealOriginalDiff = useCallback((messageId: string) => {
     if (conversation?.messages.some((item) => item.id === messageId && item.changes)) {
       setNotificationTarget({ conversationId: conversation.id, messageId, openDiff: true })
@@ -1713,6 +1730,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     element.scrollIntoView({ behavior: 'instant', block: 'center' })
     element.classList.add('notification-focus')
     if (notificationTarget.openDiff) element.querySelector<HTMLButtonElement>('.change-summary-actions button')?.click()
+    if (notificationTarget.stepId) element.dispatchEvent(new CustomEvent('astra-reveal-step', { detail: notificationTarget.stepId }))
     window.setTimeout(() => element.classList.remove('notification-focus'), 1800)
     setNotificationTarget(null)
   }, [notificationTarget, conversation, messageStart, messageEnd, totalMessages, approval?.id, view, pendingConversationId, message])
@@ -2039,6 +2057,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     })
   }, [execute, metadataBusy, queuedEditConversationId, queuedEditTarget, queuedEditValue])
 
+  const recallQueuedMessage = useCallback((messageId: string) => {
+    if (!conversation || recallingRef.current.has(composerKey) || submittingRef.current.has(composerKey)) return
+    const revision = accountRevisionRef.current
+    const navigation = selectionRequestRef.current
+    recallingRef.current.add(composerKey)
+    setRecallingDrafts(new Set(recallingRef.current))
+    void execute(async () => {
+      let restored: ComposerDraft
+      try {
+        await draftWrites.current
+        if (draftWriteFailed.current.has(composerKey)) throw new Error(ui("请先处理输入框中的草稿，再撤回排队消息。"))
+        restored = await window.astraDesktop.recallQueuedMessage(revision, conversation.id, messageId)
+      } finally {
+        recallingRef.current.delete(composerKey)
+        setRecallingDrafts(new Set(recallingRef.current))
+      }
+      if (revision !== accountRevisionRef.current) return
+      updateDraft(() => restored, composerKey, false)
+      if (navigation === selectionRequestRef.current) requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }))
+    }, ui("已撤回到草稿"))
+  }, [composerKey, conversation?.id, execute, updateDraft])
+
   const cancelQueuedMessage = useCallback((conversationId: string, messageId: string) => {
     void execute(async () => {
       await window.astraDesktop.cancelQueuedMessage(conversationId, messageId)
@@ -2185,6 +2225,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         event.preventDefault()
         setSettingsOpen(true)
       }
+      if (event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.isComposing && event.key.toLowerCase() === 'p') {
+        event.preventDefault()
+        if (view === 'chat' && !settingsOpen && !pendingConversationId) {
+          setPaletteOpen(false)
+          setQuickOpen(true)
+        }
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setPaletteOpen(true)
@@ -2194,7 +2241,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [newConversation])
+  }, [newConversation, pendingConversationId, settingsOpen, view])
 
   useEffect(() => {
     const query = paletteQuery.trim()
@@ -2285,6 +2332,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         label: ui("新建会话"),
         detail: ui("当前工作区"),
         run: newConversation,
+      },
+      {
+        id: 'quick-open',
+        section: ui("命令"),
+        icon: <FileTextOutlined />,
+        label: ui("快速打开项目文件"),
+        detail: "⌘P",
+        run: () => { setView('chat'); setQuickOpen(true) },
       },
       {
         id: 'task-inbox',
@@ -2530,7 +2585,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }
 
   async function submit(mode: SendMessageMode = 'steer') {
-    if (updateHandoff.current || pendingConversationId || !draftsReady) return
+    if (updateHandoff.current || pendingConversationId || !draftsReady || recallingRef.current.has(composerKey)) return
     const text = draft.trim()
     if (conversationReadOnly || !hasComposerInput || submittingRef.current.has(composerKey) || checkpointBusy) return
     if (draftWarnings[composerKey]?.length) {
@@ -3136,12 +3191,15 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 onQuoteReply={conversationReadOnly || !draftsReady ? undefined : addReplyQuote}
                 onRevealQuote={revealReplyQuote}
                 onRevealDiff={revealOriginalDiff}
+                onRevealCheck={revealRecapStep}
+                onPreviewTaskArtifact={previewRecapArtifact}
                 onBranchMessage={branchFromMessage}
                 canRetry={!running && !messageActionBusy}
                 submittingFirstId={submittingFirstId}
                 onEditQueued={openQueuedEdit}
                 onCopyQueued={copyQueuedMessage}
                 onCancelQueued={cancelQueuedMessage}
+                onRecallQueued={draftsReady && !conversationReadOnly && !pendingConversationId && !recallingDrafts.has(composerKey) ? recallQueuedMessage : undefined}
               />
               {firstResponseThinking}
               {reconnecting && (
@@ -3338,6 +3396,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     if (event.key === 'Tab') setDraft(visibleSuggestion)
                     return
                   }
+                  if (event.key === 'ArrowUp' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+                    && !event.repeat && !event.currentTarget.value && !hasComposerInput && !pendingConversationId && !sending
+                    && !voiceInputActive && !draftWarnings[composerKey]?.length) {
+                    const previous = conversation?.messages.slice().reverse().find((item) => item.role === 'user'
+                      && (item.status === 'completed' || item.status === undefined)
+                      && (!item.guidance || item.guidance.status === 'applied' || item.guidance.status === 'returned')
+                      && item.text.trim())
+                    if (previous) {
+                      event.preventDefault()
+                      dismissNextMessageSuggestion()
+                      setDraft(previous.text)
+                      return
+                    }
+                  }
                   const sendKey = commandEnterSends
                     ? event.key === 'Enter' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
                     : plainEnter
@@ -3377,7 +3449,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     void addFiles(files)
                   }
                 }}
-                disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId)}
+                disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId) || recallingDrafts.has(composerKey)}
                 placeholder={visibleSuggestion ? undefined : conversationReadOnly ? ui("此会话仅可查看") : running ? ui("输入补充或写明新的执行方向…") : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? ui("发送消息将新建 Astra 会话…") : ui`给 ${activeWorkspace?.name || 'Astra'} 发送消息，输入 @ 引用对话…`}
                 autoSize={{ minRows: 2, maxRows: 7 }}
                 aria-label={ui("消息输入")}
@@ -3812,6 +3884,18 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         onSave={saveWorkspaceAppearance}
       />
 
+      {quickOpen && view === 'chat' && activeWorkspace && !pendingConversationId && (
+        <ProjectQuickOpen key={JSON.stringify([snapshot.authRevision, composerKey])}
+          revision={snapshot.authRevision} workspaceName={activeWorkspace.name} target={conversationTarget}
+          onClose={() => setQuickOpen(false)}
+          onOpen={(preview) => {
+            setQuickOpen(false)
+            if (!preview) return
+            closeDocument()
+            setBrowserOpen(false)
+            setDocumentPreview(preview)
+          }} />
+      )}
       {exportSelection?.revision === snapshot.authRevision && exportSelection.id === conversation?.id && !pendingConversationId && (
         <MessageSelectionExport key={conversation.id} revision={snapshot.authRevision}
           conversation={conversation} onClose={() => setExportSelection(undefined)} />

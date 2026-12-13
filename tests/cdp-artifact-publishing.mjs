@@ -369,6 +369,28 @@ try {
   await writeFile(testLog, 'PASS 3 checks\n')
   await publish(conversationA, path.basename(report), '文件已发布。')
   await publish(conversationA, path.basename(testLog), '文件已发布。')
+
+  const recap = '[...document.querySelectorAll(".task-recap")].find((entry) => entry.textContent.includes("回归报告.md"))'
+  await waitFor('Boolean(' + recap + ')', 'task recap contains published report')
+  await evaluate(recap + '.querySelector("summary").click()')
+  await waitFor(recap + '.textContent.includes("有验证失败")', 'failed verification is not masked by passing tests')
+  await evaluate('[...(' + recap + ').querySelectorAll("button")].find((button) => button.textContent.includes("运行测试")).click()')
+  await waitFor('Boolean(document.querySelector("[data-run-step].notification-focus"))', 'recap jumps to the exact verification step')
+
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    await evaluate(recap + '.scrollIntoView({ block: "center" })')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
+    const clip = await evaluate('(() => { const {x,y,width,height} = (' + recap + ').getBoundingClientRect(); return {x,y,width,height,scale:1}; })()')
+    const shot = await send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false })
+    await writeFile(path.join(evidence, 'task-recap-' + width + '.png'), Buffer.from(shot.data, 'base64'))
+  }
+  await evaluate('[...(' + recap + ').querySelectorAll("button")].find((button) => button.textContent === "回归报告.md").click()')
+  await waitFor('document.querySelector(".artifact-search-text")?.textContent.includes("全部路径通过")', 'task recap opens report preview')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await waitFor('!document.querySelector(".artifact-search-preview")', 'task recap report closed')
+
   const artifactButton = `document.querySelector('button[aria-label="会话成果"]')`
   await evaluate(`${artifactButton}.click()`)
   await waitFor('document.querySelectorAll(".conversation-artifact").length === 3', 'three current conversation artifacts')
