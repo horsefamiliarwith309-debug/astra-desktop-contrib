@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import readline from 'node:readline'
+import { execFile } from 'node:child_process'
 
 const args = process.argv.slice(2)
 for (const flag of ['--api-url', '--expected-auth-generation']) {
@@ -110,6 +111,33 @@ input.on('line', (line) => {
     }
     activeTurn = { turnId, threadId: frame.params.threadId, delayedStop: /验证实时补充|验证明确停止/.test(prompt), completeOnStop: liveGuidance && /验证实时补充/.test(prompt), approvalClosedOnResponse: prompt === '[qa:approval-response-closed]' }
     send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
+    if (process.env.ASTRA_QA_UI_FLOW && prompt === '使用桌面验收用例检查收件箱') {
+      execFile('astra-desktop-automate', ['verify_local_ui', '{"id":"desktop-inbox"}'], { timeout: 155_000 }, (error, stdout, stderr) => {
+        const result = error ? '验收桥接失败：' + (stdout || stderr || error.message) : stdout
+        appendFileSync(process.env.ASTRA_QA_UI_FLOW, result)
+        complete(turnId, result)
+      })
+      return
+    }
+    if (prompt.includes('Task objective:') && prompt.includes('[relay-qa:')) {
+      const scenario = /\[relay-qa:([a-z]+)\]/.exec(prompt)?.[1]
+      const file = 'result.txt'
+      if (scenario === 'cancel') return
+      if (prompt.includes('Independently verify')) {
+        const observed = readFileSync(file, 'utf8')
+        if (observed === 'draft') complete(turnId, 'VERDICT: FAIL\nExpected corrected output. Reproduce by reading result.txt.')
+        else complete(turnId, 'VERDICT: PASS\nRead result.txt and confirmed corrected output.')
+      } else {
+        const repair = prompt.includes('Fix the issues reported')
+        if (repair && !prompt.includes('Reproduce by reading result.txt.')) {
+          complete(turnId, 'Missing evidence from reviewer.')
+          return
+        }
+        writeFileSync(file, repair || scenario === 'pass' ? 'corrected' : 'draft')
+        complete(turnId, repair ? 'Updated result.txt from review evidence.' : 'Wrote result.txt.')
+      }
+      return
+    }
     if (prompt.includes('按上次方式验收')) {
       const instructions = frame.params.workspaceInstructions ?? frame.params.developerInstructions ?? ''
       const ok = instructions.includes('User-confirmed workflow memory') && instructions.includes('390px') && instructions.includes('pnpm test')

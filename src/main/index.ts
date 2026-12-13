@@ -12,6 +12,8 @@ import { UpdateService } from './update-service'
 import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
+import { captureRelayTree, relayInstruction, relayVerdict } from './agent-relay'
+import type { AgentRelay, AgentRelayStage } from '@shared/types'
 import { confirmedRoleSources, RoleMemoryStore, roleMemoryInstructions, validateRoleMemoryInput } from './role-memory'
 import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, taskSandbox } from './task-workspace'
 import { receiveTaskDelivery, taskCheckoutHead, taskDelivery, taskDeliveryDiff } from './task-delivery'
@@ -43,6 +45,7 @@ import { AutomationBridge } from './automation-bridge'
 import { automationInstructions } from './automation-instructions'
 import { automationRoot, automationWrapperPath } from './automation-paths'
 import { AutomationService } from './automation-service'
+import { verifyLocalUi } from './local-ui-verification'
 import { DesktopAutomationDriver } from './desktop-driver'
 import { readDocumentPreview, resolveDocumentFile, supportsDocumentPreview } from './document-preview'
 import { searchProjectFiles } from './project-file-search'
@@ -234,6 +237,7 @@ const collaborationSessions = new Map<string, { token: string; process: AstraPro
 const pendingCollaborationDispatches = new Map<string, { originConversationId: string; operation: Promise<CollaborationTask> }>()
 const releasingCollaborationWorktrees = new Set<string>()
 const automationProcesses = new Map<string, AstraProcess>()
+const localUiRuns = new Map<string, AbortController>()
 const approvals = new Map<string, { approval: Approval; process: AstraProcess }>()
 const subagentPollers = new Map<string, NodeJS.Timeout>()
 const subagentSyncs = new Map<string, Promise<void>>()
@@ -427,6 +431,7 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
     moiDeployment: auth.session?.astraUrl ?? data.settings.moiDeployment ?? configuredMoiDeployment,
     modelError,
     collaborationTasks: data.collaborationTasks.filter((task) => visibleIds.has(task.targetConversationId)),
+    agentRelays: data.agentRelays.filter((relay) => visibleIds.has(relay.originId)),
     build: { commit: buildInfo.commit, time: buildInfo.time, appVersion: app.getVersion() },
     astraVersion: version,
     astraPath: executable,
@@ -552,6 +557,7 @@ function releaseProcess(current: AstraProcess): void {
   for (const [conversationId, process] of automationProcesses) {
     if (process === current) {
       automationProcesses.delete(conversationId)
+      localUiRuns.get(conversationId)?.abort()
       desktopDriver?.releaseConversation(conversationId)
     }
   }
@@ -1682,6 +1688,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       await active.guidanceDelivery?.catch(console.error)
       returnedGuidanceQueued ||= activeGuidance.some((pending) => pending.status === 'queued')
       activeTurns.delete(conversationId)
+      if (active.collaborationTaskId) scheduleRelayAdvance(active.collaborationTaskId)
       reconnectingTurns.delete(conversationId)
       interruptedTurns.delete(conversationId)
       if (terminalOutcome === 'completed' && !active.scheduledRunId && message?.text.trim()) {
@@ -1777,6 +1784,7 @@ async function failTurn(
       await store.save()
     }
     await finishCollaborationTask(active?.collaborationTaskId, interrupted ? 'interrupted' : 'failed', undefined, text)
+    if (active?.collaborationTaskId) scheduleRelayAdvance(active.collaborationTaskId)
     if (conversation) {
       notifyTurnResult(conversation, outcomeMessage, interrupted ? 'interrupted' : 'failed', active?.collaborationTaskId)
       await settleScheduledConversation(conversation, interrupted ? 'interrupted' : 'failed', outcomeMessage, text)
@@ -2306,6 +2314,87 @@ async function attachConversationReferences(conversationId: string, ids: string[
   return conversation
 }
 
+const relayAdvances = new Set<string>()
+type RelayDispatch = { relay: AgentRelay; stage: AgentRelayStage; reviewPath?: string }
+
+function activeRelayOwnsConversation(conversationId: string): boolean {
+  const data = store.getCurrent()
+  return data.agentRelays.some((relay) => relay.state === 'running' && (relay.implementationId === conversationId
+    || relay.steps.some((step) => data.collaborationTasks.some((task) => task.id === step.taskId && task.targetConversationId === conversationId))))
+}
+
+function assertRelayDispatch(current?: RelayDispatch) {
+  if (current && current.relay.state !== 'running') throw new Error('接力任务已停止。')
+}
+
+function scheduleRelayAdvance(taskId: string) {
+  const data = store.getCurrent()
+  const relay = data.agentRelays.find((item) => item.state === 'running' && item.steps.at(-1)?.taskId === taskId)
+  if (!relay || relayAdvances.has(relay.id)) return
+  relayAdvances.add(relay.id)
+  const revision = authRevision
+  void advanceAgentRelay(relay, taskId, revision).catch(async (error) => {
+    if (relay.state !== 'running') return
+    relay.state = 'blocked'
+    relay.reason = errorText(error)
+    await store.save()
+    await broadcast()
+  }).catch(console.error).finally(() => {
+    relayAdvances.delete(relay.id)
+    const next = relay.steps.at(-1)?.taskId
+    if (next && next !== taskId && data.collaborationTasks.some((item) => item.id === next && ['completed', 'failed', 'interrupted'].includes(item.status))) {
+      scheduleRelayAdvance(next)
+    }
+  })
+}
+
+async function launchRelayStep(relay: AgentRelay, stage: AgentRelayStage, revision: number, previous?: CollaborationTask, reviewPath?: string) {
+  await requireRuntimeAuth(revision)
+  if (relay.state !== 'running') return
+  const taskId = relay.id + ':' + relay.steps.length + ':' + stage
+  relay.steps.push({ stage, taskId, commit: stage === 'review' ? relay.reviewCommit : undefined })
+  await store.save()
+  if (relay.state !== 'running') return
+  await dispatchConversationInstruction(relay.originId, stage === 'repair' ? relay.implementationId! : null,
+    relayInstruction(relay, stage, previous), taskId, undefined, stage === 'review' ? 'read-only' : 'worktree',
+    undefined, false, undefined, { relay, stage, reviewPath })
+}
+
+async function advanceAgentRelay(relay: AgentRelay, taskId: string, revision: number) {
+  const data = store.getCurrent()
+  const current = relay.steps.at(-1)
+  const task = data.collaborationTasks.find((item) => item.id === taskId)
+  const origin = data.conversations.find((item) => item.id === relay.originId && visibleConversation(item))
+  if (!current || current.taskId !== taskId || !task || relay.state !== 'running') return
+  if (!origin || origin.archivedAt) throw new Error('来源会话已不可用。')
+  if (task.status !== 'completed') throw new Error(task.error || '接力步骤未完成，后续步骤已暂停。')
+  await requireRuntimeAuth(revision)
+  if (current.stage === 'implement') relay.implementationId = task.targetConversationId
+  const implementation = data.conversations.find((item) => item.id === relay.implementationId)
+  const workspace = implementation?.delegatedWorkspace
+  const commit = await captureRelayTree(workspace)
+  if (relay.state !== 'running' || current !== relay.steps.at(-1)) return
+  if (current.stage !== 'review') {
+    relay.reviewCommit = commit
+    await launchRelayStep(relay, 'review', revision, task, workspace!.path)
+    return
+  }
+  if (commit !== current.commit) throw new Error('验收期间实现工作区的版本已变化。')
+  const verdict = relayVerdict(task.result)
+  if (!verdict) throw new Error('验收 Agent 未返回可确认的结论和证据。')
+  current.verdict = verdict.verdict
+  if (verdict.verdict === 'pass') {
+    relay.state = 'completed'
+    await store.save()
+    await broadcast()
+  } else if (relay.retries >= 1) {
+    throw new Error('复验仍未通过，已保留返修和验收记录。')
+  } else {
+    relay.retries++
+    await launchRelayStep(relay, 'repair', revision, task)
+  }
+}
+
 async function finishCollaborationTask(
   taskId: string | undefined,
   status: CollaborationTask['status'],
@@ -2371,13 +2460,14 @@ async function dispatchConversationInstruction(
   agentId?: string,
   agentInitiated = false,
   retryModel?: string,
+  relayDispatch?: RelayDispatch,
 ): Promise<CollaborationTask> {
   const pending = requestId ? pendingCollaborationDispatches.get(requestId) : undefined
   if (pending) {
     if (pending.originConversationId !== originConversationId) throw new Error('协作请求 ID 已属于其他来源对话。')
     return pending.operation
   }
-  const operation = performCollaborationDispatch(originConversationId, targetConversationId, instruction, requestId, retryOf, scope, agentId, agentInitiated, retryModel)
+  const operation = performCollaborationDispatch(originConversationId, targetConversationId, instruction, requestId, retryOf, scope, agentId, agentInitiated, retryModel, relayDispatch)
   if (requestId) pendingCollaborationDispatches.set(requestId, { originConversationId, operation })
   try {
     return await operation
@@ -2396,6 +2486,7 @@ async function performCollaborationDispatch(
   agentId?: string,
   agentInitiated = false,
   retryModel?: string,
+  relayDispatch?: RelayDispatch,
 ): Promise<CollaborationTask> {
   const revision = authRevision
   await conversationPersistence.hydrate()
@@ -2409,6 +2500,7 @@ async function performCollaborationDispatch(
       return existing
     }
   }
+  assertRelayDispatch(relayDispatch)
   const origin = data.conversations.find((item) => item.id === originConversationId && visibleConversation(item))
   if (!origin) throw new Error('来源对话不存在。')
   assertCollaborationWorkspaceAvailable(origin)
@@ -2431,6 +2523,9 @@ async function performCollaborationDispatch(
   const depth = validateCollaborationDispatch(origin, target, instruction, data.collaborationTasks)
   if (!target) throw new Error('目标对话不存在。')
   assertCollaborationWorkspaceAvailable(target)
+  if (!relayDispatch && activeRelayOwnsConversation(target.id)) {
+    throw new Error('此会话由正在运行的接力任务占用。')
+  }
   if (targetConversationId === null) {
     if (scope !== undefined && scope !== 'read-only' && scope !== 'worktree') throw new Error('任务工作区模式无效。')
     const source = workspaceForConversation(origin)
@@ -2448,8 +2543,15 @@ async function performCollaborationDispatch(
         target.modelSelection = { model: model.name, reasoningEffort: agent.reasoningEffort }
       }
     }
-    target.delegatedWorkspace = await createTaskWorkspace(delegatedTaskRoot(), target.id, source.path, target.delegatedAgent?.mode ?? scope ?? 'read-only')
-    await requireRuntimeAuth(revision)
+    target.delegatedWorkspace = await createTaskWorkspace(delegatedTaskRoot(), target.id,
+      relayDispatch?.reviewPath ?? source.path, target.delegatedAgent?.mode ?? scope ?? 'read-only')
+    try {
+      await requireRuntimeAuth(revision)
+      assertRelayDispatch(relayDispatch)
+    } catch (error) {
+      if (target.delegatedWorkspace.mode === 'worktree') await releaseTaskWorktree(delegatedTaskRoot(), target.id, target.delegatedWorkspace).catch(console.error)
+      throw error
+    }
     data.conversations.unshift(target)
   }
   const task: CollaborationTask = {
@@ -2481,6 +2583,14 @@ async function performCollaborationDispatch(
   await conversationPersistence.save(target)
   await store.save()
   await broadcast()
+  if (relayDispatch) {
+    if (relayDispatch.relay.state !== 'running') await cancelCollaborationTask(task.id)
+    else void drainQueuedMessages(target.id).catch(async (error) => {
+      await finishCollaborationTask(task.id, 'failed', undefined, errorText(error))
+      scheduleRelayAdvance(task.id)
+    }).catch(console.error)
+    return task
+  }
   await drainQueuedMessages(target.id).catch((error) => {
     if (task.status !== 'failed') throw error
   })
@@ -2563,6 +2673,7 @@ async function cancelCollaborationTask(taskId: string): Promise<CollaborationTas
     await interruptConversation(target.id)
   }
   const latest = data.collaborationTasks.find((item) => item.id === taskId)
+  if (latest?.status === 'interrupted') scheduleRelayAdvance(taskId)
   return latest || task
 }
 
@@ -2787,6 +2898,14 @@ async function retryCollaborationService(): Promise<CapabilityCenterSnapshot> {
 async function recoverCollaborationTasksAfterRestart(): Promise<void> {
   await conversationPersistence.hydrate()
   const data = await store.load()
+  const runningRelays = data.agentRelays.filter((relay) => relay.state === 'running')
+  for (const relay of runningRelays) {
+    relay.state = 'blocked'
+    relay.reason = '应用已重启，接力暂停。请检查已有步骤。'
+    const task = data.collaborationTasks.find((item) => item.id === relay.steps.at(-1)?.taskId)
+    if (task?.status === 'queued') await cancelCollaborationTask(task.id)
+  }
+  if (runningRelays.length) await store.save()
   for (const conversation of data.conversations) {
     if (interruptRecoveredConversationRuntime(conversation)) await conversationPersistence.save(conversation)
   }
@@ -3143,14 +3262,16 @@ async function startTurn(
       permissionMode: effectiveExecution.permissionMode,
     })
     const active = activeTurns.get(conversationId)!
-    if (delegatedAgent) {
+    const relay = data.agentRelays.find((item) => item.steps.at(-1)?.taskId === active.collaborationTaskId && active.collaborationTaskId)
+    if (relay?.state === 'cancelled') void interruptConversation(conversation.id).catch(console.error)
+    if (delegatedAgent || relay) {
       active.budgetTimer = setTimeout(() => {
         if (activeTurns.get(conversationId) !== active) return
         // Close the exact local process group before another task can take over this session.
         void stopProcessInstance(active.process).then(() => {
           if (activeTurns.get(conversationId) === active) return failTurn(conversationId, '已达到 Agent 的运行时间上限。')
         }).catch(console.error)
-      }, delegatedAgent.maxMinutes * 60_000)
+      }, (delegatedAgent?.maxMinutes ?? 15) * 60_000)
     }
     baselineTransferred = true
     const runningCheckpoint = conversation.checkpoints?.find((item) => item.id === turnCheckpointId)
@@ -3347,7 +3468,10 @@ async function sendMessage(
     const prompt = text.trim()
     await conversationPersistence.hydrate()
     let conversation = resolveConversationTarget(target)
-    if (conversation) assertCollaborationWorkspaceAvailable(conversation)
+    if (conversation) {
+      assertCollaborationWorkspaceAvailable(conversation)
+      if (activeRelayOwnsConversation(conversation.id)) throw new Error('此会话由正在运行的接力任务占用。')
+    }
     const initialReferences = resolveConversationReferences(referenceIds, conversation?.id)
     if (!prompt && files.length === 0 && initialReferences.length === 0) throw new Error('请输入消息或添加附件、对话引用。')
     if (conversation?.snapshotReadError) throw new Error(conversation.snapshotReadError)
@@ -3363,6 +3487,7 @@ async function sendMessage(
     // Attachment I/O can overlap a conversation deletion or workspace switch.
     resolveConversationTarget({ workspaceId: conversation.workspaceId, conversationId: conversation.id })
     assertCollaborationWorkspaceAvailable(conversation)
+    if (activeRelayOwnsConversation(conversation.id)) throw new Error('此会话由正在运行的接力任务占用。')
     const references = resolveConversationReferences(referenceIds, conversation.id)
     const legacy = conversation.referencesSeeded ? [] : conversation.references || []
     if (new Set([...legacy, ...references].map((reference) => reference.conversationId)).size > MAX_CONVERSATION_REFERENCES) {
@@ -4692,6 +4817,40 @@ function desktopCommands(): DesktopCommands {
     },
     referenceConversations,
     attachConversationReferences,
+    startAgentRelay: async (revision, conversationId, goal, acceptance) => {
+      await requireRuntimeAuth(revision)
+      const data = store.getCurrent()
+      const origin = data.conversations.find((item) => item.id === conversationId && visibleConversation(item))
+      if (!origin || origin.archivedAt || origin.delegatedWorkspace || origin.scheduledTaskId) throw new Error('请在普通项目会话中启动接力。')
+      if (typeof goal !== 'string' || typeof acceptance !== 'string' || !goal.trim() || !acceptance.trim()
+        || goal.length > 3500 || acceptance.length > 3500) throw new Error('请填写接力目标与验收标准，每项最多 3500 字符。')
+      if (data.agentRelays.some((item) => item.originId === origin.id && item.state === 'running')) throw new Error('当前会话已有接力正在运行。')
+      const relay: AgentRelay = {
+        id: crypto.randomUUID(), originId: origin.id, workspaceId: origin.workspaceId,
+        goal: goal.trim(), acceptance: acceptance.trim(), state: 'running', retries: 0, steps: [],
+      }
+      data.agentRelays.unshift(relay)
+      try {
+        await launchRelayStep(relay, 'implement', revision)
+      } catch (error) {
+        if (relay.state !== 'running') return
+        relay.state = 'blocked'
+        relay.reason = errorText(error)
+        await store.save()
+        await broadcast()
+      }
+    },
+    cancelAgentRelay: async (revision, id) => {
+      await requireRuntimeAuth(revision)
+      const data = store.getCurrent()
+      const relay = data.agentRelays.find((item) => item.id === id && data.conversations.some((origin) => origin.id === item.originId && visibleConversation(origin)))
+      if (!relay || relay.state !== 'running') return
+      relay.state = 'cancelled'
+      await store.save()
+      await broadcast()
+      const idToCancel = relay.steps.at(-1)?.taskId
+      if (idToCancel && data.collaborationTasks.some((task) => task.id === idToCancel)) await cancelCollaborationTask(idToCancel)
+    },
     dispatchConversationInstruction: (origin, target, instruction, requestId, scope, agentId) => dispatchConversationInstruction(origin, target, instruction, requestId, undefined, scope, agentId),
     readDelegatedAgents: async (workspaceId) => {
       const workspace = (await store.load()).workspaces.find((item) => item.id === workspaceId)
@@ -5089,7 +5248,40 @@ async function setupAutomation(): Promise<void> {
     const conversation = [...data.conversations, ...data.subagents].find((item) => item.id === conversationId)
     if (!conversation) throw new Error('浏览器所属会话已不存在。')
     return browsers.get({ workspaceId: conversation.workspaceId, conversationId })
-  }, desktopDriver, publishConversationArtifact)
+  }, desktopDriver, publishConversationArtifact, async (conversationId, profileId, signal) => {
+    const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId && visibleConversation(item))
+    const process = automationProcesses.get(conversationId)
+    if (!conversation || !process || authChange || conversation.delegatedWorkspace) throw new Error('此会话不可运行本地界面验收。')
+    if (localUiRuns.has(conversationId)) throw new Error('当前会话已有界面验收在运行。')
+    const revision = authRevision
+    const controller = new AbortController()
+    localUiRuns.set(conversationId, controller)
+    try {
+      const result = await verifyLocalUi({
+        project: workspaceForConversation(conversation).path,
+        evidenceRoot: path.join(automationRoot(), 'ui-checks'),
+        profileId,
+        signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+        publish: async (file) => {
+          if (revision !== authRevision || automationProcesses.get(conversationId) !== process) throw new Error('验收所属会话已变更。')
+          return publishConversationArtifact(conversationId, file)
+        },
+      })
+      const assistant = conversation.messages.find((message) => message.role === 'assistant' && message.status === 'streaming')
+      if (assistant && revision === authRevision && automationProcesses.get(conversationId) === process) {
+        const now = new Date().toISOString()
+        messageSteps(assistant).push({
+          id: crypto.randomUUID(), kind: 'command', title: '本地界面验收',
+          detail: 'astra-desktop-automate verify_local_ui ' + JSON.stringify({ id: profileId }),
+          status: result.passed ? 'completed' : 'failed', exitCode: result.passed ? 0 : 1, startedAt: now, completedAt: now,
+        })
+        await conversationPersistence.save(conversation)
+      }
+      return result
+    } finally {
+      localUiRuns.delete(conversationId)
+    }
+  })
   automationBridge = new AutomationBridge(automationService, async (conversationId) => automationProcesses.has(conversationId))
   try {
     await automationBridge.start()

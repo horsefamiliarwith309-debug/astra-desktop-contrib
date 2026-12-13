@@ -365,6 +365,21 @@ export interface TaskDelivery {
 }
 export type TaskDeliveryRequest = Pick<TaskDelivery, 'targetHead' | 'targetBranch' | 'sourceHead'> & { commits: string[] }
 
+export type AgentRelayStage = 'implement' | 'review' | 'repair'
+export type AgentRelay = {
+  id: string
+  originId: string
+  workspaceId: string
+  goal: string
+  acceptance: string
+  state: 'running' | 'completed' | 'blocked' | 'cancelled'
+  reason?: string
+  reviewCommit?: string
+  implementationId?: string
+  retries: number
+  steps: Array<{ stage: AgentRelayStage; taskId: string; commit?: string; verdict?: 'pass' | 'fail' }>
+}
+
 export interface CollaborationTask {
   id: string
   originConversationId: string
@@ -1117,6 +1132,7 @@ export interface DesktopSnapshot {
   moiDeployment?: string
   modelError?: string
   collaborationTasks?: CollaborationTask[]
+  agentRelays?: AgentRelay[]
   build?: {
     commit: string
     time: string
@@ -1237,6 +1253,8 @@ export type DesktopApi = {
   searchConversations(query: string, allWorkspaces?: boolean): Promise<ConversationSearchResult[]>
   referenceConversations(ids: string[]): Promise<Conversation>
   attachConversationReferences(conversationId: string, ids: string[]): Promise<Conversation>
+  startAgentRelay(revision: number, conversationId: string, goal: string, acceptance: string): Promise<void>
+  cancelAgentRelay(revision: number, relayId: string): Promise<void>
   dispatchConversationInstruction(originConversationId: string, targetConversationId: string | null, instruction: string, requestId?: string, scope?: DelegatedTaskWorkspace['mode'], agentId?: string): Promise<CollaborationTask>
   readDelegatedAgents(workspaceId: string): Promise<DelegatedAgentCatalog>
   readRoleMemories(revision: number, workspaceId: string): Promise<{ memories: Omit<RoleMemory, 'owner' | 'workspacePath'>[]; sources: RoleMemorySource[] }>
