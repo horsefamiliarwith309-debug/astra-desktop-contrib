@@ -981,6 +981,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [interjectionFeedbacks, setInterjectionFeedbacks] = useState<Record<string, ComposerInterjectionFeedback>>({})
   const [sendingScopes, setSendingScopes] = useState<Set<string>>(() => new Set())
   const submittingRef = useRef(new Set<string>())
+  const recallingRef = useRef(new Set<string>())
+  const [recallingDrafts, setRecallingDrafts] = useState<ReadonlySet<string>>(() => new Set())
   const [updateState, setUpdateState] = useState<UpdateSnapshot>()
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false)
@@ -1267,7 +1269,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     return draftWrites.current
   }, [])
   const updateDraft = useCallback((update: (current: ComposerDraft) => ComposerDraft, key = composerKey, persist = true) => {
-    if (!draftsReady || draftRevision !== accountRevisionRef.current) return
+    if (!draftsReady || draftRevision !== accountRevisionRef.current || recallingRef.current.has(key)) return
     const previous = draftValues.current[key] || EMPTY_COMPOSER
     const next = update(previous)
     const all = { ...draftValues.current }
@@ -2037,6 +2039,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     })
   }, [execute, metadataBusy, queuedEditConversationId, queuedEditTarget, queuedEditValue])
 
+  const recallQueuedMessage = useCallback((messageId: string) => {
+    if (!conversation || recallingRef.current.has(composerKey) || submittingRef.current.has(composerKey)) return
+    const revision = accountRevisionRef.current
+    const navigation = selectionRequestRef.current
+    recallingRef.current.add(composerKey)
+    setRecallingDrafts(new Set(recallingRef.current))
+    void execute(async () => {
+      let restored: ComposerDraft
+      try {
+        await draftWrites.current
+        if (draftWriteFailed.current.has(composerKey)) throw new Error(ui("请先处理输入框中的草稿，再撤回排队消息。"))
+        restored = await window.astraDesktop.recallQueuedMessage(revision, conversation.id, messageId)
+      } finally {
+        recallingRef.current.delete(composerKey)
+        setRecallingDrafts(new Set(recallingRef.current))
+      }
+      if (revision !== accountRevisionRef.current) return
+      updateDraft(() => restored, composerKey, false)
+      if (navigation === selectionRequestRef.current) requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }))
+    }, ui("已撤回到草稿"))
+  }, [composerKey, conversation?.id, execute, updateDraft])
+
   const cancelQueuedMessage = useCallback((conversationId: string, messageId: string) => {
     void execute(async () => {
       await window.astraDesktop.cancelQueuedMessage(conversationId, messageId)
@@ -2528,7 +2552,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }
 
   async function submit(mode: SendMessageMode = 'steer') {
-    if (updateHandoff.current || pendingConversationId || !draftsReady) return
+    if (updateHandoff.current || pendingConversationId || !draftsReady || recallingRef.current.has(composerKey)) return
     const text = draft.trim()
     if (conversationReadOnly || !hasComposerInput || submittingRef.current.has(composerKey) || checkpointBusy) return
     if (draftWarnings[composerKey]?.length) {
@@ -3135,6 +3159,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 onEditQueued={openQueuedEdit}
                 onCopyQueued={copyQueuedMessage}
                 onCancelQueued={cancelQueuedMessage}
+                onRecallQueued={draftsReady && !conversationReadOnly && !pendingConversationId && !recallingDrafts.has(composerKey) ? recallQueuedMessage : undefined}
               />
               {firstResponseThinking}
               {reconnecting && (
@@ -3370,7 +3395,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     void addFiles(files)
                   }
                 }}
-                disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId)}
+                disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId) || recallingDrafts.has(composerKey)}
                 placeholder={visibleSuggestion ? undefined : conversationReadOnly ? ui("此会话仅可查看") : running ? ui("输入补充或写明新的执行方向…") : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? ui("发送消息将新建 Astra 会话…") : ui`给 ${activeWorkspace?.name || 'Astra'} 发送消息，输入 @ 引用对话…`}
                 autoSize={{ minRows: 2, maxRows: 7 }}
                 aria-label={ui("消息输入")}
