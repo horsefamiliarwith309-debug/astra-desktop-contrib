@@ -9,12 +9,16 @@ export class AutomationService {
     private readonly publishArtifact: (conversationId: string, sourcePath: string) => Promise<unknown> = async () => {
       throw new Error('当前运行环境不支持发布会话附件。')
     },
+    private readonly verifyLocalUi?: (conversationId: string, profile: string, signal?: AbortSignal) => Promise<unknown>,
   ) {}
 
   async execute(action: string, input: Record<string, unknown>, signal?: AbortSignal, conversationId = ''): Promise<unknown> {
     const args = objectArgs(input)
     throwIfAborted(signal)
     switch (action) {
+      case 'verify_local_ui':
+        if (!conversationId || !this.verifyLocalUi) throw new Error('当前会话无法运行本地界面验收。')
+        return this.verifyLocalUi(conversationId, requiredString(args.id, '验收用例 ID', 48, false), signal)
       case 'publish_artifact':
         if (!conversationId) throw new Error('发布文件必须关联当前会话。')
         return this.publishArtifact(conversationId, requiredString(args.path, '文件路径', 4096, false))

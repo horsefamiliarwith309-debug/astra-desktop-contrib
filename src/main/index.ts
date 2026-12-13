@@ -44,6 +44,7 @@ import { AutomationBridge } from './automation-bridge'
 import { automationInstructions } from './automation-instructions'
 import { automationRoot, automationWrapperPath } from './automation-paths'
 import { AutomationService } from './automation-service'
+import { verifyLocalUi } from './local-ui-verification'
 import { DesktopAutomationDriver } from './desktop-driver'
 import { readDocumentPreview, resolveDocumentFile, supportsDocumentPreview } from './document-preview'
 import { searchProjectFiles } from './project-file-search'
@@ -235,6 +236,7 @@ const collaborationSessions = new Map<string, { token: string; process: AstraPro
 const pendingCollaborationDispatches = new Map<string, { originConversationId: string; operation: Promise<CollaborationTask> }>()
 const releasingCollaborationWorktrees = new Set<string>()
 const automationProcesses = new Map<string, AstraProcess>()
+const localUiRuns = new Map<string, AbortController>()
 const approvals = new Map<string, { approval: Approval; process: AstraProcess }>()
 const subagentPollers = new Map<string, NodeJS.Timeout>()
 const subagentSyncs = new Map<string, Promise<void>>()
@@ -554,6 +556,7 @@ function releaseProcess(current: AstraProcess): void {
   for (const [conversationId, process] of automationProcesses) {
     if (process === current) {
       automationProcesses.delete(conversationId)
+      localUiRuns.get(conversationId)?.abort()
       desktopDriver?.releaseConversation(conversationId)
     }
   }
@@ -5192,7 +5195,40 @@ async function setupAutomation(): Promise<void> {
     const conversation = [...data.conversations, ...data.subagents].find((item) => item.id === conversationId)
     if (!conversation) throw new Error('浏览器所属会话已不存在。')
     return browsers.get({ workspaceId: conversation.workspaceId, conversationId })
-  }, desktopDriver, publishConversationArtifact)
+  }, desktopDriver, publishConversationArtifact, async (conversationId, profileId, signal) => {
+    const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId && visibleConversation(item))
+    const process = automationProcesses.get(conversationId)
+    if (!conversation || !process || authChange || conversation.delegatedWorkspace) throw new Error('此会话不可运行本地界面验收。')
+    if (localUiRuns.has(conversationId)) throw new Error('当前会话已有界面验收在运行。')
+    const revision = authRevision
+    const controller = new AbortController()
+    localUiRuns.set(conversationId, controller)
+    try {
+      const result = await verifyLocalUi({
+        project: workspaceForConversation(conversation).path,
+        evidenceRoot: path.join(automationRoot(), 'ui-checks'),
+        profileId,
+        signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+        publish: async (file) => {
+          if (revision !== authRevision || automationProcesses.get(conversationId) !== process) throw new Error('验收所属会话已变更。')
+          return publishConversationArtifact(conversationId, file)
+        },
+      })
+      const assistant = conversation.messages.find((message) => message.role === 'assistant' && message.status === 'streaming')
+      if (assistant && revision === authRevision && automationProcesses.get(conversationId) === process) {
+        const now = new Date().toISOString()
+        messageSteps(assistant).push({
+          id: crypto.randomUUID(), kind: 'command', title: '本地界面验收',
+          detail: 'astra-desktop-automate verify_local_ui ' + JSON.stringify({ id: profileId }),
+          status: result.passed ? 'completed' : 'failed', exitCode: result.passed ? 0 : 1, startedAt: now, completedAt: now,
+        })
+        await conversationPersistence.save(conversation)
+      }
+      return result
+    } finally {
+      localUiRuns.delete(conversationId)
+    }
+  })
   automationBridge = new AutomationBridge(automationService, async (conversationId) => automationProcesses.has(conversationId))
   try {
     await automationBridge.start()
