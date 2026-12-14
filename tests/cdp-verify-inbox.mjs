@@ -129,19 +129,13 @@ try {
     await evaluate('window.astraDesktop.updateConversationMetadata(["qa-inbox"], {unread:true})')
     await evaluate('window.astraDesktop.selectConversation("qa-current")')
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-    await wait(() => evaluate('innerWidth === ' + width + ' && Boolean(document.querySelector(".header-notification-badge button"))'), 'viewport did not settle')
+    await wait(() => evaluate('innerWidth === ' + width + ' && Boolean(document.querySelector(".header-task-inbox-badge button"))'), 'viewport did not settle')
     await new Promise((resolve) => setTimeout(resolve, 450))
     const dimensions = await evaluate('({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth, toolbarRight: document.querySelector(".header-actions").getBoundingClientRect().right })')
     record('顶部工具栏无横向溢出', dimensions.scrollWidth <= width && dimensions.toolbarRight <= width, width, height, JSON.stringify(dimensions))
     await capture('header-' + width + '.png')
     try {
-      if (width === 390) {
-        await evaluate('document.querySelector(".header-notification-badge button").click()')
-        await wait(() => evaluate('Boolean(document.querySelector(".notification-inbox-entry"))'), '通知菜单缺少收件箱入口')
-        await evaluate('document.querySelector(".notification-inbox-entry").closest("li").click()')
-      } else {
-        await evaluate('document.querySelector(".header-task-inbox-badge button").click()')
-      }
+      await evaluate('document.querySelector(".header-task-inbox-badge button").click()')
       await wait(() => evaluate('Boolean(document.querySelector(".task-inbox-item"))'), '收件箱未显示任务')
       await new Promise((resolve) => setTimeout(resolve, 300))
       await capture('inbox-' + width + '.png')

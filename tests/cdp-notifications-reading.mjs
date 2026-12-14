@@ -247,14 +247,17 @@ try {
       const scroller = document.querySelector('.chat-scroll');
       scroller.scrollTop = 0;
       scroller.dispatchEvent(new Event('scroll'));
-      document.querySelector('.header-notification-badge button').click();
+      document.querySelector('.header-task-inbox-badge button').click();
     })()`)
-    await waitFor('Boolean(document.querySelector(".notification-menu-overlay .notification-menu-item"))')
+    const target = item.approvalId ?? item.messageId ?? item.conversationId
+    const row = 'document.querySelector(' + JSON.stringify('.task-inbox-item[data-target="' + target + '"]') + ')'
+    await waitFor('Boolean(' + row + ')')
+    assert.equal(await evaluate('document.querySelectorAll(' + JSON.stringify('.task-inbox-item[data-target="' + target + '"]') + ').length'), 1)
     if (!notificationMenuCaptured) {
       notificationMenuCaptured = true
       await screenshot('notifications-reading-menu-1440')
     }
-    await evaluate('document.querySelector(".notification-menu-overlay .notification-menu-item").closest("li").click()')
+    await evaluate(row + '.click()')
     await waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => snapshot.settings.activeConversationId === ${JSON.stringify(item.conversationId)} && !snapshot.notifications.items.some((entry) => entry.id === ${JSON.stringify(item.id)}))`)
     const selector = item.approvalId ? `#approval-${item.approvalId}` : `#message-${item.messageId}`
     await waitFor(`(() => {
@@ -570,14 +573,7 @@ try {
   assert.equal(approvalItem.conversationId, other.id)
   assert.deepEqual(new Set(results.map((item) => item.conversationId)), new Set([target.id, completeChat.id]))
   const openInbox = async () => {
-    const inboxButton = 'document.querySelector(\'button[aria-label="待我处理"]\')'
-    if (await evaluate('Boolean(' + inboxButton + '?.getClientRects().length)')) {
-      await evaluate(inboxButton + '.click()')
-    } else {
-      await evaluate('document.querySelector(".header-notification-badge button").click()')
-      await waitFor('Boolean(document.querySelector(".notification-inbox-entry"))')
-      await evaluate('document.querySelector(".notification-inbox-entry").closest("li").click()')
-    }
+    await evaluate('document.querySelector(".header-task-inbox-badge button").click()')
     await waitFor('Boolean(document.querySelector(".task-inbox-drawer"))')
   }
   await openInbox()

@@ -4820,7 +4820,9 @@ function desktopCommands(): DesktopCommands {
         .find((entry) => entry.id === id)
       if (!item) return
       await revealNotification(item)
-      if (item.kind !== 'approval') notificationCenter.markConversationRead(item.conversationId, item.kind)
+      notificationCenter.dismiss(item.approvalId
+        ? `approval:${item.approvalId}`
+        : `turn:${item.conversationId}:${item.messageId || item.kind}:${item.kind}`)
     },
     updateConversationMetadata,
     deleteConversations,

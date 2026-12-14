@@ -104,7 +104,7 @@ import { isWycccQuery, nextClickTimes, useWycccSecrets } from './wyccc-secrets'
 import { UpdateSettings } from './UpdateSettings'
 import { acceptSnapshot, applyMessageDelta } from './streamed-messages'
 import { MemoryCenter } from './MemoryCenter'
-import { NotificationButton, NotificationSettings } from './NotificationCenter'
+import { NotificationSettings } from './NotificationCenter'
 import { TaskInbox, TaskInboxButton } from './TaskInbox'
 import { CompletionSoundSettings } from './CompletionSoundSettings'
 import { MessageNavigation } from './MessageNavigation'
@@ -3086,13 +3086,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             )}
             {conversation && !conversationReadOnly && <Tooltip title={ui("派发到新会话")}><Button type="text" icon={<TeamOutlined />} aria-label={ui("派发到新会话")} onClick={() => setDispatchTarget("new")} /></Tooltip>}
             <Tooltip title={ui("内置浏览器")}><Button type="text" icon={<GlobalOutlined />} aria-label={ui("打开内置浏览器")} aria-pressed={browserOpen} className={browserOpen ? 'active' : ''} onClick={() => { closeDocument(); setBrowserOpen(true) }} /></Tooltip>
-            <TaskInboxButton count={snapshot.taskInbox?.length ?? 0} onClick={() => setTaskInboxOpen(true)} />
-            <NotificationButton
-              snapshot={snapshot}
-              onOpen={(id) => void execute(() => window.astraDesktop.openNotification(id))}
-              onClear={() => void execute(() => window.astraDesktop.markAllNotificationsRead())}
-              onOpenInbox={() => setTaskInboxOpen(true)}
-            />
+            <TaskInboxButton snapshot={snapshot} onClick={() => setTaskInboxOpen(true)} />
             <Tooltip title={ui("设置（⌘,）")}><Button type="text" icon={<SettingOutlined />} aria-label={ui("设置")} onClick={() => setSettingsOpen(true)} /></Tooltip>
           </div>
         </header>
@@ -3901,7 +3895,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           conversation={conversation} onClose={() => setExportSelection(undefined)} />
       )}
       {taskInboxOpen && (
-        <TaskInbox items={snapshot.taskInbox ?? []}
+        <TaskInbox snapshot={snapshot}
+          onOpenNotification={(id) => void execute(async () => {
+            await window.astraDesktop.openNotification(id)
+            setTaskInboxOpen(false)
+          })}
+          onClear={() => void execute(() => window.astraDesktop.markAllNotificationsRead())}
           onClose={() => setTaskInboxOpen(false)}
           onOpen={(id) => {
             void execute(async () => {
