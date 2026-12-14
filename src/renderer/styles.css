@@ -1589,8 +1589,3 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .selection-export-message { padding: 10px 2px; border-bottom: 1px solid var(--color-border); overflow-wrap: anywhere; }
 .selection-export-message p { margin: 4px 0; white-space: pre-wrap; }
 .selection-export-message small { color: var(--color-muted); }
-
-.agent-relay-panel { margin: 6px var(--space-page); min-width: 0; max-height: 30vh; overflow: auto; }
-.agent-relay-panel p { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.agent-relay-panel ol { margin: 8px 0; padding-inline-start: 22px; }
-.agent-relay-panel li { margin: 5px 0; }

@@ -5,14 +5,17 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import electron from 'electron'
+const runningInElectron = Boolean(process.versions.electron)
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url))
-const root = await mkdtemp('/tmp/astra-agent-relay-')
+// The automation runner can belong to a different installed build; always test this worktree.
+const electron = runningInElectron ? path.join(appRoot, 'node_modules', '.bin', 'electron') : (await import('electron')).default
+const root = await mkdtemp('/tmp/astra-agent-relay-removal-')
 const userData = path.join(root, 'user-data')
 const workspace = path.join(root, 'workspace')
 const snapshots = path.join(userData, 'conversations', 'astra')
-const evidence = path.join(appRoot, 'test-evidence', 'agent-relay')
+const evidence = process.env.ASTRA_UI_CHECK_OUTPUT || path.join(appRoot, 'test-evidence', 'agent-relay-removal')
+const workspaceFile = path.join(userData, 'workspace.json')
 const moiState = path.join(root, 'auth.json')
 const deployment = 'https://synthetic.example.test'
 const owner = JSON.stringify(['test-deployment', 'account-a'])
@@ -37,9 +40,17 @@ const chats = ['draft-a', 'draft-b'].map((id) => ({
   messages: [{ id: id + '-old', role: 'assistant', text: 'previous history', createdAt: now, status: 'completed', tools: [] }],
 }))
 await Promise.all(chats.map((chat) => writeFile(chat.sourcePath, JSON.stringify({ ...chat, version: 1 }))))
-await writeFile(path.join(userData, 'workspace.json'), JSON.stringify({
+await writeFile(workspaceFile, JSON.stringify({
   workspaces: [{ id: 'workspace', name: 'Draft QA', path: workspace }], conversations: chats, fileAccessGuideCompleted: true,
-  settings: { activeWorkspaceId: 'workspace', activeConversationId: 'draft-a', model: 'test-model', permissionMode: 'prompt' },
+  agentRelays: [{
+    id: 'legacy-relay', originId: 'draft-a', workspaceId: 'workspace', goal: 'Historical relay', acceptance: 'Preserve local history',
+    state: 'completed', retries: 0, steps: [{ stage: 'implement', taskId: 'legacy-relay-task' }],
+  }],
+  collaborationTasks: [{
+    id: 'legacy-relay-task', originConversationId: 'draft-a', targetConversationId: 'draft-b', workspaceId: 'workspace',
+    instruction: 'Historical relay task', status: 'completed', depth: 1, createdAt: now, updatedAt: now,
+  }],
+  settings: { activeWorkspaceId: 'workspace', activeConversationId: 'draft-a', model: 'test-model', permissionMode: 'prompt', completionSound: 'off', notificationsEnabled: false, themeMode: 'light' },
 }))
 
 const server = createServer().listen(0, '127.0.0.1')
@@ -48,6 +59,10 @@ const port = server.address().port
 await new Promise((resolve) => server.close(resolve))
 let child, socket, evaluate, send
 let output = ''
+let build = 'unconfirmed'
+const checks = []
+const screenshots = []
+const record = (name, passed, width, height, actual) => checks.push({ name, passed, width, height, actual })
 async function waitFor(test, label, timeout = 20_000) {
   const deadline = Date.now() + timeout
   while (Date.now() < deadline) {
@@ -58,12 +73,13 @@ async function waitFor(test, label, timeout = 20_000) {
   throw new Error(`Timeout: ${label}\n${output}`)
 }
 async function launch() {
+  const env = { ...process.env, ASTRA_DESKTOP_BIN: path.join(appRoot, 'tests/fixtures/fake-notifications-astra.mjs'),
+    ASTRA_LOCAL_STATE_ROOT: path.join(root, 'astra'), CODEX_HOME: path.join(root, 'codex'),
+    MOI_AUTH_DIR: path.join(root, 'moi'),
+    ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment }
+  delete env.ELECTRON_RUN_AS_NODE
   child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`, '--disable-background-timer-throttling', '--disable-renderer-backgrounding'], {
-    cwd: appRoot, stdio: ['ignore', 'ignore', 'pipe'],
-    env: { ...process.env, ASTRA_DESKTOP_BIN: path.join(appRoot, 'tests/fixtures/fake-notifications-astra.mjs'),
-      ASTRA_LOCAL_STATE_ROOT: path.join(root, 'astra'), CODEX_HOME: path.join(root, 'codex'),
-      MOI_AUTH_DIR: path.join(root, 'moi'),
-      ASTRA_FAKE_MOI_STATE: moiState, ASTRA_FAKE_MOI_DEPLOYMENT: deployment },
+    cwd: appRoot, stdio: ['ignore', 'ignore', 'pipe'], env,
   })
   child.stderr.on('data', (chunk) => { output = (output + chunk).slice(-5000) })
   const target = await waitFor(async () => {
@@ -101,7 +117,7 @@ async function stop() {
     if (child.exitCode === null && !child.signalCode) { child.kill('SIGKILL'); await exited }
   }
 }
-const call = (method, ...args) => evaluate(`window.astraDesktop.${method}(${args.map((arg) => JSON.stringify(arg)).join(',')})`)
+const call = (method, ...args) => evaluate(`window.astraDesktop.${method}(${args.map((arg) => arg === undefined ? 'undefined' : JSON.stringify(arg)).join(',')})`)
 
 async function capture(name, width, height) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
@@ -109,46 +125,50 @@ async function capture(name, width, height) {
   assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
   const capture = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
   await writeFile(path.join(evidence, name), Buffer.from(capture.data, 'base64'))
+  screenshots.push(name)
+  record('移除入口后界面无横向溢出', true, width, height)
 }
 
 try {
   await launch()
   const current = () => call('getSnapshot')
-  const revision = (await current()).authRevision
-  const start = (scenario) => call('startAgentRelay', revision, 'draft-a', '[relay-qa:' + scenario + '] Update result', 'result.txt should contain corrected')
-  const relay = async () => (await current()).agentRelays[0]
-  await start('pass')
-  await waitFor(async () => (await relay()).state !== 'running', 'successful relay', 45_000)
-  let result = await relay()
-  assert.equal(result.state, 'completed', JSON.stringify(result))
-  assert.deepEqual(result.steps.map((step) => [step.stage, step.verdict ?? null]), [['implement', null], ['review', 'pass']])
+  const initial = await current()
+  build = initial.build ? initial.build.appVersion + ' @ ' + initial.build.commit : 'unconfirmed'
+  assert.equal(initial.agentRelays, undefined)
+  assert(initial.collaborationTasks.some((task) => task.id === 'legacy-relay-task'))
+  assert.equal(await evaluate('typeof window.astraDesktop.startAgentRelay'), 'undefined')
+  assert.equal(await evaluate('typeof window.astraDesktop.cancelAgentRelay'), 'undefined')
+  assert.equal(await evaluate('typeof window.astraDesktop.dispatchConversationInstruction'), 'function')
+  await waitFor(() => evaluate('Boolean(document.querySelector(".chat-scroll-region"))'), 'ordinary conversation')
+  assert.equal(await evaluate('document.querySelector(".agent-relay-panel") !== null'), false)
+  assert.equal(await evaluate('document.body.innerText.includes("多 Agent 接力")'), false)
+  const viewport = await evaluate('({ width: innerWidth, height: innerHeight })')
+  record('接力 UI 与 API 已移除', true, viewport.width, viewport.height)
 
-  await start('repair')
-  await waitFor(async () => (await relay()).state !== 'running', 'repair and reverification', 60_000)
-  result = await relay()
-  assert.equal(result.state, 'completed', JSON.stringify(result))
-  assert.equal(result.retries, 1)
-  assert.deepEqual(result.steps.map((step) => [step.stage, step.verdict ?? null]),
-    [['implement', null], ['review', 'fail'], ['repair', null], ['review', 'pass']])
-  assert.notEqual(result.steps[1].commit, result.steps[3].commit)
+  const dispatched = await call('dispatchConversationInstruction', 'draft-a', null, 'Read the existing result and report it without changing files.', undefined, 'read-only')
+  const ordinary = await waitFor(async () => {
+    const task = (await current()).collaborationTasks.find((item) => item.id === dispatched.id)
+    return task && ['completed', 'failed', 'interrupted'].includes(task.status) ? task : false
+  }, 'ordinary collaboration completion', 45_000)
+  assert.equal(ordinary.status, 'completed', JSON.stringify(ordinary))
   assert.equal(await readFile(path.join(workspace, 'result.txt'), 'utf8'), 'baseline')
-  await waitFor(() => evaluate('Boolean(document.querySelector(".agent-relay-panel li:nth-child(4)"))'), 'handoff panel')
-  await capture('relay-desktop.png', 1440, 900)
-  await capture('relay-narrow.png', 390, 844)
+  const after = await current()
+  assert.equal(after.agentRelays, undefined)
+  assert(after.collaborationTasks.some((task) => task.id === ordinary.id && task.status === 'completed'))
+  record('普通只读协作仍可完成', true, viewport.width, viewport.height, ordinary.id)
+  const persisted = JSON.parse(await readFile(workspaceFile, 'utf8'))
+  assert.equal(persisted.agentRelays[0].id, 'legacy-relay')
+  assert(persisted.collaborationTasks.some((task) => task.id === 'legacy-relay-task'))
+  record('历史接力与会话数据在写入后保留', true, viewport.width, viewport.height)
 
-  await start('cancel')
-  await waitFor(async () => {
-    const [run] = (await current()).agentRelays
-    const status = (await current()).collaborationTasks.find((item) => item.id === run.steps.at(-1)?.taskId)?.status
-    return status === 'running'
-  }, 'active relay stage')
-  await call('cancelAgentRelay', revision, (await relay()).id)
-  await waitFor(async () => (await current()).runningConversationIds.length === 0, 'stage stopped')
-  result = await relay()
-  assert.equal(result.state, 'cancelled')
-  assert.equal(result.steps.length, 1)
-  console.log('PASS: automatic handoff, failure and repair, revised Git tree, cancellation')
+  await capture('agent-relay-removed-desktop.png', 1440, 900)
+  await capture('agent-relay-removed-narrow.png', 390, 844)
+} catch (error) {
+  record('接力移除本地 Electron 验收', false, 390, 844, error instanceof Error ? error.message : String(error))
 } finally {
+  await writeFile(path.join(evidence, 'result.json'), JSON.stringify({ build, checks, screenshots }, null, 2) + '\n')
   await stop()
   await rm(root, { recursive: true, force: true })
 }
+console.log(JSON.stringify({ build, checks, screenshots }, null, 2))
+process.exitCode = checks.length > 0 && checks.every((item) => item.passed) ? 0 : 1
