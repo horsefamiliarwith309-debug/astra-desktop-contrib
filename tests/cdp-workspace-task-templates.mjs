@@ -147,6 +147,24 @@ const capture = async (filename, width, height) => {
 }
 try {
   await launch()
+  const click = async (label) => evaluate(`[...document.querySelectorAll('.workspace-task-templates button')].find((item) => item.textContent.replace(/\\s/g, '') === ${JSON.stringify(label)}).click()`)
+  const openPanel = async () => {
+    await evaluate(`document.querySelector('button[aria-label="工作区任务模板"]').click()`)
+    await waitFor(() => evaluate('Boolean(document.querySelector(".workspace-task-template-content"))'), 'task template panel')
+  }
+  const fill = async (selector, text) => {
+    await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`)
+    await send('Input.insertText', { text })
+  }
+  await openPanel()
+  await click('新建任务模板')
+  await fill('.workspace-task-template-content label:first-of-type input', '回归模板')
+  await fill('.workspace-task-template-content textarea', '1. 核对 {{issue}}\n2. 最小修复\n3. 跑回归')
+  await capture('task-template-edit-1440.png', 1440, 900)
+  await click('保存')
+  await waitFor(() => evaluate('Boolean(document.querySelector(".workspace-task-template-row"))'), 'saved template')
+  await stop()
+  await launch()
   assert.equal(await evaluate(`Boolean(document.querySelector('.header-actions [aria-label="工作区任务模板"]'))`), false)
   assert(await evaluate(`Boolean(document.querySelector('.composer-tools [aria-label="工作区任务模板"]'))`))
   await evaluate(`document.querySelector('[aria-label="会话操作"]').click()`)
@@ -166,24 +184,6 @@ try {
   await waitFor(() => evaluate('!document.querySelector(".ant-drawer-open")'), 'project status closed')
   await call('activateWorkspace', 'workspace')
   await waitFor(() => evaluate('Boolean(document.querySelector(".assistant-message"))'), 'conversation restored')
-  const click = async (label) => evaluate(`[...document.querySelectorAll('.workspace-task-templates button')].find((item) => item.textContent.replace(/\\s/g, '') === ${JSON.stringify(label)}).click()`)
-  const openPanel = async () => {
-    await evaluate(`document.querySelector('button[aria-label="工作区任务模板"]').click()`)
-    await waitFor(() => evaluate('Boolean(document.querySelector(".workspace-task-template-content"))'), 'task template panel')
-  }
-  const fill = async (selector, text) => {
-    await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`)
-    await send('Input.insertText', { text })
-  }
-  await openPanel()
-  await click('新建任务模板')
-  await fill('.workspace-task-template-content label:first-of-type input', '回归模板')
-  await fill('.workspace-task-template-content textarea', '1. 核对 {{issue}}\n2. 最小修复\n3. 跑回归')
-  await capture('task-template-edit-1440.png', 1440, 900)
-  await click('保存')
-  await waitFor(() => evaluate('Boolean(document.querySelector(".workspace-task-template-row"))'), 'saved template')
-  await stop()
-  await launch()
   await openPanel()
   await click('使用模板')
   assert(await evaluate('document.querySelector(".workspace-task-template-content button[disabled]") !== null'))
