@@ -1,6 +1,4 @@
 {
-  "查看 Codex 导入记录": "View Codex import records",
-  "从 Astra CLI、Codex、WorkBuddy、Pi 或 Qoder 导入本地数据。": "Import local data from Astra CLI, Codex, WorkBuddy, Pi, or Qoder.",
   "{0} 当前不可用": "{0} is currently unavailable",
   "未指定模型的子智能体会沿用主会话模型。可从模型列表选择当前账号可用的模型。": "Subagents without a selected model will inherit the main conversation model. Select an available model from the list.",
   "已保存模型当前不可用，新会话暂用 {0}。": "The saved model is unavailable. New conversations will use {0} for now.",
@@ -960,6 +958,8 @@
   "打开快照目录": "Open snapshot directory",
   "打开数据导入": "Open data import",
   "打开文件": "Open file",
+  "查看 Codex 导入记录": "View Codex import records",
+  "从 Astra CLI、Codex、WorkBuddy、Pi 或 Qoder 导入本地数据。": "Import local data from Astra CLI, Codex, WorkBuddy, Pi, or Qoder.",
   "打开方式": "Open method",
   "打开方式无效。": "Invalid open method.",
   "打开目标与任务": "Open goals and tasks",

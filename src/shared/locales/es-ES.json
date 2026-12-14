@@ -1,6 +1,4 @@
 {
-  "查看 Codex 导入记录": "Ver registros de importación de Codex",
-  "从 Astra CLI、Codex、WorkBuddy、Pi 或 Qoder 导入本地数据。": "Importa datos locales de Astra CLI, Codex, WorkBuddy, Pi o Qoder.",
   "{0} 当前不可用": "{0} no está disponible",
   "未指定模型的子智能体会沿用主会话模型。可从模型列表选择当前账号可用的模型。": "Los subagentes sin un modelo elegido heredarán el de la conversación principal. Puedes elegir un modelo disponible en la lista.",
   "已保存模型当前不可用，新会话暂用 {0}。": "El modelo guardado no está disponible. Por ahora, las conversaciones nuevas usarán {0}.",
@@ -960,6 +958,8 @@
   "打开快照目录": "Abrir directorio snapshot",
   "打开数据导入": "Importación de datos abiertos",
   "打开文件": "Archivo abierto",
+  "查看 Codex 导入记录": "Ver registros de importación de Codex",
+  "从 Astra CLI、Codex、WorkBuddy、Pi 或 Qoder 导入本地数据。": "Importa datos locales de Astra CLI, Codex, WorkBuddy, Pi o Qoder.",
   "打开方式": "Método abierto",
   "打开方式无效。": "Método abierto inválido.",
   "打开目标与任务": "Objetivos y tareas abiertos",
