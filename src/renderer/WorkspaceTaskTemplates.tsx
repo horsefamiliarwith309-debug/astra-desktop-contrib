@@ -20,7 +20,7 @@ export function WorkspaceTaskTemplates({ workspaceId, workspaceName, templates, 
   workspaceId: string
   workspaceName: string
   templates: WorkspaceTaskTemplate[]
-  onClose: () => void
+  onClose?: () => void
   onUse: (request: string) => void
 }) {
   const [selection, setSelection] = useState<{ id: string | null; mode: 'edit' | 'use' } | null>(null)
@@ -54,8 +54,7 @@ export function WorkspaceTaskTemplates({ workspaceId, workspaceName, templates, 
     }
   }
 
-  return (
-    <Drawer open title={ui("工作区任务模板")} onClose={onClose} size="min(520px, 100vw)" className="workspace-task-templates">
+  const content = (
       <div className="workspace-task-template-content">
         <p>{workspaceName}</p>
         {error && <Alert type="error" showIcon title={productText(error)} />}
@@ -108,6 +107,10 @@ export function WorkspaceTaskTemplates({ workspaceId, workspaceName, templates, 
           </>
         )}
       </div>
-    </Drawer>
   )
+  return onClose ? (
+    <Drawer open title={ui("工作区任务模板")} onClose={onClose} size="min(520px, 100vw)" className="workspace-task-templates">
+      {content}
+    </Drawer>
+  ) : content
 }

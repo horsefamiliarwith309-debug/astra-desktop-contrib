@@ -154,7 +154,7 @@ export function CollaborationCenter({
         </div>
       </div>
 
-      {agentEditorOpen && <DelegatedAgentEditor key={snapshot.authRevision + ":" + snapshot.settings.activeWorkspaceId} workspaceId={snapshot.settings.activeWorkspaceId} revision={snapshot.authRevision} onClose={() => setAgentEditorOpen(false)} onOpenConversation={onOpenConversation} />}
+      {agentEditorOpen && <DelegatedAgentEditor key={snapshot.authRevision + ":" + snapshot.settings.activeWorkspaceId} workspaceId={snapshot.settings.activeWorkspaceId} onClose={() => setAgentEditorOpen(false)} />}
       <Drawer title={ui("协作结果")} open={Boolean(selected)} onClose={() => setSelectedId('')} size={520} className="collaboration-result-drawer">
         {selected && (
           <div className="collaboration-result-content">

@@ -1,15 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Alert, Button, Input, Modal, Select, Space } from 'antd'
+import { Alert, Input, Modal, Select, Space } from 'antd'
 import { ui } from '@shared/ui-language'
-import { RoleMemoryEditor } from './RoleMemoryEditor'
 import type { DelegatedAgentCatalog, DelegatedAgentScope } from '@shared/types'
 
 const emptyCatalog: DelegatedAgentCatalog = { project: [], user: [], effective: [] }
 
-export function DelegatedAgentEditor({ workspaceId, revision, onClose, onOpenConversation }: {
-  workspaceId: string; revision: number; onClose: () => void; onOpenConversation: (id: string) => void
+export function DelegatedAgentEditor({ workspaceId, onClose }: {
+  workspaceId: string; onClose: () => void
 }) {
-  const [memoryOpen, setMemoryOpen] = useState(false)
   const [scope, setScope] = useState<DelegatedAgentScope>('project')
   const [catalog, setCatalog] = useState(emptyCatalog)
   const [draft, setDraft] = useState('')
@@ -44,9 +42,6 @@ export function DelegatedAgentEditor({ workspaceId, revision, onClose, onOpenCon
     }
   }
 
-  if (memoryOpen) return <RoleMemoryEditor workspaceId={workspaceId} revision={revision} roles={catalog.effective}
-    onClose={() => setMemoryOpen(false)} onOpenConversation={onOpenConversation} />
-
   return (
     <Modal open title={ui("自定义 Agent")} width={640} onCancel={onClose} onOk={() => void save()}
       okText={ui("保存")} cancelText={ui("取消")} confirmLoading={saving} okButtonProps={{ disabled: loading || !ready }}>
@@ -62,7 +57,6 @@ export function DelegatedAgentEditor({ workspaceId, revision, onClose, onOpenCon
         {error && <Alert type="error" showIcon title={error} />}
         <Input.TextArea aria-label={ui("Agent 定义 JSON")} rows={12} value={draft} readOnly={!ready || saving}
           onChange={(event) => setDraft(event.target.value)} />
-        {catalog.effective.some((item) => item.enabled) && <Button onClick={() => setMemoryOpen(true)}>{ui("项目角色记忆")}</Button>}
         {catalog.effective.length > 0 && <ul>{catalog.effective.map((agent) => (
           <li key={agent.id}>{agent.name} ({agent.id}) · {agent.scope === 'project' ? ui("项目级") : ui("用户级")}{!agent.enabled ? ' · ' + ui("已停用") : ''}</li>
         ))}</ul>}

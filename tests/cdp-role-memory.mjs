@@ -143,8 +143,8 @@ try {
   assert.equal(settled.result, 'Workflow verified: pnpm test; 390px and 1440px')
 
   const see = (selector) => waitFor(() => evaluate(selector), selector)
-  await openAppNavigation(evaluate, see, '协作中心')
-  await evaluate('Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "自定义 Agent").click()')
+  await openAppNavigation(evaluate, see, '项目资料')
+  await evaluate('Array.from(document.querySelectorAll("[role=tab]")).find((b) => b.textContent === "项目角色记忆").click()')
   await see('Array.from(document.querySelectorAll("button")).some((b) => b.textContent === "项目角色记忆")')
   await evaluate('Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "项目角色记忆").click()')
   await see('Boolean(document.querySelector(\'[aria-label="项目角色"]\'))')
