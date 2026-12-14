@@ -418,12 +418,13 @@ try {
   await publish(conversationA, path.basename(report), '文件已发布。')
   await publish(conversationA, path.basename(testLog), '文件已发布。')
 
-  const recap = '[...document.querySelectorAll(".task-recap")].find((entry) => entry.textContent.includes("回归报告.md"))'
-  await waitFor('Boolean(' + recap + ')', 'task recap contains published report')
-  await evaluate(recap + '.querySelector("summary").click()')
-  await waitFor(recap + '.textContent.includes("有验证失败")', 'failed verification is not masked by passing tests')
-  await evaluate('[...(' + recap + ').querySelectorAll("button")].find((button) => button.textContent.includes("运行测试")).click()')
-  await waitFor('Boolean(document.querySelector("[data-run-step].notification-focus"))', 'recap jumps to the exact verification step')
+  const recap = '[...document.querySelectorAll(".task-recap")].find((entry) => entry.textContent.includes("项成果") && entry.textContent.includes("项验证失败"))'
+  await waitFor('Boolean(' + recap + ')', 'turn result contains published artifacts')
+  await waitFor(recap + '.textContent.includes("项验证失败")', 'failed verification is not masked')
+  await evaluate('[...(' + recap + ').querySelectorAll("button")].find((button) => button.textContent.includes("项验证失败")).click()')
+  await waitFor('[...document.querySelectorAll("[role=menuitem]")].some((item) => item.textContent.includes("运行测试"))', 'verification menu')
+  await evaluate('[...document.querySelectorAll("[role=menuitem]")].find((item) => item.textContent.includes("运行测试")).click()')
+  await waitFor('Boolean(document.querySelector("[data-run-step].notification-focus"))', 'result opens the exact verification step')
 
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
@@ -434,7 +435,9 @@ try {
     const shot = await send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false })
     await writeFile(path.join(evidence, 'task-recap-' + width + '.png'), Buffer.from(shot.data, 'base64'))
   }
-  await evaluate('[...(' + recap + ').querySelectorAll("button")].find((button) => button.textContent === "回归报告.md").click()')
+  await evaluate('[...(' + recap + ').querySelectorAll("button")].find((button) => button.textContent.includes("项成果")).click()')
+  await waitFor('[...document.querySelectorAll("[role=menuitem]")].some((item) => item.textContent.includes("回归报告.md"))', 'artifact menu')
+  await evaluate('[...document.querySelectorAll("[role=menuitem]")].find((item) => item.textContent.includes("回归报告.md")).click()')
   await waitFor('document.querySelector(".artifact-search-text")?.textContent.includes("全部路径通过")', 'task recap opens report preview')
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
   await waitFor('!document.querySelector(".artifact-search-preview")', 'task recap report closed')

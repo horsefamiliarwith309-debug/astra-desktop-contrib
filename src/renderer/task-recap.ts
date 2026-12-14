@@ -23,11 +23,11 @@ export function buildTaskRecaps(messages: ChatMessage[]): Map<string, TaskRecap>
     if (!started || !outcome || !source) return
     const status = outcome.status
     if (status !== 'completed' && status !== 'failed' && status !== 'interrupted') return
-    if (!source.steps?.length && !source.changes && !artifacts.length && status === 'completed') return
+    const checks = (source.steps ?? []).filter((step) => step.kind === 'command' && step.status !== 'running'
+      && verification.test(step.detail ?? ''))
+    if (!source.changes && !checks.length && !artifacts.length) return
     recaps.set(outcome.id, {
-      status, sourceId: source.id, changes: source.changes,
-      checks: (source.steps ?? []).filter((step) => step.kind === 'command' && step.status !== 'running'
-        && verification.test(step.detail ?? '')),
+      status, sourceId: source.id, changes: source.changes, checks,
       artifacts,
     })
   }
