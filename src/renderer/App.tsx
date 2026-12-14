@@ -405,7 +405,7 @@ const Sidebar = memo(function Sidebar({
   const navigationItems: MenuProps['items'] = [
     { key: 'work', label: ui("目标与任务"), icon: <FlagOutlined /> },
     { key: 'scheduled', label: ui("定时任务"), icon: <ClockCircleOutlined /> },
-    { key: 'memory', label: ui("记忆中心"), icon: <BookOutlined /> },
+    { key: 'memory', label: ui("项目资料"), icon: <BookOutlined /> },
     { type: 'divider' },
     { key: 'import', label: ui("数据导入"), icon: <ImportOutlined /> },
     { key: 'import-astra', label: ui("导入 Astra 历史"), icon: <DownloadOutlined /> },
@@ -2934,7 +2934,36 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         ) : view === 'work' ? (
           <WorkCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')} onRefreshSnapshot={refresh} />
         ) : view === 'memory' ? (
-          <MemoryCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')} />
+          <MemoryCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')}
+            onOpenConversation={(id) => {
+              setView('chat')
+              void execute(() => requestConversationSelection(id))
+            }}
+            onUseTemplate={(workspaceId, request) => {
+              const target = workspaceId === conversationTarget.workspaceId && !conversationReadOnly
+                ? conversationTarget
+                : { workspaceId, conversationId: null }
+              const add = () => updateDraft((current) => ({
+                ...current, text: [current.text, request].filter(Boolean).join('\n\n'),
+              }), conversationTargetKey(target))
+              if (target.conversationId || (workspaceId === activeWorkspace?.id && !conversation)) {
+                add()
+                setView('chat')
+                requestAnimationFrame(() => inputRef.current?.focus())
+              } else {
+                void execute(async () => {
+                  await window.astraDesktop.activateWorkspace(workspaceId)
+                  const created = await window.astraDesktop.newConversation()
+                  if (created.workspaceId !== workspaceId) throw new Error(ui("项目已切换，请重试。"))
+                  updateDraft((current) => ({
+                    ...current, text: [current.text, request].filter(Boolean).join('\n\n'),
+                  }), conversationTargetKey({ workspaceId, conversationId: created.id }))
+                  setView('chat')
+                  await requestConversationSelection(created.id)
+                  requestAnimationFrame(() => inputRef.current?.focus())
+                })
+              }
+            }} />
         ) : view === 'imports' ? (
           <DataImportView
             snapshot={snapshot}
@@ -4222,7 +4251,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             </section>
             <section className="settings-section">
               <h3>{ui("记忆与工作区接续")}</h3>
-              <Button icon={<BookOutlined />} onClick={() => { setSettingsOpen(false); openMemoryView() }}>{ui("打开记忆中心")}</Button>
+              <Button icon={<BookOutlined />} onClick={() => { setSettingsOpen(false); openMemoryView() }}>{ui("打开项目资料")}</Button>
             </section>
             <section className="settings-section">
               <h3>{ui("定时任务")}</h3>

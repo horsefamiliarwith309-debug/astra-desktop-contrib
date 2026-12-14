@@ -6,6 +6,7 @@ import { createServer } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electron from 'electron'
+import { openAppNavigation } from './cdp-navigation.mjs'
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url))
 const root = await mkdtemp('/tmp/astra-workspace-task-templates-')
@@ -147,10 +148,16 @@ const capture = async (filename, width, height) => {
 }
 try {
   await launch()
-  const click = async (label) => evaluate(`[...document.querySelectorAll('.workspace-task-templates button')].find((item) => item.textContent.replace(/\\s/g, '') === ${JSON.stringify(label)}).click()`)
+  const click = async (label) => evaluate(`[...document.querySelectorAll('.workspace-task-template-content button')].find((item) => item.textContent.replace(/\\s/g, '') === ${JSON.stringify(label)}).click()`)
   const openPanel = async () => {
-    await evaluate(`document.querySelector('button[aria-label="工作区任务模板"]').click()`)
-    await waitFor(() => evaluate('Boolean(document.querySelector(".workspace-task-template-content"))'), 'task template panel')
+    const see = (expression) => waitFor(() => evaluate(expression), expression)
+    await openAppNavigation(evaluate, see, '项目资料')
+    await see(`(() => {
+      const tab = [...document.querySelectorAll('.memory-scroll [role="tab"]')].find((item) => item.textContent === '工作区任务模板');
+      tab?.click();
+      return Boolean(tab);
+    })()`)
+    await see('Boolean(document.querySelector(".workspace-task-template-content"))')
   }
   const fill = async (selector, text) => {
     await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`)
