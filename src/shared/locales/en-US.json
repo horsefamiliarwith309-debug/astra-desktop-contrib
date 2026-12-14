@@ -1,6 +1,4 @@
 {
-  "会话操作": "Conversation actions",
-  "查看项目状态": "View project status",
   "{0} 当前不可用": "{0} is currently unavailable",
   "未指定模型的子智能体会沿用主会话模型。可从模型列表选择当前账号可用的模型。": "Subagents without a selected model will inherit the main conversation model. Select an available model from the list.",
   "已保存模型当前不可用，新会话暂用 {0}。": "The saved model is unavailable. New conversations will use {0} for now.",
@@ -480,6 +478,8 @@
   "删除": "Delete",
   "删除 Astra 中的 Codex 工作区、会话快照和导入资源，不修改 Codex 或来源项目。": "Deleting Codex workspaces, session snapshots, and imported resources in Astra without modifying the Codex or source project.",
   "删除条件": "Delete condition",
+  "会话操作": "Conversation actions",
+  "查看项目状态": "View project status",
   "删除计划任务 {0}": "Delete scheduled task {0}",
   "删除计划任务？": "Delete scheduled task?",
   "删除记忆": "Erase memory",

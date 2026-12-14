@@ -1,6 +1,4 @@
 {
-  "会话操作": "Acciones de conversación",
-  "查看项目状态": "Ver estado del proyecto",
   "{0} 当前不可用": "{0} no está disponible",
   "未指定模型的子智能体会沿用主会话模型。可从模型列表选择当前账号可用的模型。": "Los subagentes sin un modelo elegido heredarán el de la conversación principal. Puedes elegir un modelo disponible en la lista.",
   "已保存模型当前不可用，新会话暂用 {0}。": "El modelo guardado no está disponible. Por ahora, las conversaciones nuevas usarán {0}.",
@@ -480,6 +478,8 @@
   "删除": "Suprimir",
   "删除 Astra 中的 Codex 工作区、会话快照和导入资源，不修改 Codex 或来源项目。": "Eliminar espacios de trabajo Codex, instantáneas de sesión y recursos importados en Astra sin modificar el proyecto Codex o fuente.",
   "删除条件": "Suprímase la condición",
+  "会话操作": "Acciones de conversación",
+  "查看项目状态": "Ver estado del proyecto",
   "删除计划任务 {0}": "Suprímase la tarea programada {0}",
   "删除计划任务？": "Eliminar la tarea programada?",
   "删除记忆": "Borrar la memoria",
