@@ -231,12 +231,14 @@ try {
     const attachments = image.closest('.message-attachments');
     const bodyRect = body.getBoundingClientRect();
     const imageRect = image.getBoundingClientRect();
+    const fileTemplate = body.querySelector('.message-file');
     const createProbe = (childClass, count) => {
       const container = document.createElement('div');
-      container.className = 'message-attachments';
+      container.className = childClass === 'message-file' ? 'message-attachments attachment-file-layout-probe' : 'message-attachments';
       for (let index = 0; index < count; index += 1) {
-        const child = document.createElement('div');
+        const child = childClass === 'message-file' ? fileTemplate.cloneNode(true) : document.createElement('div');
         child.className = childClass;
+        if (childClass === 'message-file') child.querySelector('strong').textContent = 'ui-verification.md';
         container.appendChild(child);
       }
       body.appendChild(container);
@@ -244,8 +246,15 @@ try {
     };
     const multiple = createProbe('message-image-preview', 2);
     const fileOnly = createProbe('message-file', 1);
+    const multipleFiles = createProbe('message-file', 2);
+    const longFile = createProbe('message-file', 1);
+    longFile.classList.add('attachment-long-file-layout-probe');
+    longFile.querySelector('strong').textContent = 'ui-verification-' + 'x'.repeat(120) + '.md';
     const firstRect = multiple.children[0].getBoundingClientRect();
     const secondRect = multiple.children[1].getBoundingClientRect();
+    const firstFileRect = multipleFiles.children[0].getBoundingClientRect();
+    const secondFileRect = multipleFiles.children[1].getBoundingClientRect();
+    const longFileName = longFile.querySelector('strong');
     const layout = {
       imageJustify: getComputedStyle(attachments).justifyContent,
       imageOffset: imageRect.left - bodyRect.left,
@@ -253,9 +262,15 @@ try {
       multipleOffset: firstRect.left - bodyRect.left,
       multipleGap: secondRect.left - firstRect.right,
       fileJustify: getComputedStyle(fileOnly).justifyContent,
+      fileOffset: fileOnly.children[0].getBoundingClientRect().left - bodyRect.left,
+      multipleFilesJustify: getComputedStyle(multipleFiles).justifyContent,
+      multipleFilesOffset: firstFileRect.left - bodyRect.left,
+      multipleFilesWrapOffset: secondFileRect.left - bodyRect.left,
+      multipleFilesGap: secondFileRect.top - firstFileRect.bottom,
+      longFileOverflow: longFile.scrollWidth > longFile.clientWidth,
+      longFileNameTruncated: longFileName.scrollWidth > longFileName.clientWidth,
     };
     multiple.remove();
-    fileOnly.remove();
     return layout;
   })()`)
   assert.equal(attachmentLayout.imageJustify, 'flex-start')
@@ -263,7 +278,40 @@ try {
   assert.equal(attachmentLayout.multipleJustify, 'flex-start')
   assert.ok(Math.abs(attachmentLayout.multipleOffset) < 1, 'multiple images align with assistant content')
   assert.ok(Math.abs(attachmentLayout.multipleGap - 6) < 1, 'multiple images preserve the existing gap')
-  assert.equal(attachmentLayout.fileJustify, 'flex-end', 'file-only attachment alignment remains unchanged')
+  assert.equal(attachmentLayout.fileJustify, 'flex-start')
+  assert.ok(Math.abs(attachmentLayout.fileOffset) < 1, 'single file aligns with assistant content')
+  assert.equal(attachmentLayout.multipleFilesJustify, 'flex-start')
+  assert.ok(Math.abs(attachmentLayout.multipleFilesOffset) < 1, 'multiple files align with assistant content')
+  assert.ok(Math.abs(attachmentLayout.multipleFilesWrapOffset) < 1, 'wrapped files align with assistant content')
+  assert.ok(Math.abs(attachmentLayout.multipleFilesGap - 6) < 1, 'wrapped files preserve the existing gap')
+  assert.equal(attachmentLayout.longFileOverflow, false, 'long file names do not overflow the attachment container')
+  assert.equal(attachmentLayout.longFileNameTruncated, true, 'long file names use the existing ellipsis')
+
+  await evaluate(`document.querySelector('.attachment-long-file-layout-probe').scrollIntoView({ block: 'center' })`)
+  const fileAttachmentsImage = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  await writeFile(path.join(evidence, 'file-attachments-1440.png'), Buffer.from(fileAttachmentsImage.data, 'base64'))
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+  const narrowFileLayout = await evaluate(`(() => {
+    const bodyLeft = document.querySelector('.assistant-body').getBoundingClientRect().left;
+    return [...document.querySelectorAll('.attachment-file-layout-probe')].map((container) => ({
+      offset: container.children[0].getBoundingClientRect().left - bodyLeft,
+      overflow: container.scrollWidth > container.clientWidth,
+    }));
+  })()`)
+  for (const probe of narrowFileLayout) {
+    assert.ok(Math.abs(probe.offset) < 1, 'files align with assistant content at 390px')
+    assert.equal(probe.overflow, false, 'files do not overflow at 390px')
+  }
+  assert(await evaluate(`document.documentElement.scrollWidth <= 390`))
+  const narrowFileAttachmentsImage = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  await writeFile(path.join(evidence, 'file-attachments-390.png'), Buffer.from(narrowFileAttachmentsImage.data, 'base64'))
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await evaluate(`(() => {
+    document.querySelectorAll('.attachment-file-layout-probe').forEach((probe) => probe.remove());
+    document.querySelector('.assistant-message .message-image-preview').scrollIntoView({ block: 'center' });
+  })()`)
   const desktopImage = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
   await writeFile(path.join(evidence, 'desktop-1440.png'), Buffer.from(desktopImage.data, 'base64'))
 
