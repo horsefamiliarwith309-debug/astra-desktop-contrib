@@ -972,6 +972,8 @@
   "打开快照目录": "Open snapshot directory",
   "打开数据导入": "Open data import",
   "打开文件": "Open file",
+  "查看 Codex 导入记录": "View Codex import records",
+  "从 Astra CLI、Codex、WorkBuddy、Pi 或 Qoder 导入本地数据。": "Import local data from Astra CLI, Codex, WorkBuddy, Pi, or Qoder.",
   "打开方式": "Open method",
   "打开方式无效。": "Invalid open method.",
   "打开目标与任务": "Open goals and tasks",

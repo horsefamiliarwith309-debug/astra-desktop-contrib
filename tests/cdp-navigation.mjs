@@ -29,3 +29,15 @@ export async function sendSelectedMessage(evaluate, text, files = [], mode = 'qu
     }, ${JSON.stringify(mode)}))`)
   if (!result.ok) throw new Error(result.error)
 }
+
+export async function openDataImport(evaluate, waitFor) {
+  await evaluate(`document.querySelector('button[aria-label="设置"]').click()`)
+  const clickText = (selector, text) => waitFor(`(() => {
+    const item = [...document.querySelectorAll(${JSON.stringify(selector)})]
+      .find((entry) => entry.textContent.trim() === ${JSON.stringify(text)} && entry.getBoundingClientRect().width);
+    item?.click();
+    return Boolean(item);
+  })()`)
+  await clickText('.settings-tabs [role=tab]', '项目与数据')
+  await clickText('.settings-tabs button', '打开数据导入')
+}

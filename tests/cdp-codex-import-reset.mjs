@@ -9,7 +9,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import electron from 'electron'
-import { openAppNavigation, sendSelectedMessage } from './cdp-navigation.mjs'
+import { openDataImport, sendSelectedMessage } from './cdp-navigation.mjs'
 
 const execute = promisify(execFile)
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -152,7 +152,7 @@ try {
   await evaluate(`window.astraDesktop.deleteConversations([${JSON.stringify(native.id)}])`)
   const deletedBeforeReset = JSON.parse(await readFile(path.join(userData, 'workspace.json'), 'utf8')).deletedConversationIds
   assert(deletedBeforeReset.includes(native.id))
-  await openAppNavigation(evaluate, waitFor, '数据导入')
+  await openDataImport(evaluate, waitFor)
   await clickText('.codex-source-card button', '清除已导入的 Codex 数据')
   await waitFor('document.body.innerText.includes("清除全部 Codex 导入数据")')
   await screenshot('codex-import-reset-confirm-1440', 1440, 900)

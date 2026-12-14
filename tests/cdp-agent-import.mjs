@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electron from 'electron'
-import { openAppNavigation } from './cdp-navigation.mjs'
+import { openDataImport } from './cdp-navigation.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'astra-agent-import-ui-'))
@@ -239,7 +239,7 @@ try {
   await waitFor('Boolean(document.querySelector(".desktop-shell"))')
   await waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.auth.signedIn)')
   await evaluate('window.astraDesktop.dismissFileAccessGuide()')
-  await openAppNavigation(evaluate, waitFor, '数据导入')
+  await openDataImport(evaluate, waitFor)
   await waitFor('document.querySelector(".import-scroll .agent-import-settings")')
   assert(await evaluate('Boolean(document.querySelector(".import-scroll .codex-source-card"))'))
   await showAgentSection()

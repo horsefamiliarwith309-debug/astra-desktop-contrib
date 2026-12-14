@@ -91,6 +91,7 @@ import { WorkspaceIcon } from './WorkspaceIcon'
 import { WorkspaceBriefingPanel } from './WorkspaceBriefingPanel'
 import { ConversationReferenceModal } from './ConversationReferenceModal'
 import { AstraImportModal } from './AstraImportModal'
+import { ImportedCodexResources } from './ImportedCodexResources'
 import { CodexImportSelectionModal, type CodexImportSelection } from './CodexImportSelectionModal'
 import { AgentImportSettings } from './AgentImportSettings'
 import { codexImportItems, codexImportPercent, codexImportRemainingMs, codexSelectionLabel, formatCodexImportRemaining } from './codex-import-view'
@@ -246,8 +247,6 @@ const Sidebar = memo(function Sidebar({
   onWorkspace,
   onAdd,
   onNew,
-  onImport,
-  onOpenImport,
   onOpenCapabilities,
   onOpenCollaboration,
   onOpenUsage,
@@ -287,8 +286,6 @@ const Sidebar = memo(function Sidebar({
   onWorkspace: (id: string) => void
   onAdd: () => void
   onNew: () => void
-  onImport: () => void
-  onOpenImport: () => void
   onOpenCapabilities: () => void
   onOpenCollaboration: () => void
   onOpenUsage: () => void
@@ -405,8 +402,6 @@ const Sidebar = memo(function Sidebar({
     { key: 'scheduled', label: ui("定时任务"), icon: <ClockCircleOutlined /> },
     { key: 'memory', label: ui("项目资料"), icon: <BookOutlined /> },
     { type: 'divider' },
-    { key: 'import', label: ui("数据导入"), icon: <ImportOutlined /> },
-    { key: 'import-astra', label: ui("导入 Astra 历史"), icon: <DownloadOutlined /> },
     { type: 'divider' },
     { key: 'capabilities', label: ui("能力中心"), icon: <AppstoreOutlined /> },
     { key: 'collaboration', label: ui("协作中心"), icon: <TeamOutlined /> },
@@ -416,8 +411,6 @@ const Sidebar = memo(function Sidebar({
     if (key === 'work') onOpenWork()
     else if (key === 'scheduled') onOpenScheduled()
     else if (key === 'memory') onOpenMemory()
-    else if (key === 'import') onOpenImport()
-    else if (key === 'import-astra') onImport()
     else if (key === 'capabilities') onOpenCapabilities()
     else if (key === 'collaboration') onOpenCollaboration()
     else if (key === 'usage') onOpenUsage()
@@ -783,6 +776,7 @@ function DataImportView({
 }) {
   const [includeArchived, setIncludeArchived] = useState(false)
   const [selectionOpen, setSelectionOpen] = useState(false)
+  const [recordsOpen, setRecordsOpen] = useState(false)
   const [customSelection, setCustomSelection] = useState<CodexImportSelection | null>(null)
   const [progressNow, setProgressNow] = useState(Date.now())
   useEffect(() => {
@@ -832,6 +826,9 @@ function DataImportView({
         </div>
         <Button icon={<ReloadOutlined />} loading={detecting} onClick={() => onDetect(includeArchived)}>{ui("重新检测")}</Button>
       </header>
+      {recordsOpen && <Drawer open title={ui("查看 Codex 导入记录")} size="min(800px, 100vw)" onClose={() => setRecordsOpen(false)}>
+        <ImportedCodexResources />
+      </Drawer>}
       <div className="import-scroll">
         <div className="import-intro">
           <h2>{ui("把已有工作带到 Astra Desktop")}</h2>
@@ -878,6 +875,7 @@ function DataImportView({
               <div className="source-detail codex-workspace-mode">
                 <span>{ui("Git worktree 会另建独立工作区，保留跟踪文件和未忽略的成果。")}</span>
               </div>
+              <div className="source-detail"><Button type="link" onClick={() => setRecordsOpen(true)}>{ui("查看 Codex 导入记录")}</Button></div>
               <div className="source-detail"><Button type="text" danger disabled={importing} icon={<DeleteOutlined />} onClick={onResetCodex}>{ui("清除已导入的 Codex 数据")}</Button></div>
               <div className="source-detail"><CheckCircleFilled /><span>{ui("对话历史保存在 Astra。工作目录不可用时，仍可查看已导入的历史。")}</span></div>
               {detection && detection.metadataOnlyConversations > 0 && (
@@ -890,10 +888,6 @@ function DataImportView({
           </div>
         </section>
         <AgentImportSettings />
-        <section className="import-section">
-          <div className="import-section-heading"><h3>{ui("从 SSH 实例导入")}</h3><span>{ui("当前版本暂未支持")}</span></div>
-          <div className="ssh-empty"><strong>{ui("尚未添加 SSH 实例")}</strong><span>{ui("后续可在设置 → 连接中添加 SSH 实例并检测。")}</span></div>
-        </section>
         <div className="import-safety"><CheckCircleFilled /><span>{ui("全局 Skill 可导入 Astra，专用 worktree 可同时导入工作区 Skill。MCP 凭据需手动补充，Codex 插件和定时任务作为记录保留。")}</span></div>
         {snapshot.codexImport && (
           <>
@@ -994,6 +988,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const attachmentReads = useRef(0)
   const [error, setError] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState("general")
   const settingsWide = Grid.useBreakpoint().md
   const [workspaceCreatorOpen, setWorkspaceCreatorOpen] = useState(false)
   const [workspaceName, setWorkspaceName] = useState('')
@@ -2387,7 +2382,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         icon: <ImportOutlined />,
         label: ui("打开数据导入"),
         detail: ui("Astra CLI 与 Codex 快照"),
-        run: openImportView,
+        run: () => { setSettingsTab("projects"); setSettingsOpen(true) },
       },
       {
         id: 'settings',
@@ -2775,7 +2770,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     else selectConversationById(id)
   }, [openSearchHit, selectConversationById])
   const openWorkspaceCreator = useCallback(() => setWorkspaceCreatorOpen(true), [])
-  const openAstraImport = useCallback(() => setAstraImportOpen(true), [])
   const openSettings = useCallback(() => setSettingsOpen(true), [])
   const collapseConversationPanel = useCallback(() => setConversationPanelOpen(false), [])
   const closeNavigation = useCallback(() => setNavigationOpen(false), [])
@@ -2883,8 +2877,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     onWorkspace: selectWorkspace,
     onAdd: openWorkspaceCreator,
     onNew: newConversation,
-    onImport: openAstraImport,
-    onOpenImport: openImportView,
     onOpenCapabilities: openCapabilityView,
     onOpenCollaboration: openCollaborationView,
     onOpenUsage: openUsageView,
@@ -2966,12 +2958,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             }} />
         ) : view === 'imports' ? (
           <DataImportView
+            key={snapshot.authRevision}
             snapshot={snapshot}
             detection={detection}
             detecting={detecting}
             importing={codexImporting}
             importProgress={codexImportProgress}
-            onBack={() => setView('chat')}
+            onBack={() => { setView('chat'); setSettingsTab("projects"); setSettingsOpen(true) }}
             onDetect={(includeArchived) => void detectCodex(includeArchived)}
             onImportAstra={() => setAstraImportOpen(true)}
             onImportCodex={(options) => {
@@ -4061,7 +4054,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           mask: "workbench-settings-mask",
         }}
       >
-        <Tabs className="settings-tabs" tabPlacement={settingsWide ? "start" : "top"} items={[
+        <Tabs className="settings-tabs" activeKey={settingsTab} onChange={setSettingsTab} tabPlacement={settingsWide ? "start" : "top"} items={[
           { key: "general", label: ui("通用"), children: <div className="settings-content">
             <section className="settings-section">
               <h3>{ui("界面语言")}</h3>
@@ -4236,7 +4229,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             <section className="settings-section">
               <h3>{ui("数据导入")}</h3>
               <Button icon={<ImportOutlined />} onClick={() => { setSettingsOpen(false); openImportView() }}>{ui("打开数据导入")}</Button>
-              <p className="settings-help">{ui("从 Astra CLI 或 Codex 手动导入快照，不自动同步、不回写来源应用。")}</p>
+              <p className="settings-help">{ui("从 Astra CLI、Codex、WorkBuddy、Pi 或 Qoder 导入本地数据。")}</p>
             </section>
             <section className="settings-section">
               <h3>{ui("记忆与工作区接续")}</h3>
