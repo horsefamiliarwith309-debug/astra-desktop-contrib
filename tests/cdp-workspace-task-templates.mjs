@@ -6,6 +6,7 @@ import { createServer } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electron from 'electron'
+import { openAppNavigation } from './cdp-navigation.mjs'
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url))
 const root = await mkdtemp('/tmp/astra-workspace-task-templates-')
@@ -147,10 +148,16 @@ const capture = async (filename, width, height) => {
 }
 try {
   await launch()
-  const click = async (label) => evaluate(`[...document.querySelectorAll('.workspace-task-templates button')].find((item) => item.textContent.replace(/\\s/g, '') === ${JSON.stringify(label)}).click()`)
+  const click = async (label) => evaluate(`[...document.querySelectorAll('.workspace-task-template-content button')].find((item) => item.textContent.replace(/\\s/g, '') === ${JSON.stringify(label)}).click()`)
   const openPanel = async () => {
-    await evaluate(`document.querySelector('button[aria-label="工作区任务模板"]').click()`)
-    await waitFor(() => evaluate('Boolean(document.querySelector(".workspace-task-template-content"))'), 'task template panel')
+    const see = (expression) => waitFor(() => evaluate(expression), expression)
+    await openAppNavigation(evaluate, see, '项目资料')
+    await see(`(() => {
+      const tab = [...document.querySelectorAll('.memory-scroll [role="tab"]')].find((item) => item.textContent === '工作区任务模板');
+      tab?.click();
+      return Boolean(tab);
+    })()`)
+    await see('Boolean(document.querySelector(".workspace-task-template-content"))')
   }
   const fill = async (selector, text) => {
     await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`)
@@ -165,6 +172,25 @@ try {
   await waitFor(() => evaluate('Boolean(document.querySelector(".workspace-task-template-row"))'), 'saved template')
   await stop()
   await launch()
+  assert.equal(await evaluate(`Boolean(document.querySelector('.header-actions [aria-label="工作区任务模板"]'))`), false)
+  assert(await evaluate(`Boolean(document.querySelector('.composer-tools [aria-label="工作区任务模板"]'))`))
+  await evaluate(`document.querySelector('[aria-label="会话操作"]').click()`)
+  await waitFor(() => evaluate(`[...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent.includes('导出为 Markdown'))`), 'export in conversation menu')
+  await capture('conversation-actions-1440.png', 1440, 900)
+  await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('派发到新会话')).click()`)
+  await waitFor(() => evaluate('Boolean(document.querySelector(".ant-modal-open, .ant-modal"))'), 'dispatch dialog')
+  await evaluate('document.querySelector(".ant-modal-close").click()')
+  await waitFor(() => evaluate('!document.querySelector(".ant-modal")'), 'dispatch dialog closes')
+  await call('activateWorkspace', 'other-workspace')
+  await waitFor(() => evaluate('Boolean(document.querySelector(".welcome-state"))'), 'empty workspace')
+  assert.equal(await evaluate('Boolean(document.querySelector(".workspace-briefing"))'), false)
+  await evaluate(`[...document.querySelectorAll('.welcome-state button')].find((button) => button.textContent === '查看项目状态').click()`)
+  await waitFor(() => evaluate('Boolean(document.querySelector(".ant-drawer-open .workspace-briefing"))'), 'project status opens on demand')
+  await capture('project-status-390.png', 390, 844)
+  await evaluate('document.querySelector(".ant-drawer-close").click()')
+  await waitFor(() => evaluate('!document.querySelector(".ant-drawer-open")'), 'project status closed')
+  await call('activateWorkspace', 'workspace')
+  await waitFor(() => evaluate('Boolean(document.querySelector(".assistant-message"))'), 'conversation restored')
   await openPanel()
   await click('使用模板')
   assert(await evaluate('document.querySelector(".workspace-task-template-content button[disabled]") !== null'))

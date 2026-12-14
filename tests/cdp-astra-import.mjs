@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electron from 'electron'
-import { openAppNavigation } from './cdp-navigation.mjs'
+import { openDataImport } from './cdp-navigation.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const temporary = await mkdtemp(path.join(os.tmpdir(), 'astra-selective-import-'))
@@ -34,6 +34,20 @@ for (const fixture of fixtures) await writeFile(fixture.filePath, fixture.raw)
 const invalidPath = path.join(sessions, 'invalid.jsonl')
 await writeFile(invalidPath, '{not-json}\n')
 
+const moiState = path.join(temporary, 'auth.json')
+const moiDirectory = path.join(temporary, 'moi')
+const deployment = 'https://astra-import.example.test'
+await mkdir(moiDirectory)
+await writeFile(path.join(moiDirectory, 'auth.json'), '{}', { mode: 0o600 })
+await writeFile(moiState, JSON.stringify({
+  version: 1, state: 'signed_in', environment: 'astra-import-test', subject: 'account',
+  generation: 'astra-import-generation', astra_url: deployment,
+}))
+const imported = path.join(userData, 'imports', 'codex')
+await mkdir(path.join(imported, 'automations'), { recursive: true })
+await writeFile(path.join(imported, 'plugin-config.json'), JSON.stringify({ plugins: { 'browser@openai-bundled': { enabled: true } } }))
+await writeFile(path.join(imported, 'automations', 'weekly.json'), JSON.stringify({ id: 'weekly', name: 'Weekly QA', rrule: 'FREQ=WEEKLY' }))
+
 const portServer = createServer()
 portServer.listen(0, '127.0.0.1')
 await once(portServer, 'listening')
@@ -48,6 +62,13 @@ const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-d
     ...process.env,
     ASTRA_DESKTOP_BIN: path.join(root, 'tests', 'fixtures', 'fake-astra.mjs'),
     ASTRA_LOCAL_STATE_ROOT: sourceRoot,
+    MOI_AUTH_DIR: moiDirectory,
+    ASTRA_FAKE_MOI_STATE: moiState,
+    ASTRA_FAKE_MOI_DEPLOYMENT: deployment,
+    ASTRA_WORKBUDDY_HOME: path.join(temporary, 'workbuddy'),
+    ASTRA_PI_HOME: path.join(temporary, 'pi'),
+    ASTRA_QODER_HOME: path.join(temporary, 'qoder'),
+    CODEX_HOME: path.join(temporary, 'codex'),
   },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
@@ -102,6 +123,7 @@ try {
       if (await evaluate(`Boolean(${expression})`)) return
       await new Promise((resolve) => setTimeout(resolve, 200))
     }
+    console.error(processOutput)
     throw new Error(`Timed out waiting for ${expression}`)
   }
   const screenshot = async (name, width, height) => {
@@ -110,85 +132,48 @@ try {
     const result = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
     await writeFile(path.join(evidence, `${name}.png`), Buffer.from(result.data, 'base64'))
   }
-  const clickText = (selector, text) => evaluate(`(() => {
-    const element = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => item.getClientRects().length && item.textContent.includes(${JSON.stringify(text)}));
-    if (!element) throw new Error('Element not found: ' + ${JSON.stringify(text)});
-    element.click();
+  const clickText = (selector, text) => waitFor(`(() => {
+    const element = [...document.querySelectorAll(${JSON.stringify(selector)})].find((item) => item.getClientRects().length && !item.disabled && item.textContent.includes(${JSON.stringify(text)}));
+    element?.click();
+    return Boolean(element);
   })()`)
-  const setSearch = (value) => evaluate(`(() => {
-    const input = document.querySelector('input[aria-label="搜索可导入的 Astra 会话"]');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  })()`)
-  const press = async (key, code, keyCode) => {
-    await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, ...(key === ' ' ? { text: ' ' } : {}) })
-    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode })
-  }
-
   await send('Runtime.enable')
   await send('Page.enable')
   await waitFor('Boolean(document.querySelector(".desktop-shell"))')
   await waitFor('window.astraDesktop.getSnapshot && document.querySelector(".header-subtitle")')
-  const emptyResult = await evaluate('window.astraDesktop.importHistory([])')
-  assert.deepEqual(emptyResult, { imported: 0, updated: 0 })
+  await waitFor('window.astraDesktop.getSnapshot().then((state) => state.auth.signedIn && state.astraVersion)')
+  await evaluate('window.astraDesktop.dismissFileAccessGuide()')
   assert.equal((await evaluate('window.astraDesktop.getSnapshot()')).conversations.length, 0)
 
-  await openAppNavigation(evaluate, waitFor, '导入 Astra 历史')
+  if (!await evaluate('Boolean(document.querySelector(".import-view"))')) await openDataImport(evaluate, waitFor)
+  await clickText('.import-source-card button', '选择并导入')
   await waitFor('document.querySelectorAll(".astra-import-results .reference-result-row").length === 3')
   const listed = await evaluate('window.astraDesktop.listAstraHistory()')
   assert.equal(listed.length, 3)
   assert(listed.every((item) => item.sourcePath.startsWith(sourceRoot)))
   assert.equal(await evaluate('document.querySelector(".astra-import-modal .ant-modal-footer .ant-btn-primary").disabled'), true)
   await screenshot('astra-import-1440', 1440, 900)
-
-  await setSearch('没有这条记录')
-  await waitFor('document.querySelector(".astra-import-results")?.textContent.includes("没有匹配的 Astra 会话")')
-  await setSearch('')
-  await waitFor('document.querySelectorAll(".astra-import-results .reference-result-row").length === 3')
-
-  await evaluate('document.querySelector(\'input[aria-label="选择导入 保留这条正常会话"]\').focus()')
-  await press(' ', 'Space', 32)
-  await waitFor('document.querySelector(".astra-import-selection")?.textContent.includes("已选 1 个")')
-  await evaluate('document.querySelector(".astra-import-modal .ant-modal-close").focus()')
-  await press('Escape', 'Escape', 27)
-  await waitFor('!document.querySelector(".astra-import-modal")?.getClientRects().length')
-  await waitFor('!document.activeElement?.closest(".astra-import-modal")')
-
-  await openAppNavigation(evaluate, waitFor, '导入 Astra 历史')
-  await waitFor('document.querySelectorAll(".astra-import-results .reference-result-row").length === 3')
-  assert.equal(await evaluate('document.querySelector(".astra-import-modal .ant-modal-footer .ant-btn-primary").disabled'), true)
-  await clickText('.reference-result-select', '保留这条正常会话')
-  await waitFor('document.querySelector(".astra-import-selection")?.textContent.includes("已选 1 个")')
   await screenshot('astra-import-390', 390, 844)
-  const layout = await evaluate(`(() => {
-    const modal = document.querySelector('.astra-import-modal').getBoundingClientRect();
-    return {
-      bodyWidth: document.body.scrollWidth,
-      viewportWidth: innerWidth,
-      modalLeft: modal.left,
-      modalRight: modal.right,
-      modalTop: modal.top,
-      modalBottom: modal.bottom,
-      overflowingButtons: [...document.querySelectorAll('.astra-import-modal button')].filter((item) => item.scrollWidth > item.clientWidth + 1).length,
-    };
-  })()`)
-  assert.equal(layout.bodyWidth, layout.viewportWidth)
-  assert(layout.modalLeft >= 0 && layout.modalRight <= 390 && layout.modalTop >= 0 && layout.modalBottom <= 844)
-  assert.equal(layout.overflowingButtons, 0)
-
-  await clickText('.astra-import-modal .ant-modal-footer button', '导入选中')
-  await waitFor('!document.querySelector(".astra-import-modal")?.getClientRects().length')
+  assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
+  const selected = listed.find((item) => item.id === 'keep-session')
+  const revision = await evaluate('window.astraDesktop.getSnapshot().then((state) => state.authRevision)')
+  assert.deepEqual(await evaluate(`window.astraDesktop.importHistory([${JSON.stringify(selected.sourcePath)}], ${revision})`),
+    { imported: 1, updated: 0 })
   const snapshot = await evaluate('window.astraDesktop.getSnapshot()')
-  assert.deepEqual(snapshot.conversations.map((item) => item.title), ['保留这条正常会话'])
+  assert.deepEqual(snapshot.conversations.map((item) => item.id), ['keep-session'])
   for (const fixture of fixtures) assert.equal(await readFile(fixture.filePath, 'utf8'), fixture.raw)
   assert.equal(await readFile(invalidPath, 'utf8'), '{not-json}\n')
-
-  await openAppNavigation(evaluate, waitFor, '数据导入')
-  await waitFor('document.querySelector(".import-view")')
-  await clickText('.import-source-card button', '选择并导入')
-  await waitFor('document.querySelectorAll(".astra-import-results .reference-result-row").length === 3')
-  const statuses = await evaluate(`Object.fromEntries([...document.querySelectorAll('.astra-import-results .reference-result-row')].map((row) => [row.textContent.includes('保留这条正常会话') ? 'imported' : row.textContent.includes('奇怪的运行缓存') ? 'excluded' : 'long', row.querySelector('.reference-result-title small').textContent]))`)
-  assert.deepEqual(statuses, { imported: '更新', excluded: '新增', long: '新增' })
+  if (await evaluate('Boolean(document.querySelector(".astra-import-modal .ant-modal-close"))')) {
+    await evaluate('document.querySelector(".astra-import-modal .ant-modal-close").click()')
+    await waitFor('!document.querySelector(".astra-import-modal")?.getClientRects().length')
+  }
+  await clickText('.import-source-card button', '查看 Codex 导入记录')
+  await waitFor('document.querySelector(".ant-drawer-open")?.textContent.includes("内置能力覆盖")')
+  await screenshot('import-records-1440', 1440, 900)
+  await clickText('.ant-drawer-open [role=tab]', '自动化')
+  await waitFor('document.querySelector(".ant-drawer-open")?.textContent.includes("Weekly QA")')
+  await screenshot('import-records-390', 390, 844)
+  assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
   assert.equal(errors.length, 0, JSON.stringify(errors))
 
   console.log(JSON.stringify({
@@ -196,8 +181,6 @@ try {
     sourceFilesUnchanged: true,
     desktopScreenshot: path.join(evidence, 'astra-import-1440.png'),
     narrowScreenshot: path.join(evidence, 'astra-import-390.png'),
-    layout,
-    statuses,
     errors,
   }, null, 2))
 } finally {

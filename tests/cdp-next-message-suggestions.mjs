@@ -191,6 +191,11 @@ try {
     await key('Escape', 27)
     assert.equal(await preview(), undefined)
     assert.equal(await editor(), '')
+    await focus()
+    await key('ArrowUp', 38)
+    assert.equal(await editor(), edited)
+    await evaluate(input + '.select()')
+    await key('Backspace', 8)
     await key('Tab', 9)
     assert.equal(await evaluate('document.activeElement === ' + input), false)
 
@@ -303,6 +308,16 @@ try {
       return chat?.messages.filter((item) => item.role === 'user' && item.text === '第一行\n第二行中文').length === 1
     }, 'Command+Enter sends the multiline draft once')
     await waitFor(async () => !(await call('getSnapshot')).runningConversationIds.includes(second.id), 'shortcut turn completed')
+    await focus()
+    await key('ArrowUp', 38)
+    await waitFor(async () => (await editor()) === '第一行\n第二行中文', 'ArrowUp restores multiline input in shortcut mode')
+    await key('ArrowUp', 38)
+    assert.equal(await editor(), '第一行\n第二行中文')
+    await capture('history-recalled-1440.png', 1440, 900)
+    await capture('history-recalled-390.png', 390, 844)
+    const final = await call('getSnapshot')
+    assert.equal(final.conversations.find((item) => item.id === second.id).messages.filter((item) => item.text === '第一行\n第二行中文').length, 1)
+
 
   }
   console.log(realCli

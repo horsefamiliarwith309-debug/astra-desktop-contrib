@@ -1,5 +1,5 @@
 import { isUiLanguage, setUiLanguage, ui } from '@shared/ui-language'
-import { MAX_CONVERSATION_REFERENCES } from '@shared/constants'
+import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS } from '@shared/constants'
 import { shouldNotifyTurnResult } from '@shared/notifications'
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, protocol, shell } from 'electron'
 import electronUpdater from 'electron-updater'
@@ -14,6 +14,7 @@ import { UpdateService } from './update-service'
 import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
+import { confirmedRoleSources, RoleMemoryStore, roleMemoryInstructions, validateRoleMemoryInput } from './role-memory'
 import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, taskSandbox } from './task-workspace'
 import { receiveTaskDelivery, taskCheckoutHead, taskDelivery, taskDeliveryDiff } from './task-delivery'
 import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidance, releaseSettledGuidance, settleGuidance, submitGuidance, updateGuidance } from './interjection'
@@ -27,6 +28,7 @@ import { countRunningTasks, pauseRunningTurns } from './turn-shutdown'
 import { cliError, findExecutable, loginAstra, logoutMoi, moiCliArgs, moiDeploymentUrl, readAuth, readModels, readSupportedVersion, refreshCredentials, runCli, startThreadWithAuthRecovery, supportsMoiCliGeneration } from './cli'
 import { DesktopStore } from './store'
 import { ComposerDraftStore } from './composer-drafts'
+import { exportMessageSelection } from './selection-export'
 import { DesktopIpc, type DesktopCommands } from './desktop-ipc'
 import { ConversationPersistence } from './conversation-persistence'
 import { extendConversationFromJournal, listAstraJournals, readAstraJournal, resolveAstraJournalSelection } from './journal'
@@ -43,8 +45,10 @@ import { AutomationBridge } from './automation-bridge'
 import { automationInstructions } from './automation-instructions'
 import { automationRoot, automationWrapperPath } from './automation-paths'
 import { AutomationService } from './automation-service'
+import { verifyLocalUi } from './local-ui-verification'
 import { DesktopAutomationDriver } from './desktop-driver'
-import { readDocumentPreview, resolveDocumentFile } from './document-preview'
+import { readDocumentPreview, resolveDocumentFile, supportsDocumentPreview } from './document-preview'
+import { searchProjectFiles } from './project-file-search'
 import { copyWorkspaceDocument, documentOpenCommand, readWorkspaceDocumentContent } from './document-actions'
 import { readWorkspaceInstructions, saveWorkspaceInstructions } from './workspace-instructions'
 import { applyModelContextChange, mergeRuntimeContext, parseRuntimeFeedbackContext, parseSavedContinuation, seedConversationContext } from './runtime-context'
@@ -69,7 +73,7 @@ import { controlSubagent } from './subagent-control'
 import { attachmentRoot, isAttachmentPath, publishFileAttachment, registerAttachmentProtocol, saveFileAttachments } from './attachments'
 import { attachmentProtocolUrl, withFilePrompt } from './file-policy'
 import { findConversationArtifacts } from './conversation-artifact-search'
-import type { ConversationArtifactResult } from '@shared/types'
+import type { ComposerDraft, ConversationArtifactResult } from '@shared/types'
 import { fileAccessSnapshot, inspectDocumentsAccess, openFilesAndFoldersSettings } from './file-access'
 import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, workspaceDefinition } from './workspace-policy'
 import { activeWorkspaceConversationIds, applyWorkspaceMetadata, normalizeWorkspaceName, orderWorkspaces } from './workspace-metadata'
@@ -233,6 +237,7 @@ const collaborationSessions = new Map<string, { token: string; process: AstraPro
 const pendingCollaborationDispatches = new Map<string, { originConversationId: string; operation: Promise<CollaborationTask> }>()
 const releasingCollaborationWorktrees = new Set<string>()
 const automationProcesses = new Map<string, AstraProcess>()
+const localUiRuns = new Map<string, AbortController>()
 const approvals = new Map<string, { approval: Approval; process: AstraProcess }>()
 const subagentPollers = new Map<string, NodeJS.Timeout>()
 const subagentSyncs = new Map<string, Promise<void>>()
@@ -354,6 +359,13 @@ function composerDraftOwner(revision: number): string {
   return moiOwner(auth.session) ?? 'local'
 }
 
+function recalledQueueMessages(conversation: Conversation): Set<string> {
+  if (!conversation.messages.some((message) => message.status === 'queued')) return new Set()
+  return composerDrafts().recalled(conversation.moiOwner ?? 'local', conversationTargetKey({
+    workspaceId: conversation.workspaceId, conversationId: conversation.id,
+  }))
+}
+
 function composerDraftTarget(key: string): ConversationTarget {
   const ids = JSON.parse(key)
   if (!Array.isArray(ids) || ids.length !== 2 || typeof ids[0] !== 'string' || !ids[0]
@@ -374,6 +386,15 @@ function resolveConversationTarget(target: ConversationTarget): Conversation | n
   return conversation
 }
 
+function projectFileWorkspace(revision: number, target: ConversationTarget): Workspace {
+  if (revision !== authRevision || authChange || conversationTargetKey(target) !== conversationTargetKey(selectedConversationTarget())) {
+    throw new Error(ui("项目已切换，请重新搜索。"))
+  }
+  const workspace = activeDocumentWorkspace()
+  if (workspace.available === false) throw new Error(ui("项目目录不存在。"))
+  return workspace
+}
+
 async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: number }> {
   const data = await store.load()
   conversationBrowsers?.hideOther(selectedConversationTarget())
@@ -390,7 +411,10 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
     }
     await store.save()
   }
-  const conversations = data.conversations.filter(visibleConversation)
+  const conversations = data.conversations.filter(visibleConversation).map((conversation) => {
+    const recalled = recalledQueueMessages(conversation)
+    return recalled.size ? { ...conversation, messages: conversation.messages.filter((message) => message.status !== 'queued' || !recalled.has(message.id)) } : conversation
+  })
   const visibleIds = new Set(conversations.map((conversation) => conversation.id))
   const visibleApprovals = [...approvals.values()].map(({ approval }) => approval).filter((approval) => visibleIds.has(approval.conversationId))
   const children = data.subagents.filter((conversation) => Boolean(conversation.parentId && visibleIds.has(conversation.parentId)))
@@ -532,6 +556,7 @@ function releaseProcess(current: AstraProcess): void {
   for (const [conversationId, process] of automationProcesses) {
     if (process === current) {
       automationProcesses.delete(conversationId)
+      localUiRuns.get(conversationId)?.abort()
       desktopDriver?.releaseConversation(conversationId)
     }
   }
@@ -540,6 +565,11 @@ function releaseProcess(current: AstraProcess): void {
 async function stopProcessInstance(current: AstraProcess): Promise<void> {
   releaseProcess(current)
   await current.stop()
+}
+
+let memoriesByRole: RoleMemoryStore | undefined
+function roleMemories() {
+  return memoriesByRole ??= new RoleMemoryStore(path.join(app.getPath('userData'), 'role-memories.json'))
 }
 
 function moiOwner(session?: MoiSession): string | undefined {
@@ -1512,7 +1542,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       }
     }
   } else if (method === 'item/completed') {
-    const item = params.item as { type?: string; text?: string; name?: string; tool?: string; durationMs?: number }
+    const item = params.item as { type?: string; text?: string; name?: string; tool?: string; durationMs?: number; exitCode?: number }
     if (item?.type === 'agentMessage' && typeof item.text === 'string') {
       const message = streamingMessage(conversation)
       if (message.role !== 'assistant') return
@@ -1525,6 +1555,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       if (message?.role === 'assistant') {
         const completedSteps = completeToolCall(message, name, item.durationMs, now)
         const step = completedSteps.at(-1)
+        if (completedSteps.length === 1 && step?.kind === 'command' && Number.isInteger(item.exitCode)) step.exitCode = item.exitCode
         if (step) await queueStepCheckpoint(conversation, message, step)
       }
     }
@@ -2435,8 +2466,14 @@ async function performCollaborationDispatch(
         target.modelSelection = { model: model.name, reasoningEffort: agent.reasoningEffort }
       }
     }
-    target.delegatedWorkspace = await createTaskWorkspace(delegatedTaskRoot(), target.id, source.path, target.delegatedAgent?.mode ?? scope ?? 'read-only')
-    await requireRuntimeAuth(revision)
+    target.delegatedWorkspace = await createTaskWorkspace(delegatedTaskRoot(), target.id,
+      source.path, target.delegatedAgent?.mode ?? scope ?? 'read-only')
+    try {
+      await requireRuntimeAuth(revision)
+        } catch (error) {
+      if (target.delegatedWorkspace.mode === 'worktree') await releaseTaskWorktree(delegatedTaskRoot(), target.id, target.delegatedWorkspace).catch(console.error)
+      throw error
+    }
     data.conversations.unshift(target)
   }
   const task: CollaborationTask = {
@@ -3036,9 +3073,20 @@ async function startTurn(
       if (collaborationTask.deliveryBase) await store.save()
     }
     const instructions = workspace.instructionsEnabled === false ? null : await readWorkspaceInstructions(workspace)
+    const project = data.workspaces.find((item) => item.id === conversation.workspaceId)
+    const savedRole = delegatedAgent && project
+      ? (await roleMemories().list(moiOwner(observed.session) ?? 'local', project.id).catch(() => []))
+        .find((item) => item.roleKey === delegatedAgent.scope + ':' + delegatedAgent.id)
+      : undefined
+    await requireRuntimeAuth(revision)
     const turnInstructions = [
       instructions?.content,
       delegatedAgent?.prompt,
+      savedRole && project
+        ? savedRole.workspacePath === project.path
+          ? roleMemoryInstructions(savedRole)
+          : 'The project directory has changed. If asked to reuse a saved role workflow, ask the user to review it for the current directory before applying it.'
+        : '',
       !delegatedAgent && !effectiveExecution.scheduledRunId && !conversation.delegatedWorkspace
         ? 'When you choose to delegate related parts of a user task to multiple subagents, put the same short assignment roster in each spawn brief: named roles, each responsibility, inputs they depend on, and recipients of their deliverables. Give each dependent agent exact active peer handles as soon as available through the native agent messaging tool. Ask senders to share confirmed findings and evidence references with the agents that need them, and each recipient to acknowledge the usable result. If direct delivery is unavailable or a peer is no longer active, collect the outcome and relay it in the dependent child brief or report the blocked handoff. Use only the existing delegation scope, avoid sharing full transcripts, and keep independent delegations independent.'
         : '',
@@ -3244,7 +3292,7 @@ async function startTurn(
         void stopProcessInstance(active.process).then(() => {
           if (activeTurns.get(conversationId) === active) return failTurn(conversationId, '已达到 Agent 的运行时间上限。')
         }).catch(console.error)
-      }, delegatedAgent.maxMinutes * 60_000)
+      }, (delegatedAgent?.maxMinutes ?? 15) * 60_000)
     }
     baselineTransferred = true
     const runningCheckpoint = conversation.checkpoints?.find((item) => item.id === turnCheckpointId)
@@ -3350,9 +3398,11 @@ async function drainQueuedMessages(conversationId: string): Promise<void> {
   try {
     while (!pausingForQuit && !isConversationBusy(conversationId)) {
       const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId)
-      const queued = conversation?.messages.find(isQueuedInterjection)
-        || conversation?.messages.find((message) => message.role === 'user' && message.status === 'queued')
-      if (!conversation || !queued) return
+      if (!conversation) return
+      const recalled = recalledQueueMessages(conversation)
+      const queued = conversation.messages.find((message) => isQueuedInterjection(message) && !recalled.has(message.id))
+        || conversation.messages.find((message) => message.role === 'user' && message.status === 'queued' && !recalled.has(message.id))
+      if (!queued) return
       await startTurn(conversation, '', [], queued.id)
     }
   } catch (error) {
@@ -3439,7 +3489,9 @@ async function sendMessage(
     const prompt = text.trim()
     await conversationPersistence.hydrate()
     let conversation = resolveConversationTarget(target)
-    if (conversation) assertCollaborationWorkspaceAvailable(conversation)
+    if (conversation) {
+      assertCollaborationWorkspaceAvailable(conversation)
+    }
     const initialReferences = resolveConversationReferences(referenceIds, conversation?.id)
     if (!prompt && files.length === 0 && initialReferences.length === 0) throw new Error('请输入消息或添加附件、对话引用。')
     if (conversation?.snapshotReadError) throw new Error(conversation.snapshotReadError)
@@ -3577,12 +3629,64 @@ async function updateQueuedMessage(conversationId: string, messageId: string, te
   await broadcast()
 }
 
+async function recallQueuedMessage(revision: number, conversationId: string, messageId: string): Promise<ComposerDraft> {
+  const owner = composerDraftOwner(revision)
+  await conversationPersistence.hydrate()
+  const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId && visibleConversation(item))
+  const message = conversation?.messages.find((entry) => entry.id === messageId && entry.role === 'user')
+  if (!conversation || !message || message.status !== 'queued' || message.collaborationTaskId) {
+    throw new Error(ui("这条消息已不可撤回。"))
+  }
+  const target = conversationTargetKey({ workspaceId: conversation.workspaceId, conversationId })
+  const files = await Promise.all((message.attachments ?? []).map(async (file) => {
+    if (!isAttachmentPath(file.path)) throw new Error(ui("排队消息的附件已不可用。"))
+    const resolved = await resolveDocumentFile(attachmentRoot(), file.path)
+    const contents = await readFile(resolved)
+    return { name: file.name, mimeType: file.mimeType, size: contents.length,
+      dataUrl: 'data:' + file.mimeType + ';base64,' + contents.toString('base64') }
+  }))
+  composerDraftOwner(revision)
+  if (!store.getCurrent().conversations.includes(conversation) || !conversation.messages.includes(message)
+    || message.status !== 'queued' || recalledQueueMessages(conversation).has(messageId)) {
+    throw new Error(ui("这条消息已不可撤回。"))
+  }
+  const saved = composerDrafts().list(owner).find((row) => row.target === target)
+  if (saved?.attempt || saved?.unavailableFiles.length) throw new Error(ui("请先处理输入框中的草稿，再撤回排队消息。"))
+  const references = [...new Map([...(saved?.draft.references ?? []), ...(message.conversationReferences ?? [])]
+    .map(({ conversationId, title, workspaceName }) => [conversationId, { conversationId, title, workspaceName }])).values()]
+  const draft = {
+    text: [saved?.draft.text, message.text].filter(Boolean).join('\n\n'),
+    files: [...(saved?.draft.files ?? []), ...files],
+    references,
+  }
+  if (draft.files.length > MAX_FILE_ATTACHMENTS || draft.references.length > MAX_CONVERSATION_REFERENCES) {
+    throw new Error(ui("撤回会超过草稿的附件或引用数量限制，请先处理现有草稿。"))
+  }
+  // The draft and queue exclusion are durable before changing the history.
+  // If the snapshot write fails, the marker still prevents the queue from dispatching after restart.
+  composerDrafts().recall(owner, target, messageId, draft)
+  try {
+    await removeQueuedMessage(conversation, message)
+    composerDrafts().finishRecall(owner, target, messageId)
+  } catch (error) {
+    console.error('Could not compact recalled queue history:', error)
+    void broadcast()
+  }
+  return draft
+}
+
 async function cancelQueuedMessage(conversationId: string, messageId: string): Promise<void> {
   const data = await store.load()
   const conversation = data.conversations.find((item) => item.id === conversationId)
   const message = conversation?.messages.find((item) => item.id === messageId && item.role === 'user')
   if (!conversation || !message) return
   if (message.status !== 'queued') throw new Error('消息已开始发送，可停止正在运行的任务。')
+  await removeQueuedMessage(conversation, message)
+}
+
+async function removeQueuedMessage(conversation: Conversation, message: ChatMessage): Promise<void> {
+  const data = store.getCurrent()
+  const messageId = message.id
   const candidate = pendingConversationTitles.get(conversation.id)
   if (candidate?.messageId === messageId) {
     pendingConversationTitles.delete(conversation.id)
@@ -4738,6 +4842,42 @@ function desktopCommands(): DesktopCommands {
       if (!workspace) throw new Error('工作区不存在。')
       return readDelegatedAgents(app.getPath('userData'), workspace.path)
     },
+    readRoleMemories: async (revision, workspaceId) => {
+      const owner = composerDraftOwner(revision)
+      await conversationPersistence.hydrate()
+      const data = store.getCurrent()
+      if (!data.workspaces.some((item) => item.id === workspaceId)) throw new Error('工作区不存在。')
+      const rows = await roleMemories().list(owner, workspaceId)
+      composerDraftOwner(revision)
+      const sources = data.conversations.filter((item) => item.workspaceId === workspaceId && visibleConversation(item))
+        .flatMap((item) => confirmedRoleSources(item.id, item.title, item.messages))
+        .sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt)).slice(0, 30)
+      const memories = rows.map(({ owner: _owner, workspacePath: _path, ...item }) => item)
+      return { memories, sources }
+    },
+    saveRoleMemory: async (revision, workspaceId, roleKey, input) => {
+      const owner = composerDraftOwner(revision)
+      await conversationPersistence.hydrate()
+      const data = store.getCurrent()
+      const project = data.workspaces.find((item) => item.id === workspaceId)
+      if (!project) throw new Error('工作区不存在。')
+      if (typeof roleKey !== 'string' || !/^(?:user|project):[a-z][a-z0-9-]{0,39}$/.test(roleKey)) throw new Error('Agent 定义格式无效。')
+      if (input === null) {
+        composerDraftOwner(revision)
+        return roleMemories().update(owner, workspaceId, roleKey)
+      }
+      const { effective } = await readDelegatedAgents(app.getPath('userData'), project.path)
+      if (!effective.some((agent) => agent.enabled && agent.scope + ':' + agent.id === roleKey)) throw new Error('Agent 未启用或不允许此调用。')
+      const conversation = data.conversations.find((item) => item.id === input.sourceConversationId && item.workspaceId === workspaceId && visibleConversation(item))
+      const source = conversation && confirmedRoleSources(conversation.id, conversation.title, conversation.messages)
+        .find((item) => item.messageId === input.sourceMessageId)
+      if (!source) throw new Error(ui("请选择有已确认验证结果的回复。"))
+      const fields = validateRoleMemoryInput(input)
+      composerDraftOwner(revision)
+      await roleMemories().update(owner, workspaceId, roleKey, {
+        ...fields, source, workspacePath: project.path, updatedAt: new Date().toISOString(),
+      })
+    },
     saveDelegatedAgents: async (workspaceId, scope, input) => {
       const workspace = (await store.load()).workspaces.find((item) => item.id === workspaceId)
       if (!workspace) throw new Error('工作区不存在。')
@@ -4815,7 +4955,9 @@ function desktopCommands(): DesktopCommands {
         .find((entry) => entry.id === id)
       if (!item) return
       await revealNotification(item)
-      if (item.kind !== 'approval') notificationCenter.markConversationRead(item.conversationId, item.kind)
+      notificationCenter.dismiss(item.approvalId
+        ? `approval:${item.approvalId}`
+        : `turn:${item.conversationId}:${item.messageId || item.kind}:${item.kind}`)
     },
     updateConversationMetadata,
     deleteConversations,
@@ -4833,6 +4975,7 @@ function desktopCommands(): DesktopCommands {
     updateConversationModel,
     updateQueuedMessage,
     cancelQueuedMessage,
+    recallQueuedMessage,
     flushQueuedMessages: (id) => drainQueuedMessages(String(id)),
     interrupt: async (conversationId = selectedConversationTarget().conversationId || undefined) => {
       if (!conversationId) return
@@ -4882,6 +5025,26 @@ function desktopCommands(): DesktopCommands {
       if (error) throw new Error(error)
     },
     openExternal: (url) => openExternalUrl(String(url)),
+    searchProjectFiles: async (revision, target, query) => {
+      const workspace = projectFileWorkspace(revision, target)
+      const files = await searchProjectFiles(workspace.path, String(query).slice(0, 500))
+      projectFileWorkspace(revision, target)
+      return files
+    },
+    openProjectFile: async (revision, target, file) => {
+      const workspace = projectFileWorkspace(revision, target)
+      const resolved = await resolveDocumentFile(workspace.path, String(file))
+      const info = await stat(resolved)
+      if (supportsDocumentPreview(resolved, info.size)) {
+        const preview = await readDocumentPreview(workspace.path, resolved)
+        projectFileWorkspace(revision, target)
+        return preview
+      }
+      projectFileWorkspace(revision, target)
+      const error = await shell.openPath(resolved)
+      if (error) throw new Error(error)
+      return null
+    },
     readDocument: (filePath) => {
       const workspace = activeDocumentWorkspace()
       if (workspace.available === false) throw new Error('项目目录不存在。')
@@ -4932,6 +5095,25 @@ function desktopCommands(): DesktopCommands {
     },
     writeClipboard: async (text) => {
       clipboard.writeText(String(text))
+    },
+    exportMessageSelection: async (revision, id, messageIds) => {
+      await conversationPersistence.hydrate()
+      const checkCurrent = () => {
+        if (revision !== authRevision || authChange || activeConversation()?.id !== id) {
+          throw new Error(ui("会话已切换，请重新选择要导出的消息。"))
+        }
+      }
+      checkCurrent()
+      if (!Array.isArray(messageIds) || !messageIds.length || messageIds.some((entry) => typeof entry !== 'string')) throw new Error(ui("请选择要导出的消息。"))
+      const conversation = activeConversation()!
+      const selected = new Set(messageIds)
+      const messages = conversation.messages.filter((item) => selected.has(item.id) && item.status !== 'queued' && item.status !== 'streaming')
+      if (messages.length !== selected.size) throw new Error(ui("部分消息已不可用，请重新选择。"))
+      const { canceled, filePaths: [parent] } = await dialog.showOpenDialog(window!, {
+        title: ui("选择导出目录"), properties: ['openDirectory', 'createDirectory'], defaultPath: app.getPath('downloads'),
+      })
+      if (canceled || !parent) return null
+      return exportMessageSelection(parent, { ...conversation, messages }, attachmentRoot(), checkCurrent)
     },
     exportConversation,
     reviewConversationChanges: async (conversationId, messageId) => {
@@ -5055,7 +5237,40 @@ async function setupAutomation(): Promise<void> {
     const conversation = [...data.conversations, ...data.subagents].find((item) => item.id === conversationId)
     if (!conversation) throw new Error('浏览器所属会话已不存在。')
     return browsers.get({ workspaceId: conversation.workspaceId, conversationId })
-  }, desktopDriver, publishConversationArtifact)
+  }, desktopDriver, publishConversationArtifact, async (conversationId, profileId, signal) => {
+    const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId && visibleConversation(item))
+    const process = automationProcesses.get(conversationId)
+    if (!conversation || !process || authChange || conversation.delegatedWorkspace) throw new Error('此会话不可运行本地界面验收。')
+    if (localUiRuns.has(conversationId)) throw new Error('当前会话已有界面验收在运行。')
+    const revision = authRevision
+    const controller = new AbortController()
+    localUiRuns.set(conversationId, controller)
+    try {
+      const result = await verifyLocalUi({
+        project: workspaceForConversation(conversation).path,
+        evidenceRoot: path.join(automationRoot(), 'ui-checks'),
+        profileId,
+        signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
+        publish: async (file) => {
+          if (revision !== authRevision || automationProcesses.get(conversationId) !== process) throw new Error('验收所属会话已变更。')
+          return publishConversationArtifact(conversationId, file)
+        },
+      })
+      const assistant = conversation.messages.find((message) => message.role === 'assistant' && message.status === 'streaming')
+      if (assistant && revision === authRevision && automationProcesses.get(conversationId) === process) {
+        const now = new Date().toISOString()
+        messageSteps(assistant).push({
+          id: crypto.randomUUID(), kind: 'command', title: '本地界面验收',
+          detail: 'astra-desktop-automate verify_local_ui ' + JSON.stringify({ id: profileId }),
+          status: result.passed ? 'completed' : 'failed', exitCode: result.passed ? 0 : 1, startedAt: now, completedAt: now,
+        })
+        await conversationPersistence.save(conversation)
+      }
+      return result
+    } finally {
+      localUiRuns.delete(conversationId)
+    }
+  })
   automationBridge = new AutomationBridge(automationService, async (conversationId) => automationProcesses.has(conversationId))
   try {
     await automationBridge.start()

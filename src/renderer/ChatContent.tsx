@@ -1,6 +1,6 @@
 import { productText, ui } from '@shared/ui-language'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { App as AntApp, Button, Image, Tag, Tooltip } from 'antd'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { App as AntApp, Button, Dropdown, Image, Modal, Tag, Tooltip } from 'antd'
 import {
   BranchesOutlined,
   BulbOutlined,
@@ -20,6 +20,7 @@ import {
   HistoryOutlined,
   LoadingOutlined,
   MessageOutlined,
+  MoreOutlined,
   RedoOutlined,
   RightOutlined,
   RobotOutlined,
@@ -283,6 +284,23 @@ function RunSteps({
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
 }) {
   const [expanded, setExpanded] = useState(false)
+  const [selectedStep, setSelectedStep] = useState('')
+  const runRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const element = runRef.current?.closest('[data-message-id]')
+    const show = (event: Event) => { setExpanded(true); setSelectedStep((event as CustomEvent<string>).detail) }
+    element?.addEventListener('astra-reveal-step', show)
+    return () => element?.removeEventListener('astra-reveal-step', show)
+  }, [])
+  useEffect(() => {
+    if (!selectedStep) return
+    const row = [...(runRef.current?.querySelectorAll<HTMLElement>('[data-run-step]') ?? [])]
+      .find((item) => item.dataset.runStep === selectedStep)
+    row?.scrollIntoView({ block: 'center', behavior: 'instant' })
+    row?.classList.add('notification-focus')
+    const timer = window.setTimeout(() => { row?.classList.remove('notification-focus'); setSelectedStep('') }, 1800)
+    return () => { window.clearTimeout(timer); row?.classList.remove('notification-focus') }
+  }, [selectedStep])
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (!streaming) return
@@ -300,7 +318,7 @@ function RunSteps({
   const current = [...steps].reverse().find((step) => step.status === 'running')
   const tones = subagentToneAssignments(directSubagents(subagents ?? [], conversationId))
   return (
-    <div className={`run-steps ${streaming ? 'is-running' : ''}`}>
+    <div ref={runRef} className={`run-steps ${streaming ? 'is-running' : ''}`}>
       <button className="run-steps-header" type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
         <span className="run-steps-chevron">{expanded ? <DownOutlined /> : <RightOutlined />}</span>
         {running ? <LoadingOutlined className="run-steps-spinner" spin /> : unsuccessful || failed > 0 ? <CloseCircleFilled className="run-steps-failed" /> : <CheckCircleFilled className="run-steps-done" />}
@@ -308,7 +326,7 @@ function RunSteps({
         <span className="run-steps-count">{ui("步骤") + " "}{completed}/{steps.length}</span>
       </button>
       <div className="run-steps-body">
-          {groupConsecutiveToolSteps(steps, expanded ? undefined : 3).map((entry) => {
+          {(selectedStep ? steps.map((step) => ({ type: "step" as const, step })) : groupConsecutiveToolSteps(steps, expanded ? undefined : 3)).map((entry) => {
             if (entry.type === 'group') return <ToolStepGroup key={entry.id} steps={entry.steps} />
             const step = entry.step
             if (step.kind === 'subagent') {
@@ -326,7 +344,7 @@ function RunSteps({
               )
             }
             return (
-              <div className={`run-step run-step-${step.status}`} key={step.id}>
+              <div className={`run-step run-step-${step.status}`} data-run-step={step.id} key={step.id}>
                 <StepIcon step={step} />
                 <div className="run-step-copy">
                   <div className="run-step-title">{productText(step.title)}{step.durationMs !== undefined && step.status !== 'running' && <span>{formatDuration(step.durationMs)}</span>}</div>
@@ -362,7 +380,7 @@ function ToolStepGroup({ steps }: { steps: RunStep[] }) {
         <span>{completed}/{steps.length}</span>
       </button>
       {expanded && <div className="run-tool-group-body">{steps.map((step) => (
-        <div className={`run-step run-step-${step.status}`} key={step.id}>
+        <div className={`run-step run-step-${step.status}`} data-run-step={step.id} key={step.id}>
           <StepIcon step={step} />
           <div className="run-step-copy">
             <div className="run-step-title">{productText(step.title)}{step.durationMs !== undefined && step.status !== 'running' && <span>{formatDuration(step.durationMs)}</span>}</div>
@@ -383,7 +401,7 @@ type MessageActionHandlers = {
   canRetry?: boolean
 }
 
-function MessageActions({ text, message, handlers }: { text: string; message: ChatMessage; handlers: MessageActionHandlers }) {
+function MessageActions({ text, message, handlers, extra }: { text: string; message: ChatMessage; handlers: MessageActionHandlers; extra?: ReactNode }) {
   const [copied, setCopied] = useState(false)
   const canRetry = handlers.canRetry !== false && message.status !== 'streaming'
   const copy = (
@@ -420,7 +438,8 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
           </>
         )}
         {bookmark}
-      {copy}
+        {copy}
+        {extra}
       </div>
     )
   }
@@ -434,12 +453,14 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
       )}
       {bookmark}
       {copy}
+      {extra}
     </div>
   )
 }
 
 export const MessageView = memo(function MessageView({
   message,
+  recapCard,
   onOpenLink,
   baseDirectory,
   onLinkAction,
@@ -462,6 +483,7 @@ export const MessageView = memo(function MessageView({
   canRetry,
 }: {
   message: ChatMessage
+  recapCard?: ReactNode
   onOpenLink: (href: string, baseDirectory?: string) => void
   baseDirectory?: string
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
@@ -483,12 +505,28 @@ export const MessageView = memo(function MessageView({
   onBranchMessage?: (message: ChatMessage) => void
   canRetry?: boolean
 }) {
+  const [checkpointsOpen, setCheckpointsOpen] = useState(false)
   const { message: antMessage } = AntApp.useApp()
   const handleOpenLink = useCallback((href: string) => onOpenLink(href, baseDirectory), [onOpenLink, baseDirectory])
+  const checkpointActions = Boolean(checkpoints?.length) && <Dropdown trigger={['click']} menu={{ items: [
+    { key: 'checkpoints', label: ui("任务检查点"), onClick: () => setCheckpointsOpen(true) },
+  ] }}>
+    <Button type="text" size="small" className="message-action" icon={<MoreOutlined />} aria-label={ui("更多操作")} />
+  </Dropdown>
+  const checkpointDialog = checkpointsOpen && checkpoints && (
+    <Modal open title={ui("任务检查点")} footer={null} onCancel={() => setCheckpointsOpen(false)}>
+      <TaskCheckpointCard checkpoints={checkpoints} busy={Boolean(checkpointBusy)}
+        onResume={(checkpoint) => { setCheckpointsOpen(false); onResumeCheckpoint?.(checkpoint) }}
+        onBranch={(checkpoint) => { setCheckpointsOpen(false); onBranchCheckpoint?.(checkpoint) }} />
+    </Modal>
+  )
   if (message.role === 'system') {
     return (
       <div className={`system-message system-${message.status || 'info'}`} role="status" id={`message-${message.id}`} data-message-id={message.id}>
         {productText(message.text)}
+        {recapCard && <div className="task-recap">{recapCard}</div>}
+        {checkpointActions}
+        {checkpointDialog}
       </div>
     )
   }
@@ -530,9 +568,10 @@ export const MessageView = memo(function MessageView({
               </Tag>
             </div>
           )}
-          {message.status !== 'streaming' && (message.text || Boolean(message.attachments?.length)) && (
-            <MessageActions text={message.text} message={message} handlers={{ ...(message.guidance ? {} : { onEditMessage, onBranchMessage, canRetry }), bookmarked, onBookmarkMessage }} />
+          {message.status !== 'streaming' && (message.text || Boolean(message.attachments?.length) || checkpoints?.length) && (
+            <MessageActions text={message.text} message={message} handlers={{ ...(message.guidance ? {} : { onEditMessage, onBranchMessage, canRetry }), bookmarked, onBookmarkMessage }} extra={checkpointActions} />
           )}
+          {checkpointDialog}
         </div>
       </article>
     )
@@ -547,15 +586,6 @@ export const MessageView = memo(function MessageView({
         ) : message.tools.length > 0 && (
           <ToolList tools={message.tools} streaming={message.status === 'streaming'} />
         )}
-        {message.changes && <ChangeSummaryCard conversationId={conversationId} changeSet={message.changes} onCommentDraft={onDiffCommentDraft} />}
-        {Boolean(checkpoints?.length) && (
-          <TaskCheckpointCard
-            checkpoints={checkpoints!}
-            busy={Boolean(checkpointBusy)}
-            onResume={(checkpoint) => onResumeCheckpoint?.(checkpoint)}
-            onBranch={(checkpoint) => onBranchCheckpoint?.(checkpoint)}
-          />
-        )}
         {message.text ? (
           <ReplyQuote onQuote={message.status !== 'streaming' && onQuoteReply ? (text) => onQuoteReply(message.id, text) : undefined}>
             <MarkdownContent content={message.text} onOpenLink={handleOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
@@ -565,6 +595,10 @@ export const MessageView = memo(function MessageView({
             <span /><span /><span /><em>{ui("正在思考")}</em>
           </div>
         ) : null}
+        {(recapCard || message.changes) && <div className="task-recap">
+          {message.changes && <ChangeSummaryCard conversationId={conversationId} changeSet={message.changes} onCommentDraft={onDiffCommentDraft} />}
+          {recapCard}
+        </div>}
         {message.attachments && message.attachments.length > 0 && (
           <div className="message-attachments" aria-label={ui("消息附件")}>
             {message.attachments.map((attachment) => (
@@ -589,9 +623,11 @@ export const MessageView = memo(function MessageView({
             ))}
           </div>
         )}
-        {(message.text || message.tools.length > 0) && message.status !== 'streaming' && (
-          <MessageActions text={message.text} message={message} handlers={{ onRegenerateMessage, onBranchMessage, canRetry, bookmarked, onBookmarkMessage }} />
+        {(message.text || message.tools.length > 0 || checkpoints?.length) && message.status !== 'streaming' && (
+          <MessageActions text={message.text} message={message} handlers={{ onRegenerateMessage, onBranchMessage, canRetry, bookmarked, onBookmarkMessage }}
+            extra={checkpointActions} />
         )}
+        {checkpointDialog}
         {message.usage && (
           <div className="message-usage">{ui("输入") + " "}{message.usage.input.toLocaleString()}{" " + ui("· 输出") + " "}{message.usage.output.toLocaleString()} tokens</div>
         )}

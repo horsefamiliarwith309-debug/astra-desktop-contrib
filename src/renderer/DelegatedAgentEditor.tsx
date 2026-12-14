@@ -5,7 +5,9 @@ import type { DelegatedAgentCatalog, DelegatedAgentScope } from '@shared/types'
 
 const emptyCatalog: DelegatedAgentCatalog = { project: [], user: [], effective: [] }
 
-export function DelegatedAgentEditor({ workspaceId, onClose }: { workspaceId: string; onClose: () => void }) {
+export function DelegatedAgentEditor({ workspaceId, onClose }: {
+  workspaceId: string; onClose: () => void
+}) {
   const [scope, setScope] = useState<DelegatedAgentScope>('project')
   const [catalog, setCatalog] = useState(emptyCatalog)
   const [draft, setDraft] = useState('')

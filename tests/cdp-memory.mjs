@@ -114,7 +114,12 @@ await evaluate('window.astraDesktop.newConversation()')
 await sendThroughApi('其他工作区专属关键词：跨域引用测试。')
 await evaluate(`window.astraDesktop.activateWorkspace(${JSON.stringify(current.id)})`)
 await evaluate('window.astraDesktop.newConversation()')
-await waitFor('Boolean(document.querySelector(".welcome-layout"))')
+await waitFor('Boolean(document.querySelector(".welcome-state"))')
+assert.equal(await evaluate('Boolean(document.querySelector(".workspace-briefing"))'), false)
+await evaluate(`[...document.querySelectorAll('.welcome-state button')].find((button) => button.textContent === '查看项目状态').click()`)
+await waitFor('Boolean(document.querySelector(".workspace-briefing"))')
+await evaluate('document.querySelector(".ant-drawer-open .ant-drawer-close").click()')
+await waitFor('!document.querySelector(".ant-drawer-open")')
 
 await openAppNavigation(evaluate, waitFor, '记忆中心')
 await waitFor('Boolean(document.querySelector(".memory-view"))')
@@ -138,7 +143,7 @@ await waitFor('!document.querySelector(".ant-modal-confirm") || document.querySe
 await screenshot('memory-center-390', 390, 844)
 
 await click('button[aria-label="返回聊天"]')
-await waitFor('Boolean(document.querySelector(".welcome-layout"))')
+await waitFor('Boolean(document.querySelector(".welcome-state"))')
 await waitFor('document.querySelector(".workspace-briefing")?.textContent.includes("默认保留现有模型路由")')
 await screenshot('workspace-briefing-1440')
 

@@ -137,6 +137,7 @@ export interface RunStep {
   completedAt?: string
   durationMs?: number
   toolName?: string
+  exitCode?: number
   subagentConversationId?: string
 }
 
@@ -310,6 +311,31 @@ export interface DelegatedAgent {
 }
 
 export type ResolvedDelegatedAgent = DelegatedAgent & { scope: DelegatedAgentScope }
+
+export type RoleMemorySource = {
+  conversationId: string
+  messageId: string
+  title: string
+  verifiedAt: string
+  commands: string[]
+}
+
+export type RoleMemoryInput = {
+  sourceConversationId: string
+  sourceMessageId: string
+  steps: string
+  acceptance: string
+  delivery: string
+}
+
+export type RoleMemory = Pick<RoleMemoryInput, 'steps' | 'acceptance' | 'delivery'> & {
+  owner: string
+  workspaceId: string
+  workspacePath: string
+  roleKey: string
+  source: RoleMemorySource
+  updatedAt: string
+}
 
 export interface DelegatedAgentCatalog {
   user: DelegatedAgent[]
@@ -1229,6 +1255,8 @@ export type DesktopApi = {
   attachConversationReferences(conversationId: string, ids: string[]): Promise<Conversation>
   dispatchConversationInstruction(originConversationId: string, targetConversationId: string | null, instruction: string, requestId?: string, scope?: DelegatedTaskWorkspace['mode'], agentId?: string): Promise<CollaborationTask>
   readDelegatedAgents(workspaceId: string): Promise<DelegatedAgentCatalog>
+  readRoleMemories(revision: number, workspaceId: string): Promise<{ memories: Omit<RoleMemory, 'owner' | 'workspacePath'>[]; sources: RoleMemorySource[] }>
+  saveRoleMemory(revision: number, workspaceId: string, roleKey: string, input: RoleMemoryInput | null): Promise<void>
   saveDelegatedAgents(workspaceId: string, scope: DelegatedAgentScope, input: string): Promise<void>
   cancelCollaborationTask(taskId: string): Promise<CollaborationTask>
   retryCollaborationTask(taskId: string): Promise<CollaborationTask>
@@ -1268,16 +1296,20 @@ export type DesktopApi = {
   sendMessage(text: string, files?: FileAttachmentInput[], target?: ConversationTarget, mode?: SendMessageMode, revision?: number, referenceIds?: string[], draftAttempt?: string): Promise<SendMessageResult>
   updateConversationModel(target: ConversationTarget, patch: Partial<ConversationModelSelection>): Promise<void>
   updateQueuedMessage(conversationId: string, messageId: string, text: string): Promise<void>
+  recallQueuedMessage(revision: number, conversationId: string, messageId: string): Promise<ComposerDraft>
   cancelQueuedMessage(conversationId: string, messageId: string): Promise<void>
   flushQueuedMessages(conversationId: string): Promise<void>
   openAttachment(path: string): Promise<void>
   openExternal(url: string): Promise<void>
+  searchProjectFiles(revision: number, target: ConversationTarget, query: string): Promise<string[]>
+  openProjectFile(revision: number, target: ConversationTarget, file: string): Promise<DocumentPreview | null>
   readDocument(path: string): Promise<DocumentPreview>
   openDocument(path: string, target?: DocumentOpenTarget): Promise<void>
   saveDocumentAs(path: string): Promise<string | null>
   readDocumentContent(path: string): Promise<string>
   revealDocument(path: string): Promise<void>
   writeClipboard(text: string): Promise<void>
+  exportMessageSelection(revision: number, id: string, messageIds: string[]): Promise<string | null>
   exportConversation(id: string, format: 'markdown' | 'json'): Promise<string | null>
   reviewConversationChanges(conversationId: string, messageId: string): Promise<{ patch: string }>
   listConversationChangeFiles(conversationId: string, messageId: string, page: number): Promise<WorkspaceReviewPage>

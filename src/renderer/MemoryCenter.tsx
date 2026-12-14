@@ -5,6 +5,9 @@ import { ArrowLeftOutlined, CheckOutlined, DeleteOutlined, EditOutlined, PlusOut
 import type { DesktopSnapshot, WorkspaceMemory, WorkspaceMemoryKind } from '@shared/types'
 import { WORKSPACE_MEMORY_KINDS } from '@shared/types'
 import { WorkspaceBriefingPanel } from './WorkspaceBriefingPanel'
+import { RoleMemoryEditor } from './RoleMemoryEditor'
+import { WorkspaceTaskTemplates } from './WorkspaceTaskTemplates'
+import type { DelegatedAgentCatalog } from '@shared/types'
 
 const kindLabels: Record<WorkspaceMemoryKind, string> = {
   get preference() { return ui("稳定偏好") },
@@ -15,9 +18,17 @@ const kindLabels: Record<WorkspaceMemoryKind, string> = {
 
 type EditorTarget = WorkspaceMemory | 'new' | null
 
-export function MemoryCenter({ snapshot, onBack }: { snapshot: DesktopSnapshot; onBack: () => void }) {
+export function MemoryCenter({ snapshot, onBack, onUseTemplate, onOpenConversation }: {
+  snapshot: DesktopSnapshot
+  onBack: () => void
+  onUseTemplate: (workspaceId: string, request: string) => void
+  onOpenConversation: (id: string) => void
+}) {
   const { message, modal } = AntApp.useApp()
   const [workspaceId, setWorkspaceId] = useState(snapshot.settings.activeWorkspaceId)
+  const [roles, setRoles] = useState<{ workspaceId: string; items: DelegatedAgentCatalog['effective'] }>()
+  const [roleLoading, setRoleLoading] = useState(false)
+  const [roleError, setRoleError] = useState('')
   const [memories, setMemories] = useState<WorkspaceMemory[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -29,6 +40,19 @@ export function MemoryCenter({ snapshot, onBack }: { snapshot: DesktopSnapshot; 
   const workspace = snapshot.workspaces.find((item) => item.id === workspaceId) || snapshot.workspaces[0]
   const confirmed = memories.filter((memory) => memory.status === 'confirmed')
   const candidates = memories.filter((memory) => memory.status === 'candidate')
+
+  async function openRoleMemory() {
+    setRoleLoading(true)
+    setRoleError('')
+    try {
+      const catalog = await window.astraDesktop.readDelegatedAgents(workspaceId)
+      setRoles({ workspaceId, items: catalog.effective })
+    } catch (cause) {
+      setRoleError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setRoleLoading(false)
+    }
+  }
 
   const load = useCallback(async () => {
     const request = ++requestRef.current
@@ -140,7 +164,7 @@ export function MemoryCenter({ snapshot, onBack }: { snapshot: DesktopSnapshot; 
       <header className="main-header import-header">
         <div className="header-title">
           <Button type="text" icon={<ArrowLeftOutlined />} aria-label={ui("返回聊天")} onClick={onBack} />
-          <div><h1>{ui("记忆中心")}</h1><div className="header-subtitle">{workspace?.path}</div></div>
+          <div><h1>{ui("项目资料")}</h1><div className="header-subtitle">{workspace?.path}</div></div>
         </div>
         <div className="memory-header-actions">
           <Button danger icon={<DeleteOutlined />} disabled={memories.length === 0} loading={busyId === 'clear'} onClick={clear}>{ui("清空")}</Button>
@@ -150,7 +174,7 @@ export function MemoryCenter({ snapshot, onBack }: { snapshot: DesktopSnapshot; 
       <div className="memory-scroll">
         <div className="memory-content-shell">
           <div className="memory-toolbar">
-            <Select value={workspaceId} onChange={setWorkspaceId} options={snapshot.workspaces.map((item) => ({ value: item.id, label: item.name }))} aria-label={ui("记忆工作区")} />
+            <Select value={workspaceId} onChange={(id) => { setRoleError(''); setWorkspaceId(id) }} options={snapshot.workspaces.map((item) => ({ value: item.id, label: item.name }))} aria-label={ui("记忆工作区")} disabled={roleLoading} />
             <span>{confirmed.filter((memory) => memory.enabled).length}{" " + ui("条已启用 ·") + " "}{candidates.length}{" " + ui("条待确认")}</span>
           </div>
           {error && <Alert className="memory-error" type="error" showIcon title={ui("操作失败")} description={error} action={<Button size="small" onClick={() => void load()}>{ui("重新加载")}</Button>} />}
@@ -160,7 +184,7 @@ export function MemoryCenter({ snapshot, onBack }: { snapshot: DesktopSnapshot; 
               items={[
                 {
                   key: 'confirmed',
-                  label: ui`长期记忆 ${confirmed.length}`,
+                  label: ui("项目说明"),
                   children: memoryList(confirmed, ui("暂无长期记忆")),
                 },
                 {
@@ -168,12 +192,24 @@ export function MemoryCenter({ snapshot, onBack }: { snapshot: DesktopSnapshot; 
                   label: ui`待确认 ${candidates.length}`,
                   children: memoryList(candidates, ui("暂无待确认记忆")),
                 },
+                { key: 'templates', label: ui("工作区任务模板"), children: workspace && <WorkspaceTaskTemplates
+                  key={workspace.id} workspaceId={workspace.id} workspaceName={workspace.name}
+                  templates={(snapshot.taskTemplates ?? []).filter((item) => item.workspaceId === workspace.id)}
+                  onUse={(request) => onUseTemplate(workspace.id, request)} /> },
+                { key: 'roles', label: ui("项目角色记忆"), children: (
+                  <section className="workspace-task-template-content">
+                    <Button loading={roleLoading} onClick={() => void openRoleMemory()}>{ui("项目角色记忆")}</Button>
+                    {roleError && <Alert type="error" showIcon title={roleError} />}
+                  </section>
+                ) },
                 { key: 'briefing', label: ui("工作区简报"), children: <WorkspaceBriefingPanel workspaceId={workspaceId} /> },
               ]}
             />
           )}
         </div>
       </div>
+      {roles?.workspaceId === workspaceId && <RoleMemoryEditor workspaceId={workspaceId} revision={snapshot.authRevision}
+        roles={roles.items} onClose={() => setRoles(undefined)} onOpenConversation={onOpenConversation} />}
       <Modal
         title={editorTarget === 'new' ? ui("新增长期记忆") : editorTarget?.status === 'candidate' ? ui("编辑候选记忆") : ui("编辑长期记忆")}
         open={Boolean(editorTarget)}

@@ -130,11 +130,17 @@ await evaluate(`(() => {
 })()`)
 await waitFor('!document.querySelector(".ant-modal")')
 
-await click('.header-actions button[aria-label="导出会话"]')
+await click('.header-actions button[aria-label="会话操作"]')
 await waitFor('document.body.textContent.includes("导出为 Markdown") && document.body.textContent.includes("导出为 JSON")')
 await screenshot('session-efficiency-1440x900-export-menu')
 await pressKey('Escape', 'Escape', 27)
 
+await click('.header-actions button[aria-label="会话操作"]')
+await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('派发到新会话')).click()`)
+await waitFor('Boolean(document.querySelector(".ant-modal"))')
+await screenshot('session-efficiency-1440x900-dispatch')
+await pressKey('Escape', 'Escape', 27)
+await waitFor('!document.querySelector(".ant-modal")')
 await screenshot('session-efficiency-390x844-mobile')
 const result = {
   activeConversation: active.title,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createServer } from 'node:net'
 import os from 'node:os'
@@ -19,6 +19,7 @@ const workspace = path.join(root, '工作 区')
 const screenshots = path.join(userData, 'automation', 'screenshots')
 const artifactLog = path.join(root, 'artifacts.jsonl')
 const evidence = path.join(appRoot, 'test-evidence', 'artifact-search')
+const exportDirectory = path.join(root, 'exports')
 const unique = `${Date.now()}-${process.pid}`
 const sourceA = path.join(screenshots, `回归 ${unique} A.png`)
 const sourceB = path.join(screenshots, `回归 ${unique} B.png`)
@@ -71,6 +72,7 @@ const pixelsA = png(20, 160, 90)
 const pixelsB = png(180, 80, 40)
 await Promise.all([
   mkdir(runner, { recursive: true }),
+  mkdir(exportDirectory),
   mkdir(screenshots, { recursive: true }),
   mkdir(workspace, { recursive: true }),
   mkdir(evidence, { recursive: true }),
@@ -117,6 +119,7 @@ const child = spawn(electron, [runner, `--remote-debugging-port=${port}`, `--use
     ASTRA_QA_ARTIFACT_LOG: artifactLog,
     ASTRA_QA_AUTOMATION_WRAPPER: path.join(userData, 'bin', 'astra-desktop-automate'),
     ASTRA_QA_SAVE_PATH: downloaded,
+    ASTRA_QA_EXPORT_DIR: exportDirectory,
     CODEX_HOME: path.join(root, 'codex'),
     MOI_AUTH_DIR: path.join(root, 'moi'),
   },
@@ -228,12 +231,14 @@ try {
     const attachments = image.closest('.message-attachments');
     const bodyRect = body.getBoundingClientRect();
     const imageRect = image.getBoundingClientRect();
+    const fileTemplate = body.querySelector('.message-file');
     const createProbe = (childClass, count) => {
       const container = document.createElement('div');
-      container.className = 'message-attachments';
+      container.className = childClass === 'message-file' ? 'message-attachments attachment-file-layout-probe' : 'message-attachments';
       for (let index = 0; index < count; index += 1) {
-        const child = document.createElement('div');
+        const child = childClass === 'message-file' ? fileTemplate.cloneNode(true) : document.createElement('div');
         child.className = childClass;
+        if (childClass === 'message-file') child.querySelector('strong').textContent = 'ui-verification.md';
         container.appendChild(child);
       }
       body.appendChild(container);
@@ -241,8 +246,15 @@ try {
     };
     const multiple = createProbe('message-image-preview', 2);
     const fileOnly = createProbe('message-file', 1);
+    const multipleFiles = createProbe('message-file', 2);
+    const longFile = createProbe('message-file', 1);
+    longFile.classList.add('attachment-long-file-layout-probe');
+    longFile.querySelector('strong').textContent = 'ui-verification-' + 'x'.repeat(120) + '.md';
     const firstRect = multiple.children[0].getBoundingClientRect();
     const secondRect = multiple.children[1].getBoundingClientRect();
+    const firstFileRect = multipleFiles.children[0].getBoundingClientRect();
+    const secondFileRect = multipleFiles.children[1].getBoundingClientRect();
+    const longFileName = longFile.querySelector('strong');
     const layout = {
       imageJustify: getComputedStyle(attachments).justifyContent,
       imageOffset: imageRect.left - bodyRect.left,
@@ -250,9 +262,15 @@ try {
       multipleOffset: firstRect.left - bodyRect.left,
       multipleGap: secondRect.left - firstRect.right,
       fileJustify: getComputedStyle(fileOnly).justifyContent,
+      fileOffset: fileOnly.children[0].getBoundingClientRect().left - bodyRect.left,
+      multipleFilesJustify: getComputedStyle(multipleFiles).justifyContent,
+      multipleFilesOffset: firstFileRect.left - bodyRect.left,
+      multipleFilesWrapOffset: secondFileRect.left - bodyRect.left,
+      multipleFilesGap: secondFileRect.top - firstFileRect.bottom,
+      longFileOverflow: longFile.scrollWidth > longFile.clientWidth,
+      longFileNameTruncated: longFileName.scrollWidth > longFileName.clientWidth,
     };
     multiple.remove();
-    fileOnly.remove();
     return layout;
   })()`)
   assert.equal(attachmentLayout.imageJustify, 'flex-start')
@@ -260,7 +278,40 @@ try {
   assert.equal(attachmentLayout.multipleJustify, 'flex-start')
   assert.ok(Math.abs(attachmentLayout.multipleOffset) < 1, 'multiple images align with assistant content')
   assert.ok(Math.abs(attachmentLayout.multipleGap - 6) < 1, 'multiple images preserve the existing gap')
-  assert.equal(attachmentLayout.fileJustify, 'flex-end', 'file-only attachment alignment remains unchanged')
+  assert.equal(attachmentLayout.fileJustify, 'flex-start')
+  assert.ok(Math.abs(attachmentLayout.fileOffset) < 1, 'single file aligns with assistant content')
+  assert.equal(attachmentLayout.multipleFilesJustify, 'flex-start')
+  assert.ok(Math.abs(attachmentLayout.multipleFilesOffset) < 1, 'multiple files align with assistant content')
+  assert.ok(Math.abs(attachmentLayout.multipleFilesWrapOffset) < 1, 'wrapped files align with assistant content')
+  assert.ok(Math.abs(attachmentLayout.multipleFilesGap - 6) < 1, 'wrapped files preserve the existing gap')
+  assert.equal(attachmentLayout.longFileOverflow, false, 'long file names do not overflow the attachment container')
+  assert.equal(attachmentLayout.longFileNameTruncated, true, 'long file names use the existing ellipsis')
+
+  await evaluate(`document.querySelector('.attachment-long-file-layout-probe').scrollIntoView({ block: 'center' })`)
+  const fileAttachmentsImage = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  await writeFile(path.join(evidence, 'file-attachments-1440.png'), Buffer.from(fileAttachmentsImage.data, 'base64'))
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
+  const narrowFileLayout = await evaluate(`(() => {
+    const bodyLeft = document.querySelector('.assistant-body').getBoundingClientRect().left;
+    return [...document.querySelectorAll('.attachment-file-layout-probe')].map((container) => ({
+      offset: container.children[0].getBoundingClientRect().left - bodyLeft,
+      overflow: container.scrollWidth > container.clientWidth,
+    }));
+  })()`)
+  for (const probe of narrowFileLayout) {
+    assert.ok(Math.abs(probe.offset) < 1, 'files align with assistant content at 390px')
+    assert.equal(probe.overflow, false, 'files do not overflow at 390px')
+  }
+  assert(await evaluate(`document.documentElement.scrollWidth <= 390`))
+  const narrowFileAttachmentsImage = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+  await writeFile(path.join(evidence, 'file-attachments-390.png'), Buffer.from(narrowFileAttachmentsImage.data, 'base64'))
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+  await evaluate(`(() => {
+    document.querySelectorAll('.attachment-file-layout-probe').forEach((probe) => probe.remove());
+    document.querySelector('.assistant-message .message-image-preview').scrollIntoView({ block: 'center' });
+  })()`)
   const desktopImage = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
   await writeFile(path.join(evidence, 'desktop-1440.png'), Buffer.from(desktopImage.data, 'base64'))
 
@@ -366,6 +417,31 @@ try {
   await writeFile(testLog, 'PASS 3 checks\n')
   await publish(conversationA, path.basename(report), '文件已发布。')
   await publish(conversationA, path.basename(testLog), '文件已发布。')
+
+  const recap = '[...document.querySelectorAll(".task-recap")].find((entry) => entry.textContent.includes("项成果") && entry.textContent.includes("项验证失败"))'
+  await waitFor('Boolean(' + recap + ')', 'turn result contains published artifacts')
+  await waitFor(recap + '.textContent.includes("项验证失败")', 'failed verification is not masked')
+  await evaluate('[...(' + recap + ').querySelectorAll("button")].find((button) => button.textContent.includes("项验证失败")).click()')
+  await waitFor('[...document.querySelectorAll("[role=menuitem]")].some((item) => item.textContent.includes("运行测试"))', 'verification menu')
+  await evaluate('[...document.querySelectorAll("[role=menuitem]")].find((item) => item.textContent.includes("运行测试")).click()')
+  await waitFor('Boolean(document.querySelector("[data-run-step].notification-focus"))', 'result opens the exact verification step')
+
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    await evaluate(recap + '.scrollIntoView({ block: "center" })')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
+    const clip = await evaluate('(() => { const {x,y,width,height} = (' + recap + ').getBoundingClientRect(); return {x,y,width,height,scale:1}; })()')
+    const shot = await send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false })
+    await writeFile(path.join(evidence, 'task-recap-' + width + '.png'), Buffer.from(shot.data, 'base64'))
+  }
+  await evaluate('[...(' + recap + ').querySelectorAll("button")].find((button) => button.textContent.includes("项成果")).click()')
+  await waitFor('[...document.querySelectorAll("[role=menuitem]")].some((item) => item.textContent.includes("回归报告.md"))', 'artifact menu')
+  await evaluate('[...document.querySelectorAll("[role=menuitem]")].find((item) => item.textContent.includes("回归报告.md")).click()')
+  await waitFor('document.querySelector(".artifact-search-text")?.textContent.includes("全部路径通过")', 'task recap opens report preview')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await waitFor('!document.querySelector(".artifact-search-preview")', 'task recap report closed')
+
   const artifactButton = `document.querySelector('button[aria-label="会话成果"]')`
   await evaluate(`${artifactButton}.click()`)
   await waitFor('document.querySelectorAll(".conversation-artifact").length === 3', 'three current conversation artifacts')
@@ -391,6 +467,36 @@ try {
   await waitFor('document.querySelectorAll(".conversation-artifact").length === 1', 'other conversation has one artifact')
   assert(await evaluate('!document.querySelector(".conversation-artifacts-list").textContent.includes("回归报告.md")'))
   await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+
+
+  await waitFor('!document.querySelector(".conversation-artifacts-drawer")', 'artifact list closed')
+  await evaluate('window.astraDesktop.selectConversation(' + JSON.stringify(conversationA) + ')')
+  await evaluate('document.querySelector(\'button[aria-label="会话操作"]\').click()')
+  await waitFor('[...document.querySelectorAll("[role=menuitem]")].some((item) => item.textContent.includes("选择消息后导出"))', 'selection export menu')
+  await evaluate('[...document.querySelectorAll("[role=menuitem]")].find((item) => item.textContent.includes("选择消息后导出")).click()')
+  await waitFor('Boolean(document.querySelector(".selection-export"))', 'selection dialog')
+  await evaluate('[...document.querySelectorAll(".selection-export-message")].find((row) => row.textContent.includes("已发布文件附件：回归报告.md")).querySelector("input").click()')
+  await evaluate('[...document.querySelectorAll(".selection-export-message")].find((row) => row.textContent.includes("已发布图片附件")).querySelector("input").click()')
+  await evaluate('[...document.querySelectorAll(".selection-export button")].find((button) => button.textContent.includes("预览")).click()')
+  await waitFor('document.querySelectorAll(".selection-export-message").length === 2 && document.querySelector(".selection-export").textContent.includes("保存到本地")', 'only selected messages previewed')
+  assert(!(await evaluate('document.querySelector(".selection-export").textContent')).includes('测试结果.log'))
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    const clip = await evaluate('(() => { const {x,y,width,height} = document.querySelector(".selection-export").getBoundingClientRect(); return {x,y,width,height,scale:1}; })()')
+    const shot = await send('Page.captureScreenshot', { format: 'png', clip, captureBeyondViewport: false })
+    await writeFile(path.join(evidence, 'selection-export-' + width + '.png'), Buffer.from(shot.data, 'base64'))
+  }
+  await evaluate('[...document.querySelectorAll(".selection-export button")].find((button) => button.textContent === "保存到本地").click()')
+  await waitFor('document.querySelector(".selection-export")?.textContent.includes("已导出到")', 'selected messages saved with attachment directory')
+  const [exportedFolder] = await readdir(exportDirectory)
+  const exported = await readFile(path.join(exportDirectory, exportedFolder, 'conversation.md'), 'utf8')
+  assert.match(exported, /attachments\//)
+  assert(!exported.includes('测试结果.log'))
+  assert.equal((await readdir(path.join(exportDirectory, exportedFolder, 'attachments'))).length, 2)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await waitFor('!document.querySelector(".selection-export")', 'selection export closed')
+  await evaluate('window.astraDesktop.selectConversation(' + JSON.stringify(conversationB) + ')')
 
   const palette = 'document.querySelector(".command-palette input")'
   const artifactRows = '[...document.querySelectorAll(".command-palette-list [role=option]")]'

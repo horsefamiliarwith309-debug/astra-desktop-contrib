@@ -1,7 +1,6 @@
 import { productText, ui } from '@shared/ui-language'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Drawer, Pagination, Spin } from 'antd'
-import { CheckCircleFilled, CodeOutlined, DownOutlined, RightOutlined } from '@ant-design/icons'
 import type { WorkspaceChangeSet, WorkspaceReviewFile, WorkspaceReviewPage } from '@shared/types'
 import { DiffCommentEditor } from './DiffCommentEditor'
 
@@ -115,15 +114,11 @@ export function ChangeSummaryCard({
   changeSet: WorkspaceChangeSet
   onCommentDraft?: (text: string) => void
 }) {
-  const [expanded, setExpanded] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [patch, setPatch] = useState('')
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
-  const visibleFiles = expanded ? changeSet.files : changeSet.files.slice(0, 3)
-  const hiddenCount = Math.max(0, changeSet.files.length - 3)
   const unavailable = Boolean(changeSet.unavailableReason)
-  const remainingFiles = Math.max(0, changeSet.fileCount - changeSet.files.length)
 
   const review = async () => {
     setActionError('')
@@ -148,54 +143,21 @@ export function ChangeSummaryCard({
     setReviewOpen(false)
   })
   return (
-    <section className={`change-summary-card${changeSet.undoneAt ? ' is-undone' : ''}`} aria-label={ui("任务期间的工作区变化")}>
-      <div className="change-summary-main">
-        <div className="change-summary-icon">{changeSet.undoneAt ? <CheckCircleFilled /> : <CodeOutlined />}</div>
-        <div className="change-summary-copy">
-          <strong>{changeSet.undoneAt ? ui("历史记录已撤销") : ui`任务期间有 ${changeSet.fileCount} 个文件变化`}</strong>
-          <div className="change-summary-stats">
-            <span className="change-summary-additions">+{changeSet.additions}</span>
-            <span className="change-summary-deletions">−{changeSet.deletions}</span>
-          </div>
-        </div>
-        <div className="change-summary-actions">
-          <Button type="primary" size="small" loading={busy} disabled={unavailable} onClick={() => void review()}>{ui("审阅")}</Button>
-        </div>
-      </div>
+    <div className="change-summary-actions">
+      <Button type="link" size="small" loading={busy} disabled={unavailable}
+        aria-label={ui("审阅改动")} title={changeSet.unavailableReason || ui("包含任务运行期间工作区内的全部变化。")}
+        onClick={() => void review()}>
+        {changeSet.undoneAt ? ui("历史记录已撤销") : ui`审阅 ${changeSet.fileCount} 个文件`}
+      </Button>
       {unavailable && <div className="change-summary-warning" role="status">{changeSet.unavailableReason}</div>}
       {actionError && <div className="change-summary-warning" role="alert">{actionError}</div>}
-      {changeSet.files.length > 0 && (
-        <div className="change-summary-files" aria-label={ui("改动文件列表")}>
-          {visibleFiles.map((file) => (
-            <div className="change-summary-file" key={`${file.status}:${file.previousPath || ''}:${file.path}`} title={file.path}>
-              <span className="change-summary-path">{file.path}</span>
-              <span className="change-summary-file-stats">
-                <span className="change-summary-additions">+{file.additions}</span>
-                <span className="change-summary-deletions">−{file.deletions}</span>
-              </span>
-            </div>
-          ))}
-          {hiddenCount > 0 && (
-            <button type="button" className="change-summary-more" onClick={() => setExpanded((current) => !current)} aria-expanded={expanded}>
-              {expanded ? <RightOutlined /> : <DownOutlined />}
-              {expanded ? ui("收起文件列表") : ui`再显示 ${hiddenCount} 个文件`}
-            </button>
-          )}
-          {expanded && remainingFiles > 0 && (
-            <p className="change-summary-remaining">{changeSet.fileReview
-              ? ui`另有 ${remainingFiles} 个文件，可在审阅中查看。`
-              : ui`此历史快照未列出其余 ${remainingFiles} 个文件。`}</p>
-          )}
-        </div>
-      )}
-      <div className="change-summary-footer">{ui("包含任务运行期间工作区内的全部变化。")}</div>
-      <Drawer title={ui("审阅改动")} open={reviewOpen} onClose={() => setReviewOpen(false)} size="min(720px, 100vw)" className="change-review-drawer" styles={{ body: { padding: 16 } }}>
+      <Drawer title={ui("审阅改动")} extra={<span className="change-summary-stats">+{changeSet.additions} · −{changeSet.deletions}</span>} open={reviewOpen} onClose={() => setReviewOpen(false)} size="min(720px, 100vw)" className="change-review-drawer" styles={{ body: { padding: 16 } }}>
         {changeSet.fileReview ? (
           reviewOpen && <FileReview conversationId={conversationId} changeSet={changeSet} onDraft={draft} />
         ) : (
           reviewOpen && <DiffCommentEditor patch={patch} sourceMessageId={changeSet.messageId} onDraft={draft} />
         )}
       </Drawer>
-    </section>
+    </div>
   )
 }

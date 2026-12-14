@@ -17,7 +17,6 @@ import {
   MacCommandOutlined,
   CopyOutlined,
   DeleteOutlined,
-  DesktopOutlined,
   DownOutlined,
   DownloadOutlined,
   EditOutlined,
@@ -42,7 +41,6 @@ import {
   PushpinOutlined,
   PlusOutlined,
   PieChartOutlined,
-  PlayCircleOutlined,
   ReloadOutlined,
   RightOutlined,
   RollbackOutlined,
@@ -82,6 +80,7 @@ import { ArtifactSearchPreview } from './ArtifactSearchPreview'
 import type { ConversationArtifactResult } from '@shared/types'
 import { CapabilityCenter } from './CapabilityCenter'
 import { DocumentPanel } from './DocumentPanel'
+import { ProjectQuickOpen } from './ProjectQuickOpen'
 import { SubagentActivityRail } from './SubagentActivityRail'
 import { conversationMentionAt } from './conversation-mentions'
 import { isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
@@ -92,6 +91,7 @@ import { WorkspaceIcon } from './WorkspaceIcon'
 import { WorkspaceBriefingPanel } from './WorkspaceBriefingPanel'
 import { ConversationReferenceModal } from './ConversationReferenceModal'
 import { AstraImportModal } from './AstraImportModal'
+import { ImportedCodexResources } from './ImportedCodexResources'
 import { CodexImportSelectionModal, type CodexImportSelection } from './CodexImportSelectionModal'
 import { AgentImportSettings } from './AgentImportSettings'
 import { codexImportItems, codexImportPercent, codexImportRemainingMs, codexSelectionLabel, formatCodexImportRemaining } from './codex-import-view'
@@ -103,12 +103,13 @@ import { isWycccQuery, nextClickTimes, useWycccSecrets } from './wyccc-secrets'
 import { UpdateSettings } from './UpdateSettings'
 import { acceptSnapshot, applyMessageDelta } from './streamed-messages'
 import { MemoryCenter } from './MemoryCenter'
-import { NotificationButton, NotificationSettings } from './NotificationCenter'
+import { NotificationSettings } from './NotificationCenter'
 import { TaskInbox, TaskInboxButton } from './TaskInbox'
 import { CompletionSoundSettings } from './CompletionSoundSettings'
 import { MessageNavigation } from './MessageNavigation'
 import { captureChatReadingPosition, type ChatReadingPosition } from './chat-reading-position'
 import { MessageList } from './MessageList'
+import { MessageSelectionExport } from './MessageSelectionExport'
 import { formatReplyQuote, replyQuoteSources } from './reply-quote'
 import { MESSAGE_PAGE_SIZE, messagePageEnd, messageWindowStart, nextVisibleMessageCount } from './message-window'
 import { beginPendingConversationSelection, clearAcknowledgedConversationSelection, completePendingConversationSelection, failPendingConversationSelection, type PendingConversationSelection } from './conversation-selection'
@@ -246,8 +247,6 @@ const Sidebar = memo(function Sidebar({
   onWorkspace,
   onAdd,
   onNew,
-  onImport,
-  onOpenImport,
   onOpenCapabilities,
   onOpenCollaboration,
   onOpenUsage,
@@ -287,8 +286,6 @@ const Sidebar = memo(function Sidebar({
   onWorkspace: (id: string) => void
   onAdd: () => void
   onNew: () => void
-  onImport: () => void
-  onOpenImport: () => void
   onOpenCapabilities: () => void
   onOpenCollaboration: () => void
   onOpenUsage: () => void
@@ -403,10 +400,8 @@ const Sidebar = memo(function Sidebar({
   const navigationItems: MenuProps['items'] = [
     { key: 'work', label: ui("目标与任务"), icon: <FlagOutlined /> },
     { key: 'scheduled', label: ui("定时任务"), icon: <ClockCircleOutlined /> },
-    { key: 'memory', label: ui("记忆中心"), icon: <BookOutlined /> },
+    { key: 'memory', label: ui("项目资料"), icon: <BookOutlined /> },
     { type: 'divider' },
-    { key: 'import', label: ui("数据导入"), icon: <ImportOutlined /> },
-    { key: 'import-astra', label: ui("导入 Astra 历史"), icon: <DownloadOutlined /> },
     { type: 'divider' },
     { key: 'capabilities', label: ui("能力中心"), icon: <AppstoreOutlined /> },
     { key: 'collaboration', label: ui("协作中心"), icon: <TeamOutlined /> },
@@ -416,8 +411,6 @@ const Sidebar = memo(function Sidebar({
     if (key === 'work') onOpenWork()
     else if (key === 'scheduled') onOpenScheduled()
     else if (key === 'memory') onOpenMemory()
-    else if (key === 'import') onOpenImport()
-    else if (key === 'import-astra') onImport()
     else if (key === 'capabilities') onOpenCapabilities()
     else if (key === 'collaboration') onOpenCollaboration()
     else if (key === 'usage') onOpenUsage()
@@ -783,6 +776,7 @@ function DataImportView({
 }) {
   const [includeArchived, setIncludeArchived] = useState(false)
   const [selectionOpen, setSelectionOpen] = useState(false)
+  const [recordsOpen, setRecordsOpen] = useState(false)
   const [customSelection, setCustomSelection] = useState<CodexImportSelection | null>(null)
   const [progressNow, setProgressNow] = useState(Date.now())
   useEffect(() => {
@@ -832,6 +826,9 @@ function DataImportView({
         </div>
         <Button icon={<ReloadOutlined />} loading={detecting} onClick={() => onDetect(includeArchived)}>{ui("重新检测")}</Button>
       </header>
+      {recordsOpen && <Drawer open title={ui("查看 Codex 导入记录")} size="min(800px, 100vw)" onClose={() => setRecordsOpen(false)}>
+        <ImportedCodexResources />
+      </Drawer>}
       <div className="import-scroll">
         <div className="import-intro">
           <h2>{ui("把已有工作带到 Astra Desktop")}</h2>
@@ -878,6 +875,7 @@ function DataImportView({
               <div className="source-detail codex-workspace-mode">
                 <span>{ui("Git worktree 会另建独立工作区，保留跟踪文件和未忽略的成果。")}</span>
               </div>
+              <div className="source-detail"><Button type="link" onClick={() => setRecordsOpen(true)}>{ui("查看 Codex 导入记录")}</Button></div>
               <div className="source-detail"><Button type="text" danger disabled={importing} icon={<DeleteOutlined />} onClick={onResetCodex}>{ui("清除已导入的 Codex 数据")}</Button></div>
               <div className="source-detail"><CheckCircleFilled /><span>{ui("对话历史保存在 Astra。工作目录不可用时，仍可查看已导入的历史。")}</span></div>
               {detection && detection.metadataOnlyConversations > 0 && (
@@ -890,10 +888,6 @@ function DataImportView({
           </div>
         </section>
         <AgentImportSettings />
-        <section className="import-section">
-          <div className="import-section-heading"><h3>{ui("从 SSH 实例导入")}</h3><span>{ui("当前版本暂未支持")}</span></div>
-          <div className="ssh-empty"><strong>{ui("尚未添加 SSH 实例")}</strong><span>{ui("后续可在设置 → 连接中添加 SSH 实例并检测。")}</span></div>
-        </section>
         <div className="import-safety"><CheckCircleFilled /><span>{ui("全局 Skill 可导入 Astra，专用 worktree 可同时导入工作区 Skill。MCP 凭据需手动补充，Codex 插件和定时任务作为记录保留。")}</span></div>
         {snapshot.codexImport && (
           <>
@@ -981,6 +975,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [interjectionFeedbacks, setInterjectionFeedbacks] = useState<Record<string, ComposerInterjectionFeedback>>({})
   const [sendingScopes, setSendingScopes] = useState<Set<string>>(() => new Set())
   const submittingRef = useRef(new Set<string>())
+  const recallingRef = useRef(new Set<string>())
+  const [recallingDrafts, setRecallingDrafts] = useState<ReadonlySet<string>>(() => new Set())
   const [updateState, setUpdateState] = useState<UpdateSnapshot>()
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateConfirmOpen, setUpdateConfirmOpen] = useState(false)
@@ -992,6 +988,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const attachmentReads = useRef(0)
   const [error, setError] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState("general")
   const settingsWide = Grid.useBreakpoint().md
   const [workspaceCreatorOpen, setWorkspaceCreatorOpen] = useState(false)
   const [workspaceName, setWorkspaceName] = useState('')
@@ -1026,6 +1023,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [messageEditValue, setMessageEditValue] = useState('')
   const [messageActionBusy, setMessageActionBusy] = useState(false)
   const [checkpointBusy, setCheckpointBusy] = useState(false)
+  const [quickOpen, setQuickOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteQuery, setPaletteQuery] = useState('')
   const [paletteSearch, setPaletteSearch] = useState<Awaited<ReturnType<typeof window.astraDesktop.searchConversations>>>([])
@@ -1048,12 +1046,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [codexImportProgress, setCodexImportProgress] = useState<CodexImportProgress | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
   const [taskInboxOpen, setTaskInboxOpen] = useState(false)
+  const [briefingWorkspaceId, setBriefingWorkspaceId] = useState<string | null>(null)
   const [taskTemplateTarget, setTaskTemplateTarget] = useState<string | null>(null)
+  const [exportSelection, setExportSelection] = useState<{ revision: number; id: string }>()
   const [artifactConversationId, setArtifactConversationId] = useState<string | null>(null)
   const [compacting, setCompacting] = useState(false)
   const [approvalBusy, setApprovalBusy] = useState(false)
   const [showJumpToLatest, setShowJumpToLatest] = useState(false)
-  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean; searchHit?: boolean }) | null>(null)
+  const [notificationTarget, setNotificationTarget] = useState<(NotificationTarget & { openDiff?: boolean; searchHit?: boolean; stepId?: string }) | null>(null)
   const [pendingSelection, setPendingSelection] = useState<PendingConversationSelection | null>(null)
   const pendingConversationId = clearAcknowledgedConversationSelection(pendingSelection, snapshot?.revision ?? 0)?.id ?? null
   const [messageWindow, setMessageWindow] = useState<{ conversationId: string; visibleCount: number; messageCount: number } | null>(null)
@@ -1267,7 +1267,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     return draftWrites.current
   }, [])
   const updateDraft = useCallback((update: (current: ComposerDraft) => ComposerDraft, key = composerKey, persist = true) => {
-    if (!draftsReady || draftRevision !== accountRevisionRef.current) return
+    if (!draftsReady || draftRevision !== accountRevisionRef.current || recallingRef.current.has(key)) return
     const previous = draftValues.current[key] || EMPTY_COMPOSER
     const next = update(previous)
     const all = { ...draftValues.current }
@@ -1499,6 +1499,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setDispatchTarget(null)
     setReferenceOpen(false)
     setContextOpen(false)
+    setBriefingWorkspaceId(null)
     setTaskTemplateTarget(null)
     setTaskInboxOpen(false)
     setArtifactConversationId(null)
@@ -1677,6 +1678,19 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     if (conversation) setNotificationTarget({ conversationId: conversation.id, messageId, searchHit: true })
   }, [conversation?.id])
 
+  const revealRecapStep = useCallback((messageId: string, stepId: string) => {
+    if (conversation) setNotificationTarget({ conversationId: conversation.id, messageId, stepId })
+  }, [conversation?.id])
+
+  const previewRecapArtifact = useCallback((messageId: string, attachmentId: string) => {
+    const file = conversation?.messages.find((item) => item.id === messageId)?.attachments?.find((item) => item.id === attachmentId)
+    if (!file || !conversation || !activeWorkspace || !snapshot) return
+    setSearchArtifact({ revision: snapshot.authRevision, item: {
+      attachmentId, messageId, conversationId: conversation.id, name: file.name,
+      conversationTitle: conversation.title, workspaceName: activeWorkspace.name, createdAt: conversation.updatedAt,
+    } })
+  }, [activeWorkspace, conversation, snapshot?.authRevision])
+
   const revealOriginalDiff = useCallback((messageId: string) => {
     if (conversation?.messages.some((item) => item.id === messageId && item.changes)) {
       setNotificationTarget({ conversationId: conversation.id, messageId, openDiff: true })
@@ -1711,6 +1725,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     element.scrollIntoView({ behavior: 'instant', block: 'center' })
     element.classList.add('notification-focus')
     if (notificationTarget.openDiff) element.querySelector<HTMLButtonElement>('.change-summary-actions button')?.click()
+    if (notificationTarget.stepId) element.dispatchEvent(new CustomEvent('astra-reveal-step', { detail: notificationTarget.stepId }))
     window.setTimeout(() => element.classList.remove('notification-focus'), 1800)
     setNotificationTarget(null)
   }, [notificationTarget, conversation, messageStart, messageEnd, totalMessages, approval?.id, view, pendingConversationId, message])
@@ -2037,6 +2052,28 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     })
   }, [execute, metadataBusy, queuedEditConversationId, queuedEditTarget, queuedEditValue])
 
+  const recallQueuedMessage = useCallback((messageId: string) => {
+    if (!conversation || recallingRef.current.has(composerKey) || submittingRef.current.has(composerKey)) return
+    const revision = accountRevisionRef.current
+    const navigation = selectionRequestRef.current
+    recallingRef.current.add(composerKey)
+    setRecallingDrafts(new Set(recallingRef.current))
+    void execute(async () => {
+      let restored: ComposerDraft
+      try {
+        await draftWrites.current
+        if (draftWriteFailed.current.has(composerKey)) throw new Error(ui("请先处理输入框中的草稿，再撤回排队消息。"))
+        restored = await window.astraDesktop.recallQueuedMessage(revision, conversation.id, messageId)
+      } finally {
+        recallingRef.current.delete(composerKey)
+        setRecallingDrafts(new Set(recallingRef.current))
+      }
+      if (revision !== accountRevisionRef.current) return
+      updateDraft(() => restored, composerKey, false)
+      if (navigation === selectionRequestRef.current) requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }))
+    }, ui("已撤回到草稿"))
+  }, [composerKey, conversation?.id, execute, updateDraft])
+
   const cancelQueuedMessage = useCallback((conversationId: string, messageId: string) => {
     void execute(async () => {
       await window.astraDesktop.cancelQueuedMessage(conversationId, messageId)
@@ -2183,6 +2220,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         event.preventDefault()
         setSettingsOpen(true)
       }
+      if (event.metaKey && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.isComposing && event.key.toLowerCase() === 'p') {
+        event.preventDefault()
+        if (view === 'chat' && !settingsOpen && !pendingConversationId) {
+          setPaletteOpen(false)
+          setQuickOpen(true)
+        }
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setPaletteOpen(true)
@@ -2192,7 +2236,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [newConversation])
+  }, [newConversation, pendingConversationId, settingsOpen, view])
 
   useEffect(() => {
     const query = paletteQuery.trim()
@@ -2285,6 +2329,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         run: newConversation,
       },
       {
+        id: 'quick-open',
+        section: ui("命令"),
+        icon: <FileTextOutlined />,
+        label: ui("快速打开项目文件"),
+        detail: "⌘P",
+        run: () => { setView('chat'); setQuickOpen(true) },
+      },
+      {
         id: 'task-inbox',
         section: ui("命令"),
         icon: <InboxOutlined />,
@@ -2330,7 +2382,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         icon: <ImportOutlined />,
         label: ui("打开数据导入"),
         detail: ui("Astra CLI 与 Codex 快照"),
-        run: openImportView,
+        run: () => { setSettingsTab("projects"); setSettingsOpen(true) },
       },
       {
         id: 'settings',
@@ -2528,7 +2580,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }
 
   async function submit(mode: SendMessageMode = 'steer') {
-    if (updateHandoff.current || pendingConversationId || !draftsReady) return
+    if (updateHandoff.current || pendingConversationId || !draftsReady || recallingRef.current.has(composerKey)) return
     const text = draft.trim()
     if (conversationReadOnly || !hasComposerInput || submittingRef.current.has(composerKey) || checkpointBusy) return
     if (draftWarnings[composerKey]?.length) {
@@ -2718,7 +2770,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     else selectConversationById(id)
   }, [openSearchHit, selectConversationById])
   const openWorkspaceCreator = useCallback(() => setWorkspaceCreatorOpen(true), [])
-  const openAstraImport = useCallback(() => setAstraImportOpen(true), [])
   const openSettings = useCallback(() => setSettingsOpen(true), [])
   const collapseConversationPanel = useCallback(() => setConversationPanelOpen(false), [])
   const closeNavigation = useCallback(() => setNavigationOpen(false), [])
@@ -2826,8 +2877,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     onWorkspace: selectWorkspace,
     onAdd: openWorkspaceCreator,
     onNew: newConversation,
-    onImport: openAstraImport,
-    onOpenImport: openImportView,
     onOpenCapabilities: openCapabilityView,
     onOpenCollaboration: openCollaborationView,
     onOpenUsage: openUsageView,
@@ -2877,15 +2926,45 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         ) : view === 'work' ? (
           <WorkCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')} onRefreshSnapshot={refresh} />
         ) : view === 'memory' ? (
-          <MemoryCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')} />
+          <MemoryCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')}
+            onOpenConversation={(id) => {
+              setView('chat')
+              void execute(() => requestConversationSelection(id))
+            }}
+            onUseTemplate={(workspaceId, request) => {
+              const target = workspaceId === conversationTarget.workspaceId && !conversationReadOnly
+                ? conversationTarget
+                : { workspaceId, conversationId: null }
+              const add = () => updateDraft((current) => ({
+                ...current, text: [current.text, request].filter(Boolean).join('\n\n'),
+              }), conversationTargetKey(target))
+              if (target.conversationId || (workspaceId === activeWorkspace?.id && !conversation)) {
+                add()
+                setView('chat')
+                requestAnimationFrame(() => inputRef.current?.focus())
+              } else {
+                void execute(async () => {
+                  await window.astraDesktop.activateWorkspace(workspaceId)
+                  const created = await window.astraDesktop.newConversation()
+                  if (created.workspaceId !== workspaceId) throw new Error(ui("项目已切换，请重试。"))
+                  updateDraft((current) => ({
+                    ...current, text: [current.text, request].filter(Boolean).join('\n\n'),
+                  }), conversationTargetKey({ workspaceId, conversationId: created.id }))
+                  setView('chat')
+                  await requestConversationSelection(created.id)
+                  requestAnimationFrame(() => inputRef.current?.focus())
+                })
+              }
+            }} />
         ) : view === 'imports' ? (
           <DataImportView
+            key={snapshot.authRevision}
             snapshot={snapshot}
             detection={detection}
             detecting={detecting}
             importing={codexImporting}
             importProgress={codexImportProgress}
-            onBack={() => setView('chat')}
+            onBack={() => { setView('chat'); setSettingsTab("projects"); setSettingsOpen(true) }}
             onDetect={(includeArchived) => void detectCodex(includeArchived)}
             onImportAstra={() => setAstraImportOpen(true)}
             onImportCodex={(options) => {
@@ -2984,12 +3063,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </span>
               </Button>
             </Tooltip>
-            {activeWorkspace && !conversationReadOnly && !pendingConversationId && (
-              <Tooltip title={ui("工作区任务模板")}>
-                <Button type="text" icon={<BookOutlined />} aria-label={ui("工作区任务模板")}
-                  onClick={() => setTaskTemplateTarget(composerKey)} />
-              </Tooltip>
-            )}
             {conversation && !pendingConversationId && (
               <Tooltip title={ui("会话成果")}>
                 <Button type="text" icon={<InboxOutlined />} aria-label={ui("会话成果")}
@@ -2997,40 +3070,26 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
               </Tooltip>
             )}
             <Tooltip title={ui("命令面板（⌘K）")}><Button type="text" className="header-command-button" icon={<MacCommandOutlined />} aria-label={ui("打开命令面板")} onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteActiveIndex(0) }} /></Tooltip>
-            <Dropdown
+            {conversation && !pendingConversationId && <Dropdown
               menu={{
                 items: [
+                  ...(!conversationReadOnly ? [{ key: 'dispatch', label: ui("派发到新会话"), icon: <TeamOutlined /> }, { type: 'divider' as const }] : []),
                   { key: 'markdown', label: ui("导出为 Markdown"), icon: <FileTextOutlined /> },
                   { key: 'json', label: ui("导出为 JSON"), icon: <CodeOutlined /> },
+                  { key: 'selected', label: ui("选择消息后导出"), icon: <FileTextOutlined /> },
                 ],
-                onClick: ({ key }) => exportConversation(key === 'json' ? 'json' : 'markdown'),
+                onClick: ({ key }) => {
+                  if (key === 'dispatch') setDispatchTarget("new")
+                  else if (key === 'selected') setExportSelection({ revision: snapshot.authRevision, id: conversation.id })
+                  else exportConversation(key === 'json' ? 'json' : 'markdown')
+                },
               }}
               trigger={['click']}
             >
-              <Tooltip title={ui("导出会话")}><Button type="text" icon={<ExportOutlined />} aria-label={ui("导出会话")} /></Tooltip>
-            </Dropdown>
-            {externalCapabilities?.guiAutomation && (
-              <Tooltip title={automation.mode === 'human' || automation.mode === 'stopped' ? ui("恢复桌面自动化") : ui("人工接管桌面自动化")}>
-                <Button
-                  type="text"
-                  icon={automation.mode === 'human' || automation.mode === 'stopped' ? <PlayCircleOutlined /> : <DesktopOutlined />}
-                  aria-label={automation.mode === 'human' || automation.mode === 'stopped' ? ui("恢复桌面自动化") : ui("人工接管桌面自动化")}
-                  aria-pressed={automation.mode === 'human' || automation.mode === 'stopped'}
-                  className={automation.mode === 'human' || automation.mode === 'stopped' ? 'active' : ''}
-                  loading={automationBusy}
-                  onClick={() => void controlAutomation(() => automation.mode === 'human' || automation.mode === 'stopped' ? window.astraDesktop.resumeAutomation() : window.astraDesktop.takeoverAutomation())}
-                />
-              </Tooltip>
-            )}
-            {conversation && !conversationReadOnly && <Tooltip title={ui("派发到新会话")}><Button type="text" icon={<TeamOutlined />} aria-label={ui("派发到新会话")} onClick={() => setDispatchTarget("new")} /></Tooltip>}
+              <Tooltip title={ui("会话操作")}><Button type="text" icon={<MoreOutlined />} aria-label={ui("会话操作")} /></Tooltip>
+            </Dropdown>}
             <Tooltip title={ui("内置浏览器")}><Button type="text" icon={<GlobalOutlined />} aria-label={ui("打开内置浏览器")} aria-pressed={browserOpen} className={browserOpen ? 'active' : ''} onClick={() => { closeDocument(); setBrowserOpen(true) }} /></Tooltip>
-            <TaskInboxButton count={snapshot.taskInbox?.length ?? 0} onClick={() => setTaskInboxOpen(true)} />
-            <NotificationButton
-              snapshot={snapshot}
-              onOpen={(id) => void execute(() => window.astraDesktop.openNotification(id))}
-              onClear={() => void execute(() => window.astraDesktop.markAllNotificationsRead())}
-              onOpenInbox={() => setTaskInboxOpen(true)}
-            />
+            <TaskInboxButton snapshot={snapshot} onClick={() => setTaskInboxOpen(true)} />
             <Tooltip title={ui("设置（⌘,）")}><Button type="text" icon={<SettingOutlined />} aria-label={ui("设置")} onClick={() => setSettingsOpen(true)} /></Tooltip>
           </div>
         </header>
@@ -3129,12 +3188,15 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 onQuoteReply={conversationReadOnly || !draftsReady ? undefined : addReplyQuote}
                 onRevealQuote={revealReplyQuote}
                 onRevealDiff={revealOriginalDiff}
+                onRevealCheck={revealRecapStep}
+                onPreviewTaskArtifact={previewRecapArtifact}
                 onBranchMessage={branchFromMessage}
                 canRetry={!running && !messageActionBusy}
                 submittingFirstId={submittingFirstId}
                 onEditQueued={openQueuedEdit}
                 onCopyQueued={copyQueuedMessage}
                 onCancelQueued={cancelQueuedMessage}
+                onRecallQueued={draftsReady && !conversationReadOnly && !pendingConversationId && !recallingDrafts.has(composerKey) ? recallQueuedMessage : undefined}
               />
               {firstResponseThinking}
               {reconnecting && (
@@ -3155,7 +3217,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           ) : firstResponseThinking ? (
             <div className="message-list">{firstResponseThinking}</div>
           ) : (
-            <div className="welcome-layout">
             <div className="welcome-state">
               <div className="welcome-mark"><AstraMark size={42} /></div>
               <h2>{ui("今天想完成什么？")}</h2>
@@ -3172,8 +3233,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </button>
               </div>
               <div className="welcome-hint"><KeyOutlined />{" " + (commandEnterSends ? ui("⌘Enter 发送 · Enter 换行 · 支持粘贴图片与拖拽文件 · ⌘N 新建会话") : ui("Enter 发送 · Shift + Enter 换行 · 支持粘贴图片与拖拽文件 · ⌘N 新建会话"))}</div>
-            </div>
-            {activeWorkspace && <WorkspaceBriefingPanel key={`${snapshot.authRevision}:${activeWorkspace.id}`} workspaceId={activeWorkspace.id} compact />}
+              {activeWorkspace && <Button type="link" onClick={() => setBriefingWorkspaceId(activeWorkspace.id)}>
+                {ui("查看项目状态")}
+              </Button>}
             </div>
           )}
         </div>
@@ -3331,6 +3393,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     if (event.key === 'Tab') setDraft(visibleSuggestion)
                     return
                   }
+                  if (event.key === 'ArrowUp' && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+                    && !event.repeat && !event.currentTarget.value && !hasComposerInput && !pendingConversationId && !sending
+                    && !voiceInputActive && !draftWarnings[composerKey]?.length) {
+                    const previous = conversation?.messages.slice().reverse().find((item) => item.role === 'user'
+                      && (item.status === 'completed' || item.status === undefined)
+                      && (!item.guidance || item.guidance.status === 'applied' || item.guidance.status === 'returned')
+                      && item.text.trim())
+                    if (previous) {
+                      event.preventDefault()
+                      dismissNextMessageSuggestion()
+                      setDraft(previous.text)
+                      return
+                    }
+                  }
                   const sendKey = commandEnterSends
                     ? event.key === 'Enter' && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
                     : plainEnter
@@ -3370,7 +3446,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                     void addFiles(files)
                   }
                 }}
-                disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId)}
+                disabled={conversationReadOnly || !draftsReady || Boolean(pendingConversationId) || recallingDrafts.has(composerKey)}
                 placeholder={visibleSuggestion ? undefined : conversationReadOnly ? ui("此会话仅可查看") : running ? ui("输入补充或写明新的执行方向…") : conversation && conversation.source !== 'codex' && conversation.resumeUnavailable ? ui("发送消息将新建 Astra 会话…") : ui`给 ${activeWorkspace?.name || 'Astra'} 发送消息，输入 @ 引用对话…`}
                 autoSize={{ minRows: 2, maxRows: 7 }}
                 aria-label={ui("消息输入")}
@@ -3454,6 +3530,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             />
             <div className="composer-toolbar">
               <div className="composer-tools">
+                {activeWorkspace && !pendingConversationId && <Tooltip title={ui("工作区任务模板")}>
+                  <Button type="text" size="small" icon={<BookOutlined />} aria-label={ui("工作区任务模板")}
+                    onClick={() => setTaskTemplateTarget(composerKey)} />
+                </Tooltip>}
                 <Tooltip title={running ? ui("任务进行中，停止后可保存检查点") : ui("保存当前对话与文件状态")}><Button type="text" size="small" icon={<SaveOutlined />} aria-label={ui("保存检查点")} loading={checkpointBusy} disabled={running || !conversation?.messages.length} onClick={saveManualCheckpoint} /></Tooltip>
                 <Tooltip title={ui("引用旧对话摘要")}><Button type="text" size="small" icon={<HistoryOutlined />} aria-label={ui("引用旧对话")} disabled={running} onClick={() => setReferenceOpen(true)} /></Tooltip>
                 <Tooltip title={ui("添加文件（图片也可直接粘贴）")}><Button type="text" size="small" icon={<UploadOutlined />} aria-label={ui("添加文件")} disabled={pendingFiles.length >= MAX_FILE_ATTACHMENTS} onClick={() => fileInputRef.current?.click()} /></Tooltip>
@@ -3550,6 +3630,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           </>
         )}
         {browserOpen && view === 'chat' && <BrowserPanel key={composerKey} target={conversationTarget} onClose={() => setBrowserOpen(false)} />}
+        {view === 'chat' && briefingWorkspaceId && briefingWorkspaceId === activeWorkspace?.id && (
+          <Drawer open title={ui("项目状态")} size="min(520px, 100vw)" onClose={() => setBriefingWorkspaceId(null)}>
+            <WorkspaceBriefingPanel key={briefingWorkspaceId} workspaceId={briefingWorkspaceId} />
+          </Drawer>
+        )}
         {view === 'chat' && activeWorkspace && taskTemplateTarget === composerKey && !pendingConversationId && (
           <WorkspaceTaskTemplates
             key={composerKey}
@@ -3805,8 +3890,29 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         onSave={saveWorkspaceAppearance}
       />
 
+      {quickOpen && view === 'chat' && activeWorkspace && !pendingConversationId && (
+        <ProjectQuickOpen key={JSON.stringify([snapshot.authRevision, composerKey])}
+          revision={snapshot.authRevision} workspaceName={activeWorkspace.name} target={conversationTarget}
+          onClose={() => setQuickOpen(false)}
+          onOpen={(preview) => {
+            setQuickOpen(false)
+            if (!preview) return
+            closeDocument()
+            setBrowserOpen(false)
+            setDocumentPreview(preview)
+          }} />
+      )}
+      {exportSelection?.revision === snapshot.authRevision && exportSelection.id === conversation?.id && !pendingConversationId && (
+        <MessageSelectionExport key={conversation.id} revision={snapshot.authRevision}
+          conversation={conversation} onClose={() => setExportSelection(undefined)} />
+      )}
       {taskInboxOpen && (
-        <TaskInbox items={snapshot.taskInbox ?? []}
+        <TaskInbox snapshot={snapshot}
+          onOpenNotification={(id) => void execute(async () => {
+            await window.astraDesktop.openNotification(id)
+            setTaskInboxOpen(false)
+          })}
+          onClear={() => void execute(() => window.astraDesktop.markAllNotificationsRead())}
           onClose={() => setTaskInboxOpen(false)}
           onOpen={(id) => {
             void execute(async () => {
@@ -3948,7 +4054,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           mask: "workbench-settings-mask",
         }}
       >
-        <Tabs className="settings-tabs" tabPlacement={settingsWide ? "start" : "top"} items={[
+        <Tabs className="settings-tabs" activeKey={settingsTab} onChange={setSettingsTab} tabPlacement={settingsWide ? "start" : "top"} items={[
           { key: "general", label: ui("通用"), children: <div className="settings-content">
             <section className="settings-section">
               <h3>{ui("界面语言")}</h3>
@@ -4123,11 +4229,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             <section className="settings-section">
               <h3>{ui("数据导入")}</h3>
               <Button icon={<ImportOutlined />} onClick={() => { setSettingsOpen(false); openImportView() }}>{ui("打开数据导入")}</Button>
-              <p className="settings-help">{ui("从 Astra CLI 或 Codex 手动导入快照，不自动同步、不回写来源应用。")}</p>
+              <p className="settings-help">{ui("从 Astra CLI、Codex、WorkBuddy、Pi 或 Qoder 导入本地数据。")}</p>
             </section>
             <section className="settings-section">
               <h3>{ui("记忆与工作区接续")}</h3>
-              <Button icon={<BookOutlined />} onClick={() => { setSettingsOpen(false); openMemoryView() }}>{ui("打开记忆中心")}</Button>
+              <Button icon={<BookOutlined />} onClick={() => { setSettingsOpen(false); openMemoryView() }}>{ui("打开项目资料")}</Button>
             </section>
             <section className="settings-section">
               <h3>{ui("定时任务")}</h3>

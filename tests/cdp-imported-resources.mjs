@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises'
-import { openAppNavigation } from './cdp-navigation.mjs'
+import { openAppNavigation, openDataImport } from './cdp-navigation.mjs'
 
 const repo = process.env.QA_REPO
 const evidence = process.env.QA_EVIDENCE
@@ -111,6 +111,10 @@ await screenshot('imported-capability-1440', 1440, 900)
 await clickButton('.ant-tabs-tab', 'Skills')
 await waitFor('document.body.textContent.includes("qa-skill-01")')
 await screenshot('imported-skills-1440', 1440, 900)
+await evaluate(`document.querySelector('[aria-label="返回聊天"]').click()`)
+await waitFor('Boolean(document.querySelector(".composer-input"))')
+await openDataImport(evaluate, waitFor)
+await clickButton('.import-source-card button', '查看 Codex 导入记录')
 await clickButton('.ant-tabs-tab', '插件')
 await waitFor('document.body.textContent.includes("内置能力覆盖") && document.body.textContent.includes("无法迁移")')
 await screenshot('imported-plugins-1440', 1440, 900)
@@ -120,8 +124,10 @@ await screenshot('imported-automations-1440', 1440, 900)
 await screenshot('imported-capability-390', 390, 844)
 const narrow = await evaluate('({ body: document.body.scrollWidth, viewport: window.innerWidth })')
 assert(narrow.body <= narrow.viewport, `Narrow layout overflows horizontally: ${JSON.stringify(narrow)}.`)
-await evaluate('document.querySelector(\'[aria-label="返回聊天"]\').click()')
-await waitFor('Boolean(document.querySelector(".composer-input"))')
+await evaluate('document.querySelector(".ant-drawer-open .ant-drawer-close").click()')
+await waitFor('!document.querySelector(".ant-drawer-open")')
+await evaluate(`document.querySelector('[aria-label="返回聊天"]').click()`)
+await waitFor('Boolean(document.querySelector(".settings-tabs"))')
 
 const workspace = await evaluate(`window.astraDesktop.addWorkspace(${JSON.stringify(repo)})`, apiContext)
 await evaluate(`window.astraDesktop.activateWorkspace(${JSON.stringify(workspace.id)})`, apiContext)
