@@ -2,7 +2,7 @@ import { memo, useMemo, type KeyboardEvent } from 'react'
 import { Button, Tooltip } from 'antd'
 import { ArrowDownOutlined, ArrowRightOutlined, ArrowUpOutlined, CloseOutlined, CopyOutlined, EditOutlined, FileTextOutlined, RollbackOutlined } from '@ant-design/icons'
 import { ui } from '@shared/ui-language'
-import type { ChatMessage, Conversation, TaskCheckpoint } from '@shared/types'
+import type { ChatMessage, Conversation } from '@shared/types'
 import type { LinkAction, LinkActionContext } from './links'
 import { MessageReferences, MessageView } from './ChatContent'
 import { buildTaskRecaps } from './task-recap'
@@ -63,10 +63,6 @@ export const MessageList = memo(function MessageList({
   baseDirectory,
   onLinkAction,
   subagents,
-  checkpoints,
-  checkpointBusy,
-  onResumeCheckpoint,
-  onBranchCheckpoint,
   onEditMessage,
   onRegenerateMessage,
   onDiffCommentDraft,
@@ -94,10 +90,6 @@ export const MessageList = memo(function MessageList({
   baseDirectory: string
   onLinkAction: (action: LinkAction, context: LinkActionContext) => void
   subagents?: Conversation[]
-  checkpoints: ReadonlyMap<string, TaskCheckpoint[]>
-  checkpointBusy: boolean
-  onResumeCheckpoint: (checkpoint: TaskCheckpoint) => void
-  onBranchCheckpoint: (checkpoint: TaskCheckpoint) => void
   onEditMessage: (message: ChatMessage) => void
   bookmarkedIds?: ReadonlySet<string>
   onBookmarkMessage?: (messageId: string, saved: boolean) => void
@@ -162,10 +154,6 @@ export const MessageList = memo(function MessageList({
             onLinkAction={onLinkAction}
             subagents={subagents}
             conversationId={conversation.id}
-            checkpoints={checkpoints.get(item.id)}
-            checkpointBusy={checkpointBusy}
-            onResumeCheckpoint={onResumeCheckpoint}
-            onBranchCheckpoint={onBranchCheckpoint}
             onEditMessage={onEditMessage}
             onRegenerateMessage={onRegenerateMessage}
             onBookmarkMessage={onBookmarkMessage}

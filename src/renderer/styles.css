@@ -460,17 +460,19 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .change-file-review-path, .change-file-review-list p { display: block; margin: 0; overflow-wrap: anywhere; }
 .change-file-review-list p { color: var(--color-muted); font-size: 12px; }
 .change-file-review .change-file-review-file { padding-inline: 0; max-width: 100%; height: auto; text-align: start; white-space: normal; overflow-wrap: anywhere; }
-.task-checkpoint-card { margin: 0 0 16px; border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-surface); overflow: hidden; }
-.task-checkpoint-header { min-height: 38px; display: flex; align-items: center; gap: 7px; padding: 6px 10px 6px 14px; color: var(--color-muted); }
-.task-checkpoint-header > .anticon { color: var(--color-accent); }
-.task-checkpoint-header strong { color: var(--color-text); font-size: 11px; font-weight: 600; }
-.task-checkpoint-header > span { padding: 1px 6px; border-radius: 999px; background: var(--color-canvas); color: var(--color-faint); font-size: 10px; font-variant-numeric: tabular-nums; }
-.task-checkpoint-header .ant-btn { margin-left: auto; color: var(--color-faint) !important; }
-.task-checkpoint-timeline { padding: 2px 14px 4px; }
+.task-checkpoint-card { width: min(100%, 824px); margin: 0 auto 8px; border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-surface); overflow: hidden; }
+.task-checkpoint-header { width: 100%; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border: 0; background: transparent; color: var(--color-muted); font: inherit; cursor: pointer; text-align: start; }
+.task-checkpoint-header:hover, .task-checkpoint-header[aria-expanded="true"] { background: var(--color-canvas); }
+.task-checkpoint-header:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.task-checkpoint-icon { flex-shrink: 0; color: var(--color-accent); }
+.task-checkpoint-header strong { flex: 1; min-width: 0; color: var(--color-text); font-size: 12px; font-weight: 600; }
+.task-checkpoint-progress { flex-shrink: 0; font-size: 11px; font-variant-numeric: tabular-nums; }
+.task-checkpoint-chevron { font-size: 10px; }
+.task-checkpoint-body { max-height: min(280px, 30vh); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; border-top: 1px solid var(--color-border); padding: 12px 14px 0; }
 .task-checkpoint-item { min-width: 0; display: flex; align-items: flex-start; gap: 12px; padding: 2px 0 4px 4px; }
 .task-checkpoint-copy { min-width: 0; flex: 1; }
 .task-checkpoint-heading { min-width: 0; display: flex; align-items: center; gap: 8px; }
-.task-checkpoint-heading strong { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-size: 11px; font-weight: 550; }
+.task-checkpoint-heading strong { min-width: 0; flex: 1; overflow-wrap: anywhere; color: var(--color-text); font-size: 11px; font-weight: 550; }
 .task-checkpoint-heading .ant-tag { flex: 0 0 auto; margin-inline-end: 0; font-size: 10px; }
 .task-checkpoint-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; color: var(--color-faint); font-size: 10px; font-variant-numeric: tabular-nums; }
 .task-checkpoint-additions { color: var(--color-success); }
@@ -478,8 +480,6 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .task-checkpoint-warning { margin-top: 5px; color: var(--color-muted); font-size: 10px; line-height: 1.5; }
 .task-checkpoint-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 5px; }
 .task-checkpoint-actions .ant-btn { font-size: 10px; }
-.task-checkpoint-more { display: block; margin: 0 14px 10px 30px; padding: 3px 0; border: 0; color: var(--color-muted); background: transparent; cursor: pointer; font-size: 10px; }
-.task-checkpoint-more:hover { color: var(--color-accent); }
 .task-checkpoint-restore-confirm { width: min(300px, calc(100vw - 32px)); }
 .code-block { min-width: 0; margin: 0 0 16px; border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-sidebar); overflow: hidden; }
 .code-block-toolbar { min-height: 32px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 6px 3px 12px; border-bottom: 1px solid var(--color-border); color: var(--color-faint); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; }
@@ -496,7 +496,7 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
   .task-checkpoint-item { flex-direction: column; gap: 8px; }
   .task-checkpoint-actions { width: 100%; }
   .task-checkpoint-actions .ant-btn { min-height: 32px; flex: 1; }
-  .task-checkpoint-more { margin-left: 30px; }
+  .task-checkpoint-copy { width: 100%; }
 }
 .markdown-body { color: var(--color-text); font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; }
 .markdown-body > :first-child { margin-top: 0; }

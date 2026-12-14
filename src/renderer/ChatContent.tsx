@@ -1,6 +1,6 @@
 import { productText, ui } from '@shared/ui-language'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { App as AntApp, Button, Dropdown, Image, Modal, Tag, Tooltip } from 'antd'
+import { App as AntApp, Button, Image, Tag, Tooltip } from 'antd'
 import {
   BranchesOutlined,
   BulbOutlined,
@@ -20,7 +20,6 @@ import {
   HistoryOutlined,
   LoadingOutlined,
   MessageOutlined,
-  MoreOutlined,
   RedoOutlined,
   RightOutlined,
   RobotOutlined,
@@ -33,8 +32,7 @@ import { ChangeSummaryCard } from './ChangeSummaryCard'
 import { MarkdownContent } from './MarkdownContent'
 import { ReplyQuote } from './ReplyQuote'
 import { replyQuoteSources } from './reply-quote'
-import { TaskCheckpointCard } from './TaskCheckpointCard'
-import type { ChatMessage, Conversation, RunStep, SubagentStatus, TaskCheckpoint } from '@shared/types'
+import type { ChatMessage, Conversation, RunStep, SubagentStatus } from '@shared/types'
 import { formatFileSize } from '@shared/files'
 import type { LinkAction, LinkActionContext } from './links'
 import { groupConsecutiveToolSteps } from './run-step-groups'
@@ -401,7 +399,7 @@ type MessageActionHandlers = {
   canRetry?: boolean
 }
 
-function MessageActions({ text, message, handlers, extra }: { text: string; message: ChatMessage; handlers: MessageActionHandlers; extra?: ReactNode }) {
+function MessageActions({ text, message, handlers }: { text: string; message: ChatMessage; handlers: MessageActionHandlers }) {
   const [copied, setCopied] = useState(false)
   const canRetry = handlers.canRetry !== false && message.status !== 'streaming'
   const copy = (
@@ -439,7 +437,6 @@ function MessageActions({ text, message, handlers, extra }: { text: string; mess
         )}
         {bookmark}
         {copy}
-        {extra}
       </div>
     )
   }
@@ -453,7 +450,6 @@ function MessageActions({ text, message, handlers, extra }: { text: string; mess
       )}
       {bookmark}
       {copy}
-      {extra}
     </div>
   )
 }
@@ -467,10 +463,6 @@ export const MessageView = memo(function MessageView({
   subagents,
   agentName,
   conversationId,
-  checkpoints,
-  checkpointBusy,
-  onResumeCheckpoint,
-  onBranchCheckpoint,
   onEditMessage,
   onRegenerateMessage,
   onDiffCommentDraft,
@@ -490,10 +482,6 @@ export const MessageView = memo(function MessageView({
   subagents?: Conversation[]
   agentName?: string
   conversationId: string
-  checkpoints?: TaskCheckpoint[]
-  checkpointBusy?: boolean
-  onResumeCheckpoint?: (checkpoint: TaskCheckpoint) => void
-  onBranchCheckpoint?: (checkpoint: TaskCheckpoint) => void
   onEditMessage?: (message: ChatMessage) => void
   bookmarked?: boolean
   onBookmarkMessage?: (messageId: string, saved: boolean) => void
@@ -505,28 +493,13 @@ export const MessageView = memo(function MessageView({
   onBranchMessage?: (message: ChatMessage) => void
   canRetry?: boolean
 }) {
-  const [checkpointsOpen, setCheckpointsOpen] = useState(false)
   const { message: antMessage } = AntApp.useApp()
   const handleOpenLink = useCallback((href: string) => onOpenLink(href, baseDirectory), [onOpenLink, baseDirectory])
-  const checkpointActions = Boolean(checkpoints?.length) && <Dropdown trigger={['click']} menu={{ items: [
-    { key: 'checkpoints', label: ui("任务检查点"), onClick: () => setCheckpointsOpen(true) },
-  ] }}>
-    <Button type="text" size="small" className="message-action" icon={<MoreOutlined />} aria-label={ui("更多操作")} />
-  </Dropdown>
-  const checkpointDialog = checkpointsOpen && checkpoints && (
-    <Modal open title={ui("任务检查点")} footer={null} onCancel={() => setCheckpointsOpen(false)}>
-      <TaskCheckpointCard checkpoints={checkpoints} busy={Boolean(checkpointBusy)}
-        onResume={(checkpoint) => { setCheckpointsOpen(false); onResumeCheckpoint?.(checkpoint) }}
-        onBranch={(checkpoint) => { setCheckpointsOpen(false); onBranchCheckpoint?.(checkpoint) }} />
-    </Modal>
-  )
   if (message.role === 'system') {
     return (
       <div className={`system-message system-${message.status || 'info'}`} role="status" id={`message-${message.id}`} data-message-id={message.id}>
         {productText(message.text)}
         {recapCard && <div className="task-recap">{recapCard}</div>}
-        {checkpointActions}
-        {checkpointDialog}
       </div>
     )
   }
@@ -568,10 +541,9 @@ export const MessageView = memo(function MessageView({
               </Tag>
             </div>
           )}
-          {message.status !== 'streaming' && (message.text || Boolean(message.attachments?.length) || checkpoints?.length) && (
-            <MessageActions text={message.text} message={message} handlers={{ ...(message.guidance ? {} : { onEditMessage, onBranchMessage, canRetry }), bookmarked, onBookmarkMessage }} extra={checkpointActions} />
+          {message.status !== 'streaming' && (message.text || Boolean(message.attachments?.length)) && (
+            <MessageActions text={message.text} message={message} handlers={{ ...(message.guidance ? {} : { onEditMessage, onBranchMessage, canRetry }), bookmarked, onBookmarkMessage }} />
           )}
-          {checkpointDialog}
         </div>
       </article>
     )
@@ -623,11 +595,9 @@ export const MessageView = memo(function MessageView({
             ))}
           </div>
         )}
-        {(message.text || message.tools.length > 0 || checkpoints?.length) && message.status !== 'streaming' && (
-          <MessageActions text={message.text} message={message} handlers={{ onRegenerateMessage, onBranchMessage, canRetry, bookmarked, onBookmarkMessage }}
-            extra={checkpointActions} />
+        {(message.text || message.tools.length > 0) && message.status !== 'streaming' && (
+          <MessageActions text={message.text} message={message} handlers={{ onRegenerateMessage, onBranchMessage, canRetry, bookmarked, onBookmarkMessage }} />
         )}
-        {checkpointDialog}
         {message.usage && (
           <div className="message-usage">{ui("输入") + " "}{message.usage.input.toLocaleString()}{" " + ui("· 输出") + " "}{message.usage.output.toLocaleString()} tokens</div>
         )}
