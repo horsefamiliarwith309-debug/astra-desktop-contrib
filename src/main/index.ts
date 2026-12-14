@@ -4,6 +4,8 @@ import { shouldNotifyTurnResult } from '@shared/notifications'
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, protocol, shell } from 'electron'
 import electronUpdater from 'electron-updater'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import type { CollaborationRecoveryAction, CollaborationRecoveryInspection } from '@shared/types'
 import { mkdirSync } from 'node:fs'
 import { access, copyFile, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -77,8 +79,8 @@ import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, works
 import { activeWorkspaceConversationIds, applyWorkspaceMetadata, normalizeWorkspaceName, orderWorkspaces } from './workspace-metadata'
 import { WorkspaceMemoryStore } from './workspace-memory'
 import { buildWorkspaceBriefing, conversationReference, readProjectKnowledge } from './workspace-briefing'
-import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, parseScheduleCommand, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
-import { interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
+import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, MAX_COLLABORATION_INSTRUCTION_CHARS, parseScheduleCommand, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
+import { COLLABORATION_RESTART_INTERRUPT_REASON, collaborationRecoveryState, interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
 import { buildTaskInbox } from './task-inbox'
@@ -1443,6 +1445,15 @@ async function failRunningSubagents(conversationId: string, error: string, statu
   await broadcast()
 }
 
+async function recordCollaborationRun(active: ActiveTurn): Promise<void> {
+  if (!active.runId || !active.collaborationTaskId) return
+  const receipt = store.getCurrent().collaborationTasks.find((task) => task.id === active.collaborationTaskId)?.executionReceipt
+  if (receipt?.turnId === active.turnId && !receipt.runId) {
+    receipt.runId = active.runId
+    await store.save().catch(console.error)
+  }
+}
+
 async function handleNotification(conversationId: string, current: AstraProcess, method: string, params: Record<string, unknown>): Promise<void> {
   const conversation = store.getCurrent().conversations.find((item) => item.id === conversationId)
   if (!conversation) return
@@ -1552,6 +1563,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
     if (params.threadId === active.threadId && params.turnId === active.turnId && typeof params.runId === 'string' && params.runId) {
       active.runId ??= params.runId
     }
+    await recordCollaborationRun(active)
   } else if (method === 'turn/userIntentApplied' || method === 'turn/userIntentReturned') {
     const guidance = conversation.messages.find((message) => (
       message.role === 'user' && message.id === params.intentId && message.guidance?.turnId === active.turnId
@@ -1564,6 +1576,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
   } else if (method === 'turn/runtimeFeedback') {
     const feedback = params.runtimeFeedback as { identity?: { run_id?: string } } | undefined
     if (active && typeof feedback?.identity?.run_id === 'string') active.runId = feedback.identity.run_id
+    await recordCollaborationRun(active)
     const measuredContext = parseRuntimeFeedbackContext(params)
     if (measuredContext) mergeRuntimeContext(conversation, measuredContext)
   } else if (method === 'thread/tokenUsage/updated') {
@@ -2314,13 +2327,15 @@ async function finishCollaborationTask(
   status: CollaborationTask['status'],
   result?: string,
   error?: string,
+  recovered = false,
 ): Promise<void> {
   if (!taskId) return
   const data = store.getCurrent()
   const task = data.collaborationTasks.find((item) => item.id === taskId)
-  if (!task || ['completed', 'failed', 'interrupted'].includes(task.status)) return
+  if (!task || (!recovered && ['completed', 'failed', 'interrupted'].includes(task.status))) return
   const now = new Date().toISOString()
-  if (status === 'completed' && task.deliveryBase) {
+  if (pausingForQuit && status === 'interrupted' && task.status === 'running') task.restartRecovery ??= {}
+  if (status === 'completed' && task.deliveryBase && !recovered) {
     task.deliveryHead = await taskCheckoutHead(task.executionWorkspace)
   }
   task.status = status
@@ -2580,7 +2595,115 @@ async function retryCollaborationTask(taskId: string): Promise<CollaborationTask
   const task = data.collaborationTasks.find((item) => item.id === taskId)
   if (!task) throw new Error('协作任务不存在。')
   if (!['failed', 'interrupted'].includes(task.status)) throw new Error('只有失败或已停止的任务可以重试。')
+  if (task.restartRecovery) throw new Error('请先检查重启中断任务的恢复状态。')
   return dispatchConversationInstruction(task.originConversationId, task.targetConversationId, task.instruction, undefined, task.id)
+}
+
+const collaborationRecoveryOperations = new Map<string, Promise<CollaborationTask>>()
+
+async function collaborationRecoveryContext(taskId: string) {
+  const revision = authRevision
+  await conversationPersistence.hydrate()
+  const data = await store.load()
+  const observed = await requireRuntimeAuth(revision)
+  const task = data.collaborationTasks.find((item) => item.id === taskId)
+  const origin = task && data.conversations.find((item) => item.id === task.originConversationId && visibleConversation(item))
+  const target = task && data.conversations.find((item) => item.id === task.targetConversationId && visibleConversation(item))
+  if (!task?.restartRecovery || !origin || !target) throw new Error('找不到此账号可访问的中断任务。')
+  const dispatched = data.collaborationTasks.some((item) => item.id === collaborationRecoveryAttemptId(task.id))
+  return { revision, observed, task, origin, target, dispatched }
+}
+
+function collaborationRecoveryAttemptId(taskId: string): string {
+  return 'recovery:' + createHash('sha256').update(taskId).digest('hex')
+}
+
+async function inspectCollaborationRecovery(taskId: string): Promise<CollaborationRecoveryInspection> {
+  const { revision, observed, task, origin, target, dispatched } = await collaborationRecoveryContext(taskId)
+  const receipt = task.executionReceipt
+  const message = target.messages.find((item) => item.id === receipt?.messageId)
+  const lastTool = message?.tools.at(-1)
+  const info: CollaborationRecoveryInspection = {
+    state: 'unknown',
+    detail: '缺少可核验的原任务回执。请先检查已有成果。',
+    workspace: receipt?.workspace ?? task.executionWorkspace?.path,
+    runId: receipt?.runId,
+    turnId: receipt?.turnId,
+    lastTool: lastTool && { name: lastTool.name, status: lastTool.status },
+    actions: [],
+  }
+  if (task.restartRecovery?.resolved || dispatched) {
+    info.detail = '此中断任务已有恢复决定。'
+    return info
+  }
+  info.actions.push('dismiss')
+  if (!origin.archivedAt && !origin.resumeUnavailable && !origin.delegatedWorkspace?.releasedAt) info.actions.push('redispatch')
+  if (!receipt?.runId || receipt.generation !== observed.session?.generation) return info
+  const current = workspaceForConversation(target).path
+  if (current !== receipt.workspace || target.delegatedWorkspace?.releasedAt || releasingCollaborationWorktrees.has(target.id)) {
+    info.detail = '原任务的工作目录已变更或释放。'
+    return info
+  }
+  try {
+    if (!(await stat(current)).isDirectory()) throw new Error('Workspace unavailable')
+    if (target.delegatedWorkspace?.mode === 'worktree') {
+      const { stdout } = await runCli('git', ['symbolic-ref', '--short', 'HEAD'], current)
+      if (stdout.trim() !== target.delegatedWorkspace.branch) throw new Error('Workspace branch changed')
+    }
+    info.head = await runCli('git', ['rev-parse', '--verify', 'HEAD'], current).then(({ stdout }) => stdout.trim(), () => undefined)
+    const { stdout } = await runCli(executable, [...moiCliArgs(observed.session), 'session', 'show', receipt.threadId,
+      '--execution', '--transcript', '--run-events'], current, 10_000)
+    await requireRuntimeAuth(revision)
+    const inspection = parseAstraSessionInspection(JSON.parse(stdout))
+    const run = inspection.runs.find((item) => item.runId === receipt.runId && item.depth === 0)
+    info.state = collaborationRecoveryState(run?.status)
+    if (info.state === 'active') {
+      info.detail = '服务端仍在运行原任务。请稍后再次检查。'
+      info.actions = ['dismiss']
+    } else if (info.state === 'completed') {
+      info.detail = '服务端已确认原任务完成。可以取回已有结果。'
+      info.result = messagesForRun(inspection, receipt.runId).filter((item) => item.role === 'assistant')
+        .map((item) => item.text).filter(Boolean).join('\n\n').slice(0, 4000)
+      info.actions = info.result ? ['recover-result', 'dismiss'] : ['dismiss']
+    } else if (info.state === 'stopped') {
+      info.detail = '服务端已确认原任务停止。可以从当前工作目录检查已完成的改动，再继续剩余工作。'
+      const lastUser = [...target.messages].reverse().find((item) => item.role === 'user')
+      if (target.runtimeId === receipt.threadId && lastUser?.collaborationTaskId === task.id && message
+        && !target.archivedAt && !target.resumeUnavailable && !isConversationBusy(target.id)
+        && !target.messages.some(isQueuedInterjection) && !origin.archivedAt && !origin.resumeUnavailable) {
+        info.actions.unshift('continue')
+      }
+    }
+  } catch {
+    await requireRuntimeAuth(revision)
+    info.detail = '暂时无法核验原任务或工作目录。请检查连接及工作区后再试。'
+  }
+  return info
+}
+
+function resolveCollaborationRecovery(taskId: string, action: CollaborationRecoveryAction): Promise<CollaborationTask> {
+  const pending = collaborationRecoveryOperations.get(taskId)
+  if (pending) return Promise.reject(new Error('此中断任务正在处理。'))
+  const operation = (async () => {
+    const info = await inspectCollaborationRecovery(taskId)
+    const { task, target, revision, dispatched } = await collaborationRecoveryContext(taskId)
+    if (!info.actions.includes(action) || !task.restartRecovery || task.restartRecovery.resolved || dispatched) throw new Error('此恢复操作当前不可用。')
+    await requireRuntimeAuth(revision)
+    if (action === 'continue' || action === 'redispatch') {
+      const instruction = action === 'continue'
+        ? ['继续这项重启前中断的协作任务。先检查工作目录、Git 改动和会话记录。保留已产出的结果，仅完成剩余步骤。无法确认先前操作是否生效时，先问用户。', task.instruction].join('\n\n')
+        : ['这是原任务中断后由用户手动发起的新尝试。先核对可能已产生的外部操作，无法确认时先问用户。', task.instruction].join('\n\n')
+      await dispatchConversationInstruction(task.originConversationId, action === 'continue' ? target.id : null,
+        instruction.slice(0, MAX_COLLABORATION_INSTRUCTION_CHARS), collaborationRecoveryAttemptId(task.id), task.id, task.executionWorkspace?.mode, action === 'redispatch' ? task.agent?.id : undefined)
+    }
+    task.restartRecovery.resolved = action
+    if (action === 'recover-result') await finishCollaborationTask(task.id, 'completed', info.result, undefined, true)
+    await store.save()
+    await broadcast()
+    return task
+  })().finally(() => { collaborationRecoveryOperations.delete(taskId) })
+  collaborationRecoveryOperations.set(taskId, operation)
+  return operation
 }
 
 const receivingTaskWorkspaces = new Set<string>()
@@ -2801,6 +2924,10 @@ async function recoverCollaborationTasksAfterRestart(): Promise<void> {
   }
   const plan = planCollaborationRecovery(data.conversations, data.collaborationTasks)
   for (const task of plan.interruptTasks) {
+    if (task.reason === COLLABORATION_RESTART_INTERRUPT_REASON) {
+      const record = data.collaborationTasks.find((item) => item.id === task.taskId)
+      if (record) record.restartRecovery = {}
+    }
     await finishCollaborationTask(task.taskId, 'interrupted', undefined, task.reason)
   }
   if (plan.resumeConversationIds.length > 0) {
@@ -3152,6 +3279,12 @@ async function startTurn(
       permissionMode: effectiveExecution.permissionMode,
     })
     const active = activeTurns.get(conversationId)!
+    if (collaborationTask && assistantMessage) {
+      collaborationTask.executionReceipt = {
+        threadId, turnId, messageId: assistantMessage.id, workspace: workspace.path, generation: observed.session?.generation,
+      }
+      await store.save().catch(console.error)
+    }
     if (delegatedAgent) {
       active.budgetTimer = setTimeout(() => {
         if (activeTurns.get(conversationId) !== active) return
@@ -4752,6 +4885,8 @@ function desktopCommands(): DesktopCommands {
     },
     cancelCollaborationTask,
     retryCollaborationTask,
+    inspectCollaborationRecovery,
+    resolveCollaborationRecovery,
     getTaskDelivery: async (taskId) => {
       await conversationPersistence.hydrate()
       return taskDelivery(deliveryContext(taskId))

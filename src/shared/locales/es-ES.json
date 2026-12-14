@@ -2179,5 +2179,22 @@
   "确认接收": "Confirmar recepción",
   "接收所选提交": "Recibir commits seleccionados",
   "只有可写 Git 子任务可以交付提交。": "Los commits están disponibles para subtareas Git con escritura.",
-  "此任务没有可接收的提交。请在子任务分支提交需要交付的改动后刷新。": "No hay commits disponibles. Confirma los cambios en la rama de la subtarea y actualiza."
+  "此任务没有可接收的提交。请在子任务分支提交需要交付的改动后刷新。": "No hay commits disponibles. Confirma los cambios en la rama de la subtarea y actualiza.",
+  "恢复详情": "Detalles de recuperación",
+  "重启中断恢复": "Recuperación tras reinicio",
+  "检查原任务": "Comprobar tarea original",
+  "最后接收的任务回执 {0}": "Último comprobante de la tarea {0}",
+  "最后记录的工具 {0}": "Última herramienta registrada {0}",
+  "在原会话继续剩余工作": "Continuar en la conversación original",
+  "新建尝试": "Iniciar un nuevo intento",
+  "放弃恢复": "Descartar recuperación",
+  "取回已完成结果": "Recuperar el resultado",
+  "新尝试从来源工作区开始。请先检查原任务已产生的改动和外部操作。": "El nuevo intento comienza en el espacio de origen. Comprueba primero los cambios y las acciones externas originales.",
+  "此中断任务已有恢复决定。": "Ya se ha resuelto la recuperación de esta tarea.",
+  "缺少可核验的原任务回执。请先检查已有成果。": "No se pudo verificar el comprobante original. Comprueba primero el trabajo existente.",
+  "原任务的工作目录已变更或释放。": "El directorio de trabajo original cambió o se liberó.",
+  "服务端仍在运行原任务。请稍后再次检查。": "El servidor sigue ejecutando la tarea original. Vuelve a comprobarlo más tarde.",
+  "服务端已确认原任务完成。可以取回已有结果。": "El servidor confirmó que la tarea original terminó. Puedes recuperar el resultado.",
+  "服务端已确认原任务停止。可以从当前工作目录检查已完成的改动，再继续剩余工作。": "El servidor confirmó que la tarea original se detuvo. Comprueba los cambios en el directorio actual antes de continuar.",
+  "暂时无法核验原任务或工作目录。请检查连接及工作区后再试。": "No se pudo verificar la tarea o el directorio original. Comprueba la conexión y el espacio de trabajo y vuelve a intentarlo."
 }

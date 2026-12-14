@@ -30,7 +30,7 @@ export function canCancelCollaborationTask(task: CollaborationTask): boolean {
 }
 
 export function canRetryCollaborationTask(task: CollaborationTask): boolean {
-  return !task.executionWorkspace?.releasedAt && (task.status === 'failed' || task.status === 'interrupted')
+  return !task.restartRecovery && !task.executionWorkspace?.releasedAt && (task.status === 'failed' || task.status === 'interrupted')
 }
 
 export function canContinueCollaborationTask(task: CollaborationTask): boolean {

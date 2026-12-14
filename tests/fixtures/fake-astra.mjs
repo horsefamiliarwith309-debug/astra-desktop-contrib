@@ -272,6 +272,10 @@ input.on('line', (line) => {
     const respond = () => send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
     if (prompt.includes('[hold-title]')) setTimeout(respond, 8000)
     else respond()
+    if (prompt.includes('[hold] 重启前运行') && process.env.ASTRA_FAKE_SUBAGENT_STATE) {
+      send({ jsonrpc: '2.0', method: 'turn/runtimeFeedback',
+        params: { runtimeFeedback: { identity: { run_id: 'restart-recovery-run' } } } })
+    }
     let responseText = ''
     if (prompt.includes('[conversation-title]')) {
       responseText = process.env.ASTRA_FAKE_TITLE || '首条消息任务概述'

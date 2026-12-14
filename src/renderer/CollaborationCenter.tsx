@@ -4,7 +4,7 @@ import { App as AntApp, Alert, Button, Drawer, Empty, Popconfirm, Tabs, Tag, Too
 import { ArrowLeftOutlined, MessageOutlined, PlayCircleOutlined, ReadOutlined, ReloadOutlined, StopOutlined } from '@ant-design/icons'
 import { TaskDeliveryPanel } from './TaskDeliveryPanel'
 import { DelegatedAgentEditor } from './DelegatedAgentEditor'
-import type { CollaborationTask, DesktopSnapshot } from '@shared/types'
+import type { CollaborationRecoveryAction, CollaborationRecoveryInspection, CollaborationTask, DesktopSnapshot } from '@shared/types'
 import {
   canCancelCollaborationTask,
   canContinueCollaborationTask,
@@ -33,6 +33,8 @@ export function CollaborationCenter({
   const [busyId, setBusyId] = useState('')
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState('')
+  const [recovery, setRecovery] = useState<{ id: string; details: CollaborationRecoveryInspection }>()
+  const [recoveryBusy, setRecoveryBusy] = useState(false)
   const tasks = useMemo(() => [...(snapshot.collaborationTasks || [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [snapshot.collaborationTasks])
   const visibleTasks = useMemo(() => filterCollaborationTasks(tasks, filter), [filter, tasks])
   const selected = selectedId ? tasks.find((task) => task.id === selectedId) || null : null
@@ -42,6 +44,24 @@ export function CollaborationCenter({
   const count = (status: CollaborationTask['status']) => tasks.filter((task) => task.status === status).length
   const failedCount = count('failed') + count('interrupted')
   const titleFor = (id: string) => snapshot.conversations.find((conversation) => conversation.id === id)?.title || ui("已删除对话")
+
+  const checkRecovery = async (id: string, action?: CollaborationRecoveryAction) => {
+    if (recoveryBusy) return
+    setRecoveryBusy(true)
+    setError('')
+    try {
+      if (action) {
+        await window.astraDesktop.resolveCollaborationRecovery(id, action)
+        await onRefresh()
+      }
+      const details = await window.astraDesktop.inspectCollaborationRecovery(id)
+      setRecovery({ id, details })
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setRecoveryBusy(false)
+    }
+  }
 
   const refresh = async () => {
     setRefreshing(true)
@@ -136,7 +156,7 @@ export function CollaborationCenter({
                   </div>
                   <Tooltip title={task.instruction}><div className="collaboration-task-instruction">{task.instruction}</div></Tooltip>
                   <div className="collaboration-task-actions">
-                    <Button type="text" size="small" icon={<ReadOutlined />} aria-label={ui`查看结果 ${task.id}`} onClick={() => setSelectedId(task.id)}>{ui("结果")}</Button>
+                    <Button type="text" size="small" icon={<ReadOutlined />} aria-label={ui`查看结果 ${task.id}`} onClick={() => setSelectedId(task.id)}>{task.restartRecovery ? ui("恢复详情") : ui("结果")}</Button>
                     {canCancelCollaborationTask(task) && (
                       <Button type="text" size="small" danger icon={<StopOutlined />} loading={busyId === task.id} aria-label={ui`取消任务 ${task.id}`} onClick={() => void run(task, 'cancel')}>{ui("取消")}</Button>
                     )}
@@ -201,6 +221,36 @@ export function CollaborationCenter({
                 ? <div className="collaboration-result-text">{selected.error || selected.result}</div>
                 : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={ui("结果尚未生成")} />}
             </section>
+            {selected.restartRecovery && (
+              <section>
+                <h3>{ui("重启中断恢复")}</h3>
+                <Button loading={recoveryBusy} onClick={() => void checkRecovery(selected.id)}>{ui("检查原任务")}</Button>
+                {recovery?.id === selected.id && (
+                  <>
+                    <p role="status">{ui(recovery.details.detail)}</p>
+                    {recovery.details.turnId && <p>{ui`最后接收的任务回执 ${recovery.details.turnId}`}</p>}
+                    {recovery.details.lastTool && <p>{ui`最后记录的工具 ${recovery.details.lastTool.name}`}</p>}
+                    {recovery.details.workspace && <p className="collaboration-result-text">{recovery.details.workspace} {recovery.details.head?.slice(0, 12)}</p>}
+                    {recovery.details.result && <div className="collaboration-result-text">{recovery.details.result}</div>}
+                    {recovery.details.actions.map((action) => {
+                      const label = {
+                        continue: ui("在原会话继续剩余工作"),
+                        redispatch: ui("新建尝试"),
+                        dismiss: ui("放弃恢复"),
+                        'recover-result': ui("取回已完成结果"),
+                      }[action]
+                      return (
+                        <Popconfirm key={action} title={label}
+                          description={action === 'redispatch' ? ui("新尝试从来源工作区开始。请先检查原任务已产生的改动和外部操作。") : undefined}
+                          onConfirm={() => checkRecovery(selected.id, action)}>
+                          <Button disabled={recoveryBusy} type="text">{label}</Button>
+                        </Popconfirm>
+                      )
+                    })}
+                  </>
+                )}
+              </section>
+            )}
             {canRetryCollaborationTask(selected) && <Button icon={<ReloadOutlined />} loading={busyId === selected.id} onClick={() => void run(selected, 'retry')}>{ui("重试任务")}</Button>}
             {canContinueCollaborationTask(selected) && <Button type="primary" icon={<PlayCircleOutlined />} loading={busyId === selected.id} onClick={() => void run(selected, 'continue')}>{ui("让 A 读取结果并继续")}</Button>}
             {error && <Alert type="error" showIcon title={ui("协作操作失败")} description={error} />}

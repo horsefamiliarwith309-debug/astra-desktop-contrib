@@ -2179,5 +2179,22 @@
   "确认接收": "Confirm receipt",
   "接收所选提交": "Receive selected commits",
   "只有可写 Git 子任务可以交付提交。": "Commits are available from writable Git subtasks.",
-  "此任务没有可接收的提交。请在子任务分支提交需要交付的改动后刷新。": "There are no commits to receive. Commit the changes on the subtask branch, then refresh."
+  "此任务没有可接收的提交。请在子任务分支提交需要交付的改动后刷新。": "There are no commits to receive. Commit the changes on the subtask branch, then refresh.",
+  "恢复详情": "Recovery details",
+  "重启中断恢复": "Restart recovery",
+  "检查原任务": "Check original task",
+  "最后接收的任务回执 {0}": "Last task receipt {0}",
+  "最后记录的工具 {0}": "Last recorded tool {0}",
+  "在原会话继续剩余工作": "Continue remaining work in the original conversation",
+  "新建尝试": "Start a new attempt",
+  "放弃恢复": "Dismiss recovery",
+  "取回已完成结果": "Retrieve completed result",
+  "新尝试从来源工作区开始。请先检查原任务已产生的改动和外部操作。": "The new attempt starts from the source workspace. Check the original changes and external actions first.",
+  "此中断任务已有恢复决定。": "Recovery has already been decided for this task.",
+  "缺少可核验的原任务回执。请先检查已有成果。": "The original receipt could not be verified. Check the existing work first.",
+  "原任务的工作目录已变更或释放。": "The original working directory has changed or been released.",
+  "服务端仍在运行原任务。请稍后再次检查。": "The server is still running the original task. Check again later.",
+  "服务端已确认原任务完成。可以取回已有结果。": "The server confirmed the original task completed. You can retrieve the result.",
+  "服务端已确认原任务停止。可以从当前工作目录检查已完成的改动，再继续剩余工作。": "The server confirmed the original task stopped. Check the changes in the current directory before continuing.",
+  "暂时无法核验原任务或工作目录。请检查连接及工作区后再试。": "The original task or directory could not be verified. Check the connection and workspace, then try again."
 }
