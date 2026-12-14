@@ -115,6 +115,11 @@ try {
   await call('activateWorkspace', added.id)
   await call('updateSettings', { permissionMode: 'bypass' })
   const conversation = await call('newConversation')
+  const checkpointHeader = `document.querySelector('.task-checkpoint-header')`
+  const checkpointProgress = `document.querySelector('.task-checkpoint-progress > :last-child')?.textContent`
+  const checkpointRow = (id) => `document.querySelector(${JSON.stringify(`[data-checkpoint-id="${id}"]`)})`
+  const expanded = `${checkpointHeader}?.getAttribute('aria-expanded')`
+  await waitUi(`!${checkpointHeader}`, 'empty conversation has no checkpoint bar')
   await evaluate(`(() => {
     const input = document.querySelector('.composer-input')
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
@@ -123,6 +128,17 @@ try {
     document.querySelector('.composer-send').click()
   })()`)
   await waitUi(`window.astraDesktop.getSnapshot().then((value) => value.runningConversationIds.includes(${JSON.stringify(conversation.id)}))`, 'turn started')
+  const inProgress = await waitFor(async () => {
+    const value = await evaluate(checkpointProgress)
+    return value?.trim() === '步骤 4/4' ? value.trim() : undefined
+  }, 'the checkpoint bar updates during the turn')
+  assert.equal(await evaluate(expanded), 'false')
+  assert.equal(await evaluate(`document.querySelector('.task-checkpoint-progress').textContent.startsWith('进行中')`), true)
+  assert.equal(await evaluate(`document.querySelector('.composer-area > .task-checkpoint-card')?.nextElementSibling?.classList.contains('composer')`), true)
+  await screenshot('checkpoint-running-collapsed-1440', 1440, 900)
+  await evaluate(`${checkpointHeader}.click()`)
+  await waitUi(`[...document.querySelectorAll('.task-checkpoint-actions button')].length > 0
+    && [...document.querySelectorAll('.task-checkpoint-actions button')].every((button) => button.disabled)`, 'checkpoint actions disabled during the run')
   await waitUi(`window.astraDesktop.getSnapshot().then((value) => !value.runningConversationIds.includes(${JSON.stringify(conversation.id)}))`, 'turn completed', 60_000)
 
   const current = (await snapshot()).conversations.find((item) => item.id === conversation.id)
@@ -138,11 +154,12 @@ try {
   assert.equal(editCheckpoint?.label, '阶段完成 · 修改文件')
   assert.equal(checkpoint?.label, '阶段完成 · 运行测试：pnpm test')
   assert(!current.checkpoints.some((item) => item.label === '阶段完成 · 终端命令'), 'Generic checkpoint label remains.')
+  const finished = `步骤 ${message.steps.filter(({ status }) => status === 'completed').length}/${message.steps.length}`
+  await waitUi(`${checkpointProgress} === ${JSON.stringify(finished)}`, 'completed checkpoint progress')
+  assert.notEqual(finished, inProgress)
+  assert.equal(await evaluate(expanded), 'true', 'A running turn must preserve the panel state.')
 
-  await evaluate(`(() => {
-    document.querySelector('.run-steps-header')?.click()
-    document.querySelector('.task-checkpoint-card')?.scrollIntoView({ block: 'center' })
-  })()`)
+  await evaluate(`document.querySelector('.run-steps-header')?.click()`)
   await delay(150)
   await evaluate(`document.querySelectorAll('.run-tool-group-header').forEach((item) => item.click())`)
   await waitUi(`[...document.querySelectorAll('.run-step-title')].some((item) => item.textContent.includes('运行测试：pnpm test'))`, 'specific terminal title is visible')
@@ -150,26 +167,68 @@ try {
 
   const layouts = []
   for (const [width, height] of [[1440, 900], [390, 844]]) {
-    await evaluate(`document.querySelector('.task-checkpoint-card')?.scrollIntoView({ block: 'center' })`)
+    if (width === 390) {
+      await call('updateSettings', { themePreset: 'forest', themeMode: 'dark' })
+      await waitUi(`document.documentElement.dataset.themeMode === 'dark'`, 'dark theme applied')
+    }
     await screenshot(`checkpoint-${width}`, width, height)
-    const layout = await evaluate(`({
-      width: window.innerWidth,
-      scrollWidth: document.documentElement.scrollWidth,
-      checkpointVisible: Boolean(document.querySelector('.task-checkpoint-card')?.getBoundingClientRect().width),
-      checkpointText: document.querySelector('.task-checkpoint-card')?.textContent || ''
-    })`)
+    const layout = await evaluate(`(() => {
+      const panel = document.querySelector('.task-checkpoint-card').getBoundingClientRect()
+      const composer = document.querySelector('.composer').getBoundingClientRect()
+      const actions = Array.from(document.querySelectorAll('.task-checkpoint-actions button'), (button) => button.getBoundingClientRect())
+      return {
+        width: innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        aligned: panel.width > 0 && panel.left === composer.left && panel.width === composer.width && panel.bottom < composer.top,
+        actionsFit: actions.length > 0 && actions.every(({ left, right, height }) => left >= panel.left && right <= panel.right && height >= ${width === 390 ? 32 : 24}),
+      }
+    })()`)
     assert.equal(layout.width, width)
     assert(layout.scrollWidth <= width, `Unexpected horizontal overflow at ${width}px: ${layout.scrollWidth}px`)
-    assert(layout.checkpointVisible)
-    assert(layout.checkpointText.includes('阶段完成 · 运行测试：pnpm test'))
+    assert(layout.aligned, 'The checkpoint panel and composer should align without overlapping.')
+    assert(layout.actionsFit, 'Checkpoint actions should fit within the panel.')
     layouts.push(layout)
   }
+
+  await send('Page.bringToFront')
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true })
+  await evaluate(`${checkpointHeader}.focus()`)
+  const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 36 }
+  for (const next of ['false', 'true']) {
+    await send('Input.dispatchKeyEvent', { ...enter, type: 'keyDown', text: '\r', unmodifiedText: '\r' })
+    await send('Input.dispatchKeyEvent', { ...enter, type: 'keyUp' })
+    await waitUi(`${expanded} === '${next}'`, 'keyboard toggles the checkpoint history')
+    assert.equal(await evaluate(`document.activeElement === ${checkpointHeader}`), true)
+  }
+  await call('newConversation')
+  await waitUi(`!${checkpointHeader}`, 'another conversation has no checkpoint bar')
+  await call('selectConversation', conversation.id)
+  await waitUi(`${expanded} === 'false'`, 'the checkpoint panel starts collapsed after switching back')
+  await evaluate(`${checkpointHeader}.click()`)
+
+  const clickAction = (label) => evaluate(`(() => {
+    const button = [...${checkpointRow(checkpoint.id)}.querySelectorAll('button')]
+      .find((button) => button.textContent.trim() === ${JSON.stringify(label)})
+    if (!button || button.disabled) throw new Error('Checkpoint action is unavailable')
+    button.click()
+  })()`)
+  await clickAction('继续')
+  await waitFor(async () => (await snapshot()).conversations.find(({ id }) => id === conversation.id)
+    ?.checkpoints.find(({ id }) => id === checkpoint.id)?.resumedAt, 'resume from the expanded checkpoint panel')
+  assert.equal((await snapshot()).settings.activeConversationId, conversation.id)
+  await waitUi(`[...${checkpointRow(checkpoint.id)}.querySelectorAll('button')].every((button) => !button.disabled)`, 'checkpoint actions are available again')
+  await clickAction('分支')
+  await waitFor(async () => {
+    const value = await snapshot()
+    return value.conversations.some(({ id, parentId }) => id === value.settings.activeConversationId && parentId === conversation.id)
+  }, 'branch from the expanded checkpoint panel')
   assert.deepEqual(errors, [], `Renderer errors: ${JSON.stringify(errors)}`)
   const result = {
     version: (await snapshot()).astraVersion,
     commandTitle: command.title,
     editCheckpointLabel: editCheckpoint.label,
     checkpointLabel: checkpoint.label,
+    progress: [inProgress, finished],
     layouts: layouts.map(({ width, scrollWidth }) => ({ width, scrollWidth })),
     errors,
   }

@@ -109,6 +109,7 @@ import { CompletionSoundSettings } from './CompletionSoundSettings'
 import { MessageNavigation } from './MessageNavigation'
 import { captureChatReadingPosition, type ChatReadingPosition } from './chat-reading-position'
 import { MessageList } from './MessageList'
+import { TaskCheckpointCard } from './TaskCheckpointCard'
 import { MessageSelectionExport } from './MessageSelectionExport'
 import { formatReplyQuote, replyQuoteSources } from './reply-quote'
 import { MESSAGE_PAGE_SIZE, messagePageEnd, messageWindowStart, nextVisibleMessageCount } from './message-window'
@@ -1155,16 +1156,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const browsingHistory = historicalEnd !== undefined && historicalEnd < totalMessages
   const messageEnd = browsingHistory ? historicalEnd : totalMessages
   const messageStart = messageWindowStart(messageEnd, browsingHistory ? MESSAGE_PAGE_SIZE : visibleMessageCount)
-  const checkpointsByMessageId = useMemo(() => {
-    const grouped = new Map<string, TaskCheckpoint[]>()
-    for (const checkpoint of conversation?.checkpoints || []) {
-      if (!checkpoint.messageId) continue
-      const existing = grouped.get(checkpoint.messageId)
-      if (existing) existing.push(checkpoint)
-      else grouped.set(checkpoint.messageId, [checkpoint])
-    }
-    return grouped
-  }, [conversation?.checkpoints])
   useEffect(() => {
     setPendingSelection((current) => clearAcknowledgedConversationSelection(current, snapshot?.revision ?? 0))
   }, [snapshot?.revision, pendingSelection?.acknowledgedRevision])
@@ -3176,10 +3167,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 baseDirectory={activeWorkspace?.path || ''}
                 onLinkAction={handleLinkAction}
                 subagents={snapshot.subagents}
-                checkpoints={checkpointsByMessageId}
-                checkpointBusy={checkpointBusy || running}
-                onResumeCheckpoint={resumeCheckpoint}
-                onBranchCheckpoint={branchCheckpoint}
                 onEditMessage={openMessageEdit}
                 onRegenerateMessage={regenerateMessage}
                 bookmarkedIds={bookmarkedIds}
@@ -3279,6 +3266,17 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
               <Button size="small" type="primary" onClick={() => flushQueuedMessages(conversation!.id)}>{ui("立即发送")}</Button>
             </div>
           )}
+          {conversation?.checkpoints?.length ? (
+            <TaskCheckpointCard
+              key={`${snapshot.authRevision}:${conversation.id}`}
+              checkpoints={conversation.checkpoints}
+              steps={!running || latestReply?.status === 'streaming' ? latestReply?.steps : undefined}
+              running={running}
+              busy={checkpointBusy || conversationReadOnly || Boolean(pendingConversationId)}
+              onResume={resumeCheckpoint}
+              onBranch={branchCheckpoint}
+            />
+          ) : null}
           <div className={`composer ${running ? 'is-running' : ''}`}>
             {interjectionFeedback?.visible && (
               <div className="composer-interjection-feedback" role="status" aria-live="polite">
