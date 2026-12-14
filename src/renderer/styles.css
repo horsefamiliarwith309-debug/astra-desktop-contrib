@@ -931,9 +931,6 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .usage-data-note { margin-top: 18px; color: var(--color-faint); font-size: 10px; line-height: 1.7; text-align: center; }
 .usage-empty { margin: 80px 0; }
 
-.welcome-layout { width: min(100%, 1120px); min-height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 340px; align-items: center; gap: 24px; margin: 0 auto; padding: 24px; }
-.welcome-layout .welcome-state { width: 100%; min-height: auto; padding: 24px 0; }
-.welcome-layout .suggestion-grid { max-width: 480px; grid-template-columns: 1fr; }
 .workspace-briefing { min-width: 0; overflow: hidden; border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-surface); }
 .workspace-briefing.is-compact { max-height: min(620px, calc(100vh - 220px)); display: flex; flex-direction: column; }
 .briefing-heading { min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--color-border); }
@@ -1259,7 +1256,6 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
   .header-title h1 { max-width: 250px; }
   .message-list { padding-top: 24px; }
   .browser-panel { width: min(540px, 78vw); }
-  .welcome-layout { grid-template-columns: minmax(0, 1fr) 320px; padding: 20px; gap: 20px; }
 }
 
 @media (hover: none) {
@@ -1347,9 +1343,6 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
   .suggestion-grid { grid-template-columns: 1fr; gap: 8px; }
   .suggestion-grid > button { padding: 11px 12px; }
   .welcome-hint { display: none; }
-  .welcome-layout { display: block; padding: 0; }
-  .welcome-layout .welcome-state { padding: 32px 16px 24px; }
-  .welcome-layout .workspace-briefing { max-height: none; margin: 0 16px 24px; }
   .reference-controls { align-items: stretch; flex-direction: column; }
   .reference-modal .ant-modal-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
   .reference-modal .ant-modal-footer .ant-btn { margin-inline-start: 0; }

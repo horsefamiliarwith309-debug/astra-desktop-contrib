@@ -1,4 +1,6 @@
 {
+  "会话操作": "Acciones de conversación",
+  "查看项目状态": "Ver estado del proyecto",
   "{0} 当前不可用": "{0} no está disponible",
   "未指定模型的子智能体会沿用主会话模型。可从模型列表选择当前账号可用的模型。": "Los subagentes sin un modelo elegido heredarán el de la conversación principal. Puedes elegir un modelo disponible en la lista.",
   "已保存模型当前不可用，新会话暂用 {0}。": "El modelo guardado no está disponible. Por ahora, las conversaciones nuevas usarán {0}.",

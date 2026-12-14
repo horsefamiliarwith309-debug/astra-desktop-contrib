@@ -468,7 +468,7 @@ try {
 
   await waitFor('!document.querySelector(".conversation-artifacts-drawer")', 'artifact list closed')
   await evaluate('window.astraDesktop.selectConversation(' + JSON.stringify(conversationA) + ')')
-  await evaluate('document.querySelector(\'button[aria-label="导出会话"]\').click()')
+  await evaluate('document.querySelector(\'button[aria-label="会话操作"]\').click()')
   await waitFor('[...document.querySelectorAll("[role=menuitem]")].some((item) => item.textContent.includes("选择消息后导出"))', 'selection export menu')
   await evaluate('[...document.querySelectorAll("[role=menuitem]")].find((item) => item.textContent.includes("选择消息后导出")).click()')
   await waitFor('Boolean(document.querySelector(".selection-export"))', 'selection dialog')

@@ -1,4 +1,6 @@
 {
+  "会话操作": "Conversation actions",
+  "查看项目状态": "View project status",
   "{0} 当前不可用": "{0} is currently unavailable",
   "未指定模型的子智能体会沿用主会话模型。可从模型列表选择当前账号可用的模型。": "Subagents without a selected model will inherit the main conversation model. Select an available model from the list.",
   "已保存模型当前不可用，新会话暂用 {0}。": "The saved model is unavailable. New conversations will use {0} for now.",
