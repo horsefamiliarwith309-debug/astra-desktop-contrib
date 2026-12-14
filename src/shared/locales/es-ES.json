@@ -486,6 +486,8 @@
   "删除": "Suprimir",
   "删除 Astra 中的 Codex 工作区、会话快照和导入资源，不修改 Codex 或来源项目。": "Eliminar espacios de trabajo Codex, instantáneas de sesión y recursos importados en Astra sin modificar el proyecto Codex o fuente.",
   "删除条件": "Suprímase la condición",
+  "会话操作": "Acciones de conversación",
+  "查看项目状态": "Ver estado del proyecto",
   "删除计划任务 {0}": "Suprímase la tarea programada {0}",
   "删除计划任务？": "Eliminar la tarea programada?",
   "删除记忆": "Borrar la memoria",

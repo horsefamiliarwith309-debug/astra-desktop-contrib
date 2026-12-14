@@ -17,7 +17,6 @@ import {
   MacCommandOutlined,
   CopyOutlined,
   DeleteOutlined,
-  DesktopOutlined,
   DownOutlined,
   DownloadOutlined,
   EditOutlined,
@@ -42,7 +41,6 @@ import {
   PushpinOutlined,
   PlusOutlined,
   PieChartOutlined,
-  PlayCircleOutlined,
   ReloadOutlined,
   RightOutlined,
   RollbackOutlined,
@@ -1053,6 +1051,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [codexImportProgress, setCodexImportProgress] = useState<CodexImportProgress | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
   const [taskInboxOpen, setTaskInboxOpen] = useState(false)
+  const [briefingWorkspaceId, setBriefingWorkspaceId] = useState<string | null>(null)
   const [taskTemplateTarget, setTaskTemplateTarget] = useState<string | null>(null)
   const [exportSelection, setExportSelection] = useState<{ revision: number; id: string }>()
   const [artifactConversationId, setArtifactConversationId] = useState<string | null>(null)
@@ -1505,6 +1504,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setDispatchTarget(null)
     setReferenceOpen(false)
     setContextOpen(false)
+    setBriefingWorkspaceId(null)
     setTaskTemplateTarget(null)
     setTaskInboxOpen(false)
     setArtifactConversationId(null)
@@ -3041,12 +3041,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </span>
               </Button>
             </Tooltip>
-            {activeWorkspace && !conversationReadOnly && !pendingConversationId && (
-              <Tooltip title={ui("工作区任务模板")}>
-                <Button type="text" icon={<BookOutlined />} aria-label={ui("工作区任务模板")}
-                  onClick={() => setTaskTemplateTarget(composerKey)} />
-              </Tooltip>
-            )}
             {conversation && !pendingConversationId && (
               <Tooltip title={ui("会话成果")}>
                 <Button type="text" icon={<InboxOutlined />} aria-label={ui("会话成果")}
@@ -3054,37 +3048,24 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
               </Tooltip>
             )}
             <Tooltip title={ui("命令面板（⌘K）")}><Button type="text" className="header-command-button" icon={<MacCommandOutlined />} aria-label={ui("打开命令面板")} onClick={() => { setPaletteOpen(true); setPaletteQuery(''); setPaletteActiveIndex(0) }} /></Tooltip>
-            <Dropdown
+            {conversation && !pendingConversationId && <Dropdown
               menu={{
                 items: [
+                  ...(!conversationReadOnly ? [{ key: 'dispatch', label: ui("派发到新会话"), icon: <TeamOutlined /> }, { type: 'divider' as const }] : []),
                   { key: 'markdown', label: ui("导出为 Markdown"), icon: <FileTextOutlined /> },
                   { key: 'json', label: ui("导出为 JSON"), icon: <CodeOutlined /> },
-                  { key: 'selected', label: ui("选择消息后导出"), icon: <FileTextOutlined />, disabled: !conversation || Boolean(pendingConversationId) },
+                  { key: 'selected', label: ui("选择消息后导出"), icon: <FileTextOutlined /> },
                 ],
                 onClick: ({ key }) => {
-                  if (key === 'selected') {
-                    if (conversation) setExportSelection({ revision: snapshot.authRevision, id: conversation.id })
-                  } else exportConversation(key === 'json' ? 'json' : 'markdown')
+                  if (key === 'dispatch') setDispatchTarget("new")
+                  else if (key === 'selected') setExportSelection({ revision: snapshot.authRevision, id: conversation.id })
+                  else exportConversation(key === 'json' ? 'json' : 'markdown')
                 },
               }}
               trigger={['click']}
             >
-              <Tooltip title={ui("导出会话")}><Button type="text" icon={<ExportOutlined />} aria-label={ui("导出会话")} /></Tooltip>
-            </Dropdown>
-            {externalCapabilities?.guiAutomation && (
-              <Tooltip title={automation.mode === 'human' || automation.mode === 'stopped' ? ui("恢复桌面自动化") : ui("人工接管桌面自动化")}>
-                <Button
-                  type="text"
-                  icon={automation.mode === 'human' || automation.mode === 'stopped' ? <PlayCircleOutlined /> : <DesktopOutlined />}
-                  aria-label={automation.mode === 'human' || automation.mode === 'stopped' ? ui("恢复桌面自动化") : ui("人工接管桌面自动化")}
-                  aria-pressed={automation.mode === 'human' || automation.mode === 'stopped'}
-                  className={automation.mode === 'human' || automation.mode === 'stopped' ? 'active' : ''}
-                  loading={automationBusy}
-                  onClick={() => void controlAutomation(() => automation.mode === 'human' || automation.mode === 'stopped' ? window.astraDesktop.resumeAutomation() : window.astraDesktop.takeoverAutomation())}
-                />
-              </Tooltip>
-            )}
-            {conversation && !conversationReadOnly && <Tooltip title={ui("派发到新会话")}><Button type="text" icon={<TeamOutlined />} aria-label={ui("派发到新会话")} onClick={() => setDispatchTarget("new")} /></Tooltip>}
+              <Tooltip title={ui("会话操作")}><Button type="text" icon={<MoreOutlined />} aria-label={ui("会话操作")} /></Tooltip>
+            </Dropdown>}
             <Tooltip title={ui("内置浏览器")}><Button type="text" icon={<GlobalOutlined />} aria-label={ui("打开内置浏览器")} aria-pressed={browserOpen} className={browserOpen ? 'active' : ''} onClick={() => { closeDocument(); setBrowserOpen(true) }} /></Tooltip>
             <TaskInboxButton snapshot={snapshot} onClick={() => setTaskInboxOpen(true)} />
             <Tooltip title={ui("设置（⌘,）")}><Button type="text" icon={<SettingOutlined />} aria-label={ui("设置")} onClick={() => setSettingsOpen(true)} /></Tooltip>
@@ -3214,7 +3195,6 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           ) : firstResponseThinking ? (
             <div className="message-list">{firstResponseThinking}</div>
           ) : (
-            <div className="welcome-layout">
             <div className="welcome-state">
               <div className="welcome-mark"><AstraMark size={42} /></div>
               <h2>{ui("今天想完成什么？")}</h2>
@@ -3231,8 +3211,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </button>
               </div>
               <div className="welcome-hint"><KeyOutlined />{" " + (commandEnterSends ? ui("⌘Enter 发送 · Enter 换行 · 支持粘贴图片与拖拽文件 · ⌘N 新建会话") : ui("Enter 发送 · Shift + Enter 换行 · 支持粘贴图片与拖拽文件 · ⌘N 新建会话"))}</div>
-            </div>
-            {activeWorkspace && <WorkspaceBriefingPanel key={`${snapshot.authRevision}:${activeWorkspace.id}`} workspaceId={activeWorkspace.id} compact />}
+              {activeWorkspace && <Button type="link" onClick={() => setBriefingWorkspaceId(activeWorkspace.id)}>
+                {ui("查看项目状态")}
+              </Button>}
             </div>
           )}
         </div>
@@ -3527,6 +3508,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             />
             <div className="composer-toolbar">
               <div className="composer-tools">
+                {activeWorkspace && !pendingConversationId && <Tooltip title={ui("工作区任务模板")}>
+                  <Button type="text" size="small" icon={<BookOutlined />} aria-label={ui("工作区任务模板")}
+                    onClick={() => setTaskTemplateTarget(composerKey)} />
+                </Tooltip>}
                 <Tooltip title={running ? ui("任务进行中，停止后可保存检查点") : ui("保存当前对话与文件状态")}><Button type="text" size="small" icon={<SaveOutlined />} aria-label={ui("保存检查点")} loading={checkpointBusy} disabled={running || !conversation?.messages.length} onClick={saveManualCheckpoint} /></Tooltip>
                 <Tooltip title={ui("引用旧对话摘要")}><Button type="text" size="small" icon={<HistoryOutlined />} aria-label={ui("引用旧对话")} disabled={running} onClick={() => setReferenceOpen(true)} /></Tooltip>
                 <Tooltip title={ui("添加文件（图片也可直接粘贴）")}><Button type="text" size="small" icon={<UploadOutlined />} aria-label={ui("添加文件")} disabled={pendingFiles.length >= MAX_FILE_ATTACHMENTS} onClick={() => fileInputRef.current?.click()} /></Tooltip>
@@ -3623,6 +3608,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           </>
         )}
         {browserOpen && view === 'chat' && <BrowserPanel key={composerKey} target={conversationTarget} onClose={() => setBrowserOpen(false)} />}
+        {view === 'chat' && briefingWorkspaceId && briefingWorkspaceId === activeWorkspace?.id && (
+          <Drawer open title={ui("项目状态")} size="min(520px, 100vw)" onClose={() => setBriefingWorkspaceId(null)}>
+            <WorkspaceBriefingPanel key={briefingWorkspaceId} workspaceId={briefingWorkspaceId} />
+          </Drawer>
+        )}
         {view === 'chat' && activeWorkspace && taskTemplateTarget === composerKey && !pendingConversationId && (
           <WorkspaceTaskTemplates
             key={composerKey}

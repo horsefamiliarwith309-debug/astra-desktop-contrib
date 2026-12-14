@@ -472,8 +472,9 @@ async function verifyCollaboration() {
 
   await evaluate('document.querySelector(\'[aria-label="返回聊天"]\').click()')
   await evaluate('window.astraDesktop.selectConversation("origin-a")')
-  await waitFor('Boolean(document.querySelector(\'[aria-label="派发到新会话"]\'))')
-  await evaluate('document.querySelector(\'[aria-label="派发到新会话"]\').click()')
+  await evaluate(`document.querySelector('[aria-label="会话操作"]').click()`)
+  await waitFor(`[...document.querySelectorAll('[role="menuitem"]')].some((item) => item.textContent.includes('派发到新会话'))`)
+  await evaluate(`[...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes('派发到新会话')).click()`)
   await waitFor('document.body.textContent.includes("新建独立子会话")')
   await screenshot('independent-dispatch-1440', 1440, 900, '.ant-modal')
   await screenshot('independent-dispatch-390', 390, 844, '.ant-modal')
