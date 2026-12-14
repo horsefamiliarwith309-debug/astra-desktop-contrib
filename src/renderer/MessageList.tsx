@@ -150,7 +150,7 @@ export const MessageList = memo(function MessageList({
         }
         const recap = recaps.get(item.id)
         const recapCard = recap && onRevealDiff && onRevealCheck && onPreviewTaskArtifact ? (
-          <TaskRecapCard recap={recap} onDiff={onRevealDiff} onCheck={onRevealCheck} onArtifact={onPreviewTaskArtifact} />
+          <TaskRecapCard recap={recap} onDiff={item.id === recap.sourceId ? undefined : onRevealDiff} onCheck={onRevealCheck} onArtifact={onPreviewTaskArtifact} />
         ) : undefined
         return (
           <MessageView
