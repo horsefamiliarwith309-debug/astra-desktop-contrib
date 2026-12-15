@@ -157,30 +157,85 @@ try {
   assert.equal(settled.result, 'Workflow verified: pnpm test; 390px and 1440px')
 
   const see = (selector) => waitFor(() => evaluate(selector), selector)
-  await openAppNavigation(evaluate, see, '项目资料')
-  await see('Array.from(document.querySelectorAll(".memory-scroll [role=tab]")).some((b) => b.textContent.trim() === "项目角色记忆")')
-  await evaluate('Array.from(document.querySelectorAll(".memory-scroll [role=tab]")).find((b) => b.textContent.trim() === "项目角色记忆").click()')
-  await see('Array.from(document.querySelectorAll("button")).some((b) => b.textContent === "项目角色记忆")')
-  await evaluate('Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "项目角色记忆").click()')
-  await see('Boolean(document.querySelector(\'[aria-label="项目角色"]\'))')
-  const roleInput = '[aria-label="项目角色"]'
-  await evaluate('document.querySelector(' + JSON.stringify(roleInput) + ').focus()')
   const key = async (name, code) => {
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name, windowsVirtualKeyCode: code })
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code })
   }
-  await key('ArrowDown', 40)
-  await see('Array.from(document.querySelectorAll(".ant-select-item-option")).some((item) => item.textContent === "发版验收员")')
-  await evaluate('Array.from(document.querySelectorAll(".ant-select-item-option")).find((item) => item.textContent === "发版验收员").click()')
+  const roleInput = '[aria-label="项目角色"]'
+  const primarySave = 'Array.from(document.querySelectorAll(".ant-modal button")).find((b) => b.textContent === "确认保存流程")'
+  const openEditor = async () => {
+    await see('Array.from(document.querySelectorAll(".memory-scroll [role=tab]")).some((b) => b.textContent.trim() === "项目角色记忆")')
+    await evaluate('Array.from(document.querySelectorAll(".memory-scroll [role=tab]")).find((b) => b.textContent.trim() === "项目角色记忆").click()')
+    await see('Array.from(document.querySelectorAll("button")).some((b) => b.textContent === "项目角色记忆")')
+    await evaluate('Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "项目角色记忆").click()')
+    await see('Boolean(document.querySelector(\'[aria-label="项目角色"]\'))')
+  }
+  const selectRole = async () => {
+    await evaluate('document.querySelector(' + JSON.stringify(roleInput) + ').focus()')
+    await key('ArrowDown', 40)
+    await see('Array.from(document.querySelectorAll(".ant-select-item-option")).some((item) => item.textContent === "发版验收员")')
+    await evaluate('Array.from(document.querySelectorAll(".ant-select-item-option")).find((item) => item.textContent === "发版验收员").click()')
+    await see('document.querySelector(\'[aria-label="验证来源"]\') && !document.querySelector(\'[aria-label="验证来源"]\').disabled')
+  }
+  const replaceText = async (selector, text) => {
+    await evaluate('(() => { const input = document.querySelector(' + JSON.stringify(selector) + '); input.focus(); input.select() })()')
+    await send('Input.insertText', { text })
+  }
+  const clickSave = async (label) => {
+    await see(primarySave + ' && !' + primarySave + '.disabled')
+    await evaluate(primarySave + '.click()')
+    await waitFor(() => evaluate('!document.querySelector(\'[aria-label="项目角色"]\')'), label)
+  }
+
+  await openAppNavigation(evaluate, see, '项目资料')
+  await openEditor()
+  await selectRole()
   await see('document.querySelector(\'textarea[aria-label="执行步骤"]\')?.value === "pnpm test"')
+  assert(await evaluate('!document.querySelector(\'[aria-label="确认历史来源"]\')'))
   await capture('role-memory-desktop.png', 1440, 900)
   await capture('role-memory-narrow.png', 390, 844)
+  await replaceText('textarea[aria-label="交付格式"]', '仅交付 Markdown')
+  await clickSave('save confirmed source through UI')
+  const normalSaved = (await call('readRoleMemories', after, 'workspace')).memories[0]
+  assert.equal(normalSaved.delivery, '仅交付 Markdown')
+  assert.equal(normalSaved.source.messageId, 'draft-a-old')
 
-  await call('saveRoleMemory', after, 'workspace', 'project:release-qa', { ...fields, delivery: '仅交付 Markdown' })
-  assert.equal((await call('readRoleMemories', after, 'workspace')).memories[0].delivery, '仅交付 Markdown')
+  await openEditor()
+  await selectRole()
+  await evaluate('document.querySelector(\'[aria-label="验证来源"]\').focus()')
+  await key('ArrowDown', 40)
+  await see('Array.from(document.querySelectorAll(".ant-select-item-option")).some((item) => item.textContent.includes("draft-b") && item.textContent.includes("历史来源，待确认"))')
+  await evaluate('Array.from(document.querySelectorAll(".ant-select-item-option")).find((item) => item.textContent.includes("draft-b") && item.textContent.includes("历史来源，待确认")).click()')
+  await see('document.querySelector(\'textarea[aria-label="执行步骤"]\')?.value === "pnpm lint"')
+  await see('document.querySelector(\'[aria-label="确认历史来源"]\') && !document.querySelector(\'[aria-label="确认历史来源"]\').checked')
+  assert(await evaluate(primarySave + '.disabled'))
+  await capture('role-memory-legacy-unconfirmed-desktop.png', 1440, 900)
+  await capture('role-memory-legacy-unconfirmed-narrow.png', 390, 844)
+  await evaluate('document.querySelector(\'[aria-label="确认历史来源"]\').focus()')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 })
+  await see('document.querySelector(\'[aria-label="确认历史来源"]\').checked')
+  await see(primarySave + ' && !' + primarySave + '.disabled')
+  await capture('role-memory-legacy-confirmed-desktop.png', 1440, 900)
+  await clickSave('save confirmed legacy source through UI')
+  const legacyUiSaved = (await call('readRoleMemories', after, 'workspace')).memories[0]
+  assert.equal(legacyUiSaved.source.messageId, 'draft-b-old')
+  assert.equal(legacyUiSaved.source.verification, 'user-confirmed-legacy')
+  assert.equal(legacyUiSaved.steps, 'pnpm lint')
+
+  await openEditor()
+  await selectRole()
+  await see('document.querySelector(\'textarea[aria-label="执行步骤"]\')?.value === "pnpm lint"')
+  await see('document.querySelector(\'[aria-label="确认历史来源"]\').checked')
+  await see(primarySave + ' && !' + primarySave + '.disabled')
+  await replaceText('textarea[aria-label="交付格式"]', '历史来源再次编辑成功')
+  await clickSave('edit confirmed legacy source through UI')
+  const legacyEdited = (await call('readRoleMemories', after, 'workspace')).memories[0]
+  assert.equal(legacyEdited.delivery, '历史来源再次编辑成功')
+  assert.equal(legacyEdited.source.verification, 'user-confirmed-legacy')
   await call('saveRoleMemory', after, 'workspace', 'project:release-qa', null)
   assert.equal((await call('readRoleMemories', after, 'workspace')).memories.length, 0)
-  console.log('PASS: verified provenance, secret rejection, project scope, durable memory, prompt reuse, editing and deletion')
+  console.log('PASS: verified and legacy provenance, explicit UI confirmation, secret rejection, project scope, durable memory, prompt reuse, editing and deletion')
 } finally {
   await stop()
   await rm(root, { recursive: true, force: true })
