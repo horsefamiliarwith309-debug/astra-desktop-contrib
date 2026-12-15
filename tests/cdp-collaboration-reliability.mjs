@@ -13,6 +13,7 @@ const worktree = fileURLToPath(new URL('../', import.meta.url))
 const repo = process.env.QA_REPO
 const evidence = process.env.QA_EVIDENCE
 const scheduleOnly = process.argv.includes('--schedule-only')
+const workspaceConfigOnly = process.argv.includes('--workspace-config-only')
 const port = Number(process.env.CDP_PORT || 9376)
 assert(repo, 'QA_REPO must point to an isolated test workspace.')
 assert(evidence, 'QA_EVIDENCE must point to a new isolated evidence directory.')
@@ -43,6 +44,12 @@ const conversations = ['origin-a', 'origin-b', 'target-c', 'target-d'].map((id) 
   }, ...(id === 'origin-a' ? [{
     id: 'historic-receipt', role: 'system', text: '协作回传 · 历史任务',
     createdAt: now, status: 'completed', tools: [],
+  }, {
+    id: 'verified-source', role: 'assistant', text: 'verified', createdAt: now, status: 'completed', tools: [],
+    steps: [{ id: 'verified-step', kind: 'command', detail: 'pnpm test', status: 'completed', exitCode: 0, startedAt: now }],
+  }, {
+    id: 'legacy-source', role: 'assistant', text: 'legacy', createdAt: now, status: 'completed', tools: [],
+    steps: [{ id: 'legacy-step', kind: 'command', detail: 'pnpm lint', status: 'completed', startedAt: now }],
   }] : [])],
   createdAt: now,
   updatedAt: now,
@@ -100,7 +107,7 @@ await writeFile(path.join(userData, 'workspace.json'), `${JSON.stringify({
   },
 }, null, 2)}\n`)
 // A directory at the socket path deterministically forces the first startup to fail.
-if (!scheduleOnly) await mkdir(socketPath, { recursive: true })
+if (!scheduleOnly && !workspaceConfigOnly) await mkdir(socketPath, { recursive: true })
 
 let child
 let socket
@@ -257,7 +264,7 @@ async function launch() {
   await send('Page.enable')
   await send('Page.bringToFront')
   await waitFor('Boolean(document.querySelector(".desktop-shell") && window.astraDesktop)', 45_000, 'desktop shell')
-  if (!settingsChecked && !scheduleOnly) {
+  if (!settingsChecked && !scheduleOnly && !workspaceConfigOnly) {
     await checkSettingsDrawer()
     settingsChecked = true
   }
@@ -421,6 +428,85 @@ async function verifyScheduling() {
   await waitFor('document.body.innerText.includes("Fixture hourly schedule")')
   await screenshot('conversation-schedule-restarted')
   console.log('PASS: conversation CLI preserves prompt defaults, creates and updates auto tasks, and restores permissions after restart')
+}
+
+async function verifyWorkspaceConfig() {
+  const initialService = await evaluate('window.astraDesktop.getCapabilityCenter().then((value) => value.collaborationService)')
+  if (initialService.state !== 'running') await evaluate('window.astraDesktop.retryCollaborationService()')
+  await waitFor('window.astraDesktop.getCapabilityCenter().then((value) => value.collaborationService.state === "running")', 30_000, 'collaboration service ready')
+  await evaluate('window.astraDesktop.updateSettings({ permissionMode: "plan" })')
+  await evaluate('window.astraDesktop.selectConversation("origin-b")')
+  await sendSelectedMessage(evaluate, '[hold] workspace configuration plan denial')
+  let planToken = ''
+  for (let attempt = 0; attempt < 60 && !planToken; attempt += 1) {
+    const turn = (await turns()).find((item) => item.text.includes('workspace configuration plan denial'))
+    planToken = turn?.collaborationToken || ''
+    if (!planToken) await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assert(planToken, 'plan collaboration token')
+  const planDenied = await rawCollaborationRequest({ originConversationId: 'origin-b', sessionToken: planToken, command: 'template', args: ['create', '{"name":"禁止写入","steps":"不应保存","access":"read-only"}'], requestId: randomUUID() })
+  assert.equal(planDenied.ok, false)
+  assert.match(planDenied.error, /权限模式/)
+  assert.equal((await snapshot()).taskTemplates.length, 0)
+  await evaluate('window.astraDesktop.updateSettings({ permissionMode: "prompt" })')
+  await evaluate('window.astraDesktop.selectConversation("origin-a")')
+  await sendSelectedMessage(evaluate, '[hold] workspace configuration acceptance')
+  let collaborationToken = ''
+  for (let attempt = 0; attempt < 60 && !collaborationToken; attempt += 1) {
+    const turn = (await turns()).find((item) => item.text.includes('workspace configuration acceptance'))
+    collaborationToken = turn?.collaborationToken || ''
+    if (!collaborationToken) await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assert(collaborationToken, 'isolated collaboration token')
+  const issueCommand = async (command, args) => {
+    const response = await rawCollaborationRequest({ originConversationId: 'origin-a', sessionToken: collaborationToken, command, args, requestId: randomUUID() })
+    assert(response.ok, response.error)
+    return response.data
+  }
+  const created = await issueCommand('template', ['create', JSON.stringify({
+    name: 'Fixture 只读验收', steps: '1. 读取指定文件\\n2. 核对证据', roles: '',
+    access: 'read-only', deliverables: '附证据的结论',
+  })])
+  assert.equal(created.name, 'Fixture 只读验收')
+  assert.equal(created.access, 'read-only')
+  const updated = await issueCommand('template', ['update', created.id, '{"deliverables":"更新后的证据清单"}'])
+  assert.equal(updated.steps, '1. 读取指定文件\\n2. 核对证据')
+  assert.equal(updated.deliverables, '更新后的证据清单')
+  const listed = await issueCommand('template', ['list'])
+  assert.equal(listed.length, 1)
+  assert.equal(listed[0].id, created.id)
+  assert.equal((await snapshot()).taskTemplates[0].deliverables, '更新后的证据清单')
+  const roles = await issueCommand('role-memory', ['list'])
+  assert(Array.isArray(roles.memories) && Array.isArray(roles.sources) && Array.isArray(roles.legacySources))
+  assert.deepEqual(roles.sources.map(({ messageId }) => messageId), ['verified-source'])
+  assert.deepEqual(roles.legacySources.map(({ messageId }) => messageId), ['legacy-source'])
+  const agentDefinition = JSON.stringify({ version: 1, agents: [{ id: 'release-qa', name: '发版验收员', prompt: 'Run relevant checks.', enabled: true, allowDelegation: false, mode: 'read-only', maxMinutes: 5 }] })
+  await evaluate(`window.astraDesktop.saveDelegatedAgents("workspace", "project", ${JSON.stringify(agentDefinition)})`)
+  const legacyInput = { roleKey: 'project:release-qa', sourceConversationId: 'origin-a', sourceMessageId: 'legacy-source', steps: 'pnpm lint', acceptance: '用户确认历史来源', delivery: '保留 legacy 标记' }
+  const unconfirmed = await rawCollaborationRequest({ originConversationId: 'origin-a', sessionToken: collaborationToken, command: 'role-memory', args: ['save', JSON.stringify(legacyInput)], requestId: randomUUID() })
+  assert.equal(unconfirmed.ok, false)
+  assert.match(unconfirmed.error, /confirmLegacySource/)
+  const savedMemory = await issueCommand('role-memory', ['save', JSON.stringify({ ...legacyInput, confirmLegacySource: true })])
+  assert.equal(savedMemory.source.verification, 'user-confirmed-legacy')
+  const listedMemories = await issueCommand('role-memory', ['list'])
+  assert.equal(listedMemories.memories.length, 1)
+  assert.equal(listedMemories.memories[0].roleKey, 'project:release-qa')
+  await issueCommand('role-memory', ['delete', 'project:release-qa'])
+  assert.equal((await issueCommand('role-memory', ['list'])).memories.length, 0)
+  await openAppNavigation(evaluate, waitFor, '项目资料')
+  await evaluate(`(() => {
+    const tab = [...document.querySelectorAll('.memory-scroll [role="tab"]')].find((item) => item.textContent === '工作区任务模板');
+    tab?.click();
+    return Boolean(tab);
+  })()`)
+  await waitFor('document.querySelector(".workspace-task-template-content")?.textContent.includes("Fixture 只读验收")')
+  await waitFor('document.querySelector(".workspace-task-template-content")?.textContent.includes("更新后的证据清单") === false')
+  await screenshot('workspace-config-template-live')
+  const deleted = await issueCommand('template', ['delete', created.id])
+  assert.equal(deleted.deleted, true)
+  assert.equal((await issueCommand('template', ['list'])).length, 0)
+  assert.equal((await snapshot()).taskTemplates.length, 0)
+  console.log('PASS: collaboration socket creates, updates, reads, renders and deletes workspace templates without restart')
 }
 
 async function verifyCollaboration() {
@@ -660,7 +746,8 @@ async function verifyCollaboration() {
 try {
   await launch()
   await waitFor('window.astraDesktop.getSnapshot().then((value) => value.auth.signedIn)')
-  if (scheduleOnly) await verifyScheduling()
+  if (workspaceConfigOnly) await verifyWorkspaceConfig()
+  else if (scheduleOnly) await verifyScheduling()
   else await verifyCollaboration()
 } catch (error) {
   await writeFile(path.join(evidence, 'collaboration-reliability-failure.txt'), `${error.stack || error}\n\n${mainLog}`)

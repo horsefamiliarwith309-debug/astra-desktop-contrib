@@ -1,14 +1,14 @@
 import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
-import type { CollaborationTask, Conversation, ConversationReference, ScheduledTaskPermissionMode, ScheduledTaskSchedule } from '@shared/types'
+import type { CollaborationTask, Conversation, ConversationReference, RoleMemoryInput, ScheduledTaskPermissionMode, ScheduledTaskSchedule, WorkspaceTaskTemplateInput } from '@shared/types'
 import { assertValidSchedule } from './task-schedule'
 
 export const MAX_COLLABORATION_DEPTH = 3
 export const MAX_COLLABORATION_INSTRUCTION_CHARS = 12_000
 const MAX_SOCKET_FRAME_CHARS = 64 * 1024
 
-export type CollaborationCommand = 'list' | 'read' | 'dispatch' | 'dispatch-write' | 'agents' | 'dispatch-agent' | 'send' | 'status' | 'schedule'
+export type CollaborationCommand = 'list' | 'read' | 'dispatch' | 'dispatch-write' | 'agents' | 'dispatch-agent' | 'send' | 'status' | 'schedule' | 'template' | 'role-memory'
 
 export interface CollaborationRequest {
   originConversationId: string
@@ -39,6 +39,14 @@ export function collaborationInstructions(): string {
     '更新（先查询 ID）：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule update <taskId> \'{"enabled":true,"schedule":{"kind":"interval","everyMinutes":60}}\'',
     '权限（仅在用户明确要求时修改）：新建或更新支持 {"permissionMode":"auto"}（自动审批）或 {"permissionMode":"prompt"}（逐次审批），也支持 plan 和 deny。新建默认 prompt。设置 auto、重新启用或修改现有 auto 任务的内容或排程，需要用户先为当前对话手动开启自动审批或完全访问。服务端审批规则仍然适用。',
     '也支持每天 {"kind":"daily","time":"09:00"} 和每周 {"kind":"weekly","dayOfWeek":1,"time":"09:00"}（周日为 0）。新任务默认启用，间隔任务可指定带时区的 anchorAt。只在成功返回后报告设置结果，说明 taskId、启用状态和 nextRunAt。超时后先查询，确认未提交再重试。',
+    '仅在用户要求配置当前工作区时，使用以下命令。无需编辑私有文件、重启应用或操作桌面。写命令必须基于用户确认的内容，保存后再次 list 核对；失败不得报告成功。',
+    '模板查询：node "$ASTRA_DESKTOP_COLLABORATION_CLI" template list',
+    '模板新建：node "$ASTRA_DESKTOP_COLLABORATION_CLI" template create \'{"name":"只读验收","steps":"1. 读取指定文件","roles":"","access":"read-only","deliverables":"附证据的结论"}\'',
+    '模板更新／删除：template update <templateId> <JSON>；template delete <templateId>。更新只需传要修改的字段。',
+    '角色记忆查询：node "$ASTRA_DESKTOP_COLLABORATION_CLI" role-memory list',
+    '角色记忆保存：node "$ASTRA_DESKTOP_COLLABORATION_CLI" role-memory save \'{"roleKey":"project:role-id","sourceConversationId":"...","sourceMessageId":"...","steps":"...","acceptance":"...","delivery":"..."}\'',
+    '历史来源缺少 exitCode 时会列在 legacySources。只有用户明确确认具体来源后，才能在 save JSON 中加 "confirmLegacySource":true；保存记录会标记 user-confirmed-legacy，不能伪造已观察到的成功退出。',
+    '角色记忆删除：role-memory delete <roleKey>。所有配置仅作用于当前账号和当前工作区，plan/deny 或只读协作任务不得写入。',
     '</conversation_collaboration>',
   ].join('\n')
 }
@@ -101,6 +109,55 @@ export function parseScheduleCommand(args: string[], now = new Date()): Schedule
     ...(permissionMode === undefined ? {} : { permissionMode }),
     ...(schedule === undefined ? {} : { schedule }),
   } }
+}
+
+export type WorkspaceTemplateCommand = { action: 'list' }
+  | { action: 'create'; input: WorkspaceTaskTemplateInput }
+  | { action: 'update'; id: string; input: Partial<WorkspaceTaskTemplateInput> }
+  | { action: 'delete'; id: string }
+
+export function parseWorkspaceTemplateCommand(args: string[]): WorkspaceTemplateCommand {
+  const [action, first, second] = args
+  if (action === 'list' && args.length === 1) return { action }
+  if (action === 'delete' && args.length === 2 && first?.trim()) return { action, id: first }
+  const validCreate = action === 'create' && args.length === 2
+  const validUpdate = action === 'update' && args.length === 3 && Boolean(first?.trim())
+  if (!validCreate && !validUpdate) throw new Error('用法：template list、create <JSON>、update <templateId> <JSON> 或 delete <templateId>。')
+  let raw: unknown
+  try { raw = JSON.parse(validCreate ? first : second) } catch { throw new Error('任务模板参数必须是有效的 JSON 对象。') }
+  if (!isRecord(raw) || Object.keys(raw).length === 0
+    || Object.keys(raw).some((key) => !['name', 'steps', 'roles', 'access', 'deliverables'].includes(key))) {
+    throw new Error('任务模板参数支持 name、steps、roles、access 和 deliverables。')
+  }
+  for (const key of ['name', 'steps', 'roles', 'deliverables'] as const) {
+    if (raw[key] !== undefined && typeof raw[key] !== 'string') throw new Error(`任务模板 ${key} 必须是字符串。`)
+  }
+  if (raw.access !== undefined && raw.access !== 'read-only' && raw.access !== 'workspace') throw new Error('任务模板 access 支持 read-only 或 workspace。')
+  if (action === 'create' && (typeof raw.name !== 'string' || !raw.name.trim() || typeof raw.steps !== 'string' || !raw.steps.trim()
+    || (raw.access !== 'read-only' && raw.access !== 'workspace'))) throw new Error('新建任务模板需要 name、steps 和 access。')
+  return action === 'create'
+    ? { action, input: { name: raw.name as string, steps: raw.steps as string, roles: typeof raw.roles === 'string' ? raw.roles : '', access: raw.access as 'read-only' | 'workspace', deliverables: typeof raw.deliverables === 'string' ? raw.deliverables : '' } }
+    : { action: 'update', id: first, input: raw as Partial<WorkspaceTaskTemplateInput> }
+}
+
+export type RoleMemoryCommand = { action: 'list' }
+  | { action: 'save'; input: RoleMemoryInput & { roleKey: string; confirmLegacySource?: boolean } }
+  | { action: 'delete'; roleKey: string }
+
+export function parseRoleMemoryCommand(args: string[]): RoleMemoryCommand {
+  const [action, first] = args
+  if (action === 'list' && args.length === 1) return { action }
+  if (action === 'delete' && args.length === 2 && first?.trim()) return { action, roleKey: first }
+  if (action !== 'save' || args.length !== 2) throw new Error('用法：role-memory list、save <JSON> 或 delete <roleKey>。')
+  let raw: unknown
+  try { raw = JSON.parse(first) } catch { throw new Error('角色记忆参数必须是有效的 JSON 对象。') }
+  const required = ['roleKey', 'sourceConversationId', 'sourceMessageId', 'steps', 'acceptance', 'delivery'] as const
+  if (!isRecord(raw) || Object.keys(raw).some((key) => ![...required, 'confirmLegacySource'].includes(key))) {
+    throw new Error('角色记忆参数包含不支持的字段。')
+  }
+  if (required.some((key) => typeof raw[key] !== 'string' || !(raw[key] as string).trim())) throw new Error('角色记忆需要完整的角色、来源、执行步骤、验收标准和交付格式。')
+  if (raw.confirmLegacySource !== undefined && typeof raw.confirmLegacySource !== 'boolean') throw new Error('confirmLegacySource 必须是布尔值。')
+  return { action, input: raw as RoleMemoryInput & { roleKey: string; confirmLegacySource?: boolean } }
 }
 
 export function referencedConversationsPrompt(references: readonly ConversationReference[], prompt: string): string {

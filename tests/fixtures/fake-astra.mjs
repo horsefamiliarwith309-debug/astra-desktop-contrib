@@ -184,6 +184,7 @@ function recordTurn(params) {
     permissionMode: params.permissionMode,
     automationToken: process.env.ASTRA_DESKTOP_AUTOMATION_TOKEN || '',
     collaborationSocket: process.env.ASTRA_DESKTOP_COLLABORATION_SOCKET || '',
+    collaborationToken: process.env.ASTRA_DESKTOP_COLLABORATION_TOKEN || '',
     developerInstructions: params.developerInstructions || '',
     recordedAt: new Date().toISOString(),
     args,
@@ -297,7 +298,7 @@ input.on('line', (line) => {
         responseText = JSON.stringify({ error: error.stderr?.trim() || error.message })
       }
     }
-    if (process.env.ASTRA_FAKE_APPROVAL === '1' && !prompt.includes('[no-approval]')) {
+       if (process.env.ASTRA_FAKE_APPROVAL === '1' && !prompt.includes('[no-approval]')) {
       const approvalId = `fake-approval-${turnSequence}`
       approvalsByTurn.set(approvalId, turnId)
       if (process.env.ASTRA_FAKE_STREAM_CHUNKS === '1') {

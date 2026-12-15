@@ -109,7 +109,11 @@ const call = (method, ...args) => evaluate(`window.astraDesktop.${method}(${args
 async function capture(name, width, height) {
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
   await new Promise((resolve) => setTimeout(resolve, 650))
-  assert(await evaluate('document.documentElement.scrollWidth <= innerWidth'))
+  const layout = await evaluate(`({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth,
+    offenders: Array.from(document.querySelectorAll('body *')).map((el) => ({ el, rect: el.getBoundingClientRect() }))
+      .filter(({ rect }) => rect.width > 0 && rect.right > innerWidth + 1).slice(0, 8)
+      .map(({ el, rect }) => ({ tag: el.tagName, className: String(el.className).slice(0, 120), right: rect.right, width: rect.width })) })`)
+  assert(layout.scrollWidth <= layout.width, JSON.stringify(layout))
   const capture = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
   await writeFile(path.join(evidence, name), Buffer.from(capture.data, 'base64'))
 }
@@ -124,6 +128,16 @@ try {
   const revision = (await call('getSnapshot')).authRevision
   const original = await call('readRoleMemories', revision, 'workspace')
   assert.deepEqual(original.sources.map(({ messageId }) => messageId), ['draft-a-old'])
+  assert.deepEqual(original.legacySources.map(({ messageId }) => messageId), ['draft-b-old'])
+  const legacyFields = { sourceConversationId: 'draft-b', sourceMessageId: 'draft-b-old', steps: 'pnpm lint',
+    acceptance: '历史记录经过用户明确确认', delivery: '标记 legacy 来源并保留证据' }
+  const legacyAttempt = (input) => 'window.astraDesktop.saveRoleMemory(' + [revision, 'workspace', 'project:release-qa', input]
+    .map((arg) => JSON.stringify(arg)).join(',') + ').then(() => false, (error) => String(error))'
+  assert.match(await evaluate(legacyAttempt(legacyFields)), /confirmLegacySource/)
+  await evaluate(legacyAttempt({ ...legacyFields, confirmLegacySource: true }))
+  const legacySaved = await call('readRoleMemories', revision, 'workspace')
+  assert.equal(legacySaved.memories[0].source.verification, 'user-confirmed-legacy')
+  await call('saveRoleMemory', revision, 'workspace', 'project:release-qa', null)
   const fields = { sourceConversationId: 'draft-a', sourceMessageId: 'draft-a-old', steps: 'pnpm test',
     acceptance: '在 390px 和 1440px 上验收', delivery: '交付两张截图和断言记录' }
   assert(await evaluate('window.astraDesktop.saveRoleMemory(' + [revision, 'workspace', 'project:release-qa', { ...fields, steps: 'API_KEY=sample' }]
@@ -144,7 +158,8 @@ try {
 
   const see = (selector) => waitFor(() => evaluate(selector), selector)
   await openAppNavigation(evaluate, see, '项目资料')
-  await evaluate('Array.from(document.querySelectorAll("[role=tab]")).find((b) => b.textContent === "项目角色记忆").click()')
+  await see('Array.from(document.querySelectorAll(".memory-scroll [role=tab]")).some((b) => b.textContent.trim() === "项目角色记忆")')
+  await evaluate('Array.from(document.querySelectorAll(".memory-scroll [role=tab]")).find((b) => b.textContent.trim() === "项目角色记忆").click()')
   await see('Array.from(document.querySelectorAll("button")).some((b) => b.textContent === "项目角色记忆")')
   await evaluate('Array.from(document.querySelectorAll("button")).find((b) => b.textContent === "项目角色记忆").click()')
   await see('Boolean(document.querySelector(\'[aria-label="项目角色"]\'))')
