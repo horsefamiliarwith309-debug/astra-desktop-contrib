@@ -14,7 +14,7 @@ import { UpdateService } from './update-service'
 import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
 import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
-import { confirmedRoleSources, RoleMemoryStore, roleMemoryInstructions, validateRoleMemoryInput } from './role-memory'
+import { confirmedRoleSources, legacyRoleSources, RoleMemoryStore, roleMemoryInstructions, validateRoleMemoryInput } from './role-memory'
 import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, taskSandbox } from './task-workspace'
 import { receiveTaskDelivery, taskCheckoutHead, taskDelivery, taskDeliveryDiff } from './task-delivery'
 import { interjectionIntent, isAdmittedConversationMessage, isReturnedGuidanceFollowUp, reconcileGuidance, releaseSettledGuidance, settleGuidance, submitGuidance, updateGuidance } from './interjection'
@@ -79,7 +79,7 @@ import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, works
 import { activeWorkspaceConversationIds, applyWorkspaceMetadata, normalizeWorkspaceName, orderWorkspaces } from './workspace-metadata'
 import { WorkspaceMemoryStore } from './workspace-memory'
 import { buildWorkspaceBriefing, conversationReference, readProjectKnowledge } from './workspace-briefing'
-import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, MAX_COLLABORATION_INSTRUCTION_CHARS, parseScheduleCommand, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
+import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, MAX_COLLABORATION_INSTRUCTION_CHARS, parseRoleMemoryCommand, parseScheduleCommand, parseWorkspaceTemplateCommand, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
 import { COLLABORATION_RESTART_INTERRUPT_REASON, collaborationRecoveryState, interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
@@ -133,6 +133,8 @@ import type {
   WorkStartInput,
   Workspace,
   WorkspaceChangeSet,
+  WorkspaceTaskTemplateInput,
+  RoleMemoryInput,
 } from '@shared/types'
 
 protocol.registerSchemesAsPrivileged([{
@@ -2792,6 +2794,85 @@ async function continueCollaborationTask(taskId: string): Promise<Conversation> 
   return origin
 }
 
+async function saveWorkspaceTaskTemplate(owner: string | undefined, workspaceId: string, id: string | null, input: Partial<WorkspaceTaskTemplateInput>) {
+  const data = await store.load()
+  if (!data.workspaces.some((item) => item.id === workspaceId)) throw new Error('工作区已不存在。')
+  const saved = id === null ? undefined : data.taskTemplates.find((item) =>
+    item.id === id && item.owner === owner && item.workspaceId === workspaceId)
+  if (id !== null && !saved) throw new Error('找不到任务模板。')
+  const merged = {
+    name: saved?.name ?? '', steps: saved?.steps ?? '', roles: saved?.roles ?? '',
+    access: saved?.access ?? 'read-only', deliverables: saved?.deliverables ?? '', ...input,
+  }
+  const name = typeof merged.name === 'string' ? merged.name.trim() : ''
+  const steps = typeof merged.steps === 'string' ? merged.steps.trim() : ''
+  const roles = typeof merged.roles === 'string' ? merged.roles.trim() : ''
+  const deliverables = typeof merged.deliverables === 'string' ? merged.deliverables.trim() : ''
+  if (!name || name.length > 80 || !steps || steps.length > 4000 || roles.length > 1000 || deliverables.length > 1000
+    || (merged.access !== 'read-only' && merged.access !== 'workspace')) throw new Error('任务模板内容无效。')
+  const entry = { id: saved?.id ?? crypto.randomUUID(), owner, workspaceId, name, steps, roles, deliverables, access: merged.access }
+  if (saved) Object.assign(saved, entry)
+  else data.taskTemplates.push(entry)
+  await store.save()
+  return entry
+}
+
+async function deleteWorkspaceTaskTemplate(owner: string | undefined, workspaceId: string, id: string) {
+  const data = await store.load()
+  const before = data.taskTemplates.length
+  data.taskTemplates = data.taskTemplates.filter((item) => item.id !== id || item.owner !== owner || item.workspaceId !== workspaceId)
+  if (data.taskTemplates.length === before) throw new Error('找不到任务模板。')
+  await store.save()
+  return { id, deleted: true }
+}
+
+function roleMemoryView<T extends { owner: string; workspacePath: string }>(row: T) {
+  const { owner: _owner, workspacePath: _path, ...view } = row
+  return view
+}
+
+async function readWorkspaceRoleMemories(owner: string, workspaceId: string) {
+  await conversationPersistence.hydrate()
+  const data = store.getCurrent()
+  if (!data.workspaces.some((item) => item.id === workspaceId)) throw new Error('工作区不存在。')
+  const conversations = data.conversations.filter((item) => item.workspaceId === workspaceId && visibleConversation(item))
+  const sources = conversations.flatMap((item) => confirmedRoleSources(item.id, item.title, item.messages))
+    .sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt)).slice(0, 30)
+  const legacySources = conversations.flatMap((item) => legacyRoleSources(item.id, item.title, item.messages))
+    .sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt)).slice(0, 30)
+  const rows = await roleMemories().list(owner, workspaceId)
+  return { memories: rows.map(roleMemoryView), sources, legacySources }
+}
+
+async function saveWorkspaceRoleMemory(owner: string, workspaceId: string, roleKey: string,
+  input: (RoleMemoryInput & { confirmLegacySource?: boolean }) | null) {
+  await conversationPersistence.hydrate()
+  const data = store.getCurrent()
+  const project = data.workspaces.find((item) => item.id === workspaceId)
+  if (!project) throw new Error('工作区不存在。')
+  if (typeof roleKey !== 'string' || !/^(?:user|project):[a-z][a-z0-9-]{0,39}$/.test(roleKey)) throw new Error('Agent 定义格式无效。')
+  if (input === null) {
+    await roleMemories().update(owner, workspaceId, roleKey)
+    return { roleKey, deleted: true }
+  }
+  const { effective } = await readDelegatedAgents(app.getPath('userData'), project.path)
+  if (!effective.some((agent) => agent.enabled && agent.scope + ':' + agent.id === roleKey)) throw new Error('Agent 未启用或不允许此调用。')
+  const conversation = data.conversations.find((item) => item.id === input.sourceConversationId && item.workspaceId === workspaceId && visibleConversation(item))
+  let source = conversation && confirmedRoleSources(conversation.id, conversation.title, conversation.messages)
+    .find((item) => item.messageId === input.sourceMessageId)
+  const legacy = conversation && legacyRoleSources(conversation.id, conversation.title, conversation.messages)
+    .find((item) => item.messageId === input.sourceMessageId)
+  if (!source && legacy && input.confirmLegacySource === true) source = { ...legacy, verification: 'user-confirmed-legacy' }
+  if (!source && legacy) throw new Error('该历史来源缺少退出码。请让用户确认具体来源后设置 confirmLegacySource。')
+  if (!source) throw new Error(ui('请选择有已确认验证结果的回复。'))
+  const fields = validateRoleMemoryInput(input)
+  await roleMemories().update(owner, workspaceId, roleKey, {
+    ...fields, source, workspacePath: project.path, updatedAt: new Date().toISOString(),
+  })
+  const saved = (await roleMemories().list(owner, workspaceId)).find((item) => item.roleKey === roleKey)
+  return saved ? roleMemoryView(saved) : null
+}
+
 async function handleCollaborationRequest(request: CollaborationRequest): Promise<unknown> {
   const session = collaborationSessions.get(request.originConversationId)
   if (!session || session.token !== request.sessionToken) {
@@ -2824,6 +2905,37 @@ async function handleCollaborationRequest(request: CollaborationRequest): Promis
     // Persistence is authoritative even if the renderer is closing.
     void broadcast().catch(console.error)
     return { taskId: task.id, name: task.name, enabled: task.enabled, permissionMode: task.permissionMode, schedule: task.schedule, nextRunAt: task.nextRunAt }
+  }
+  if (request.command === 'template' || request.command === 'role-memory') {
+    const observed = await requireRuntimeAuth()
+    if (collaborationSessions.get(origin.id) !== session || !visibleConversation(origin)) {
+      throw new Error('来源对话已结束或登录状态已变更，请回到当前会话重试。')
+    }
+    const owner = moiOwner(observed.session) ?? 'local'
+    const requireWrite = () => {
+      if (origin.delegatedWorkspace?.mode === 'read-only') throw new Error('只读协作任务不能修改工作区配置。')
+      const active = activeTurns.get(origin.id)
+      if (active?.process !== session.process) throw new Error('无法确认当前对话的执行权限，请重新发起配置任务。')
+      if (active.permissionMode === 'plan' || active.permissionMode === 'deny') throw new Error('当前权限模式不能修改工作区配置。')
+    }
+    if (request.command === 'template') {
+      const command = parseWorkspaceTemplateCommand(request.args)
+      if (command.action === 'list') return data.taskTemplates.filter((item) => item.workspaceId === origin.workspaceId && item.owner === owner)
+      requireWrite()
+      const result = command.action === 'delete'
+        ? await deleteWorkspaceTaskTemplate(owner, origin.workspaceId, command.id)
+        : await saveWorkspaceTaskTemplate(owner, origin.workspaceId, command.action === 'create' ? null : command.id, command.input)
+      void broadcast().catch(console.error)
+      return result
+    }
+    const command = parseRoleMemoryCommand(request.args)
+    if (command.action === 'list') return readWorkspaceRoleMemories(owner, origin.workspaceId)
+    requireWrite()
+    const result = command.action === 'delete'
+      ? await saveWorkspaceRoleMemory(owner, origin.workspaceId, command.roleKey, null)
+      : await saveWorkspaceRoleMemory(owner, origin.workspaceId, command.input.roleKey, command.input)
+    void broadcast().catch(console.error)
+    return result
   }
   if (request.command === 'list') {
     return data.conversations.filter((conversation) => conversation.workspaceId === origin.workspaceId && visibleConversation(conversation))
@@ -4705,30 +4817,11 @@ function desktopCommands(): DesktopCommands {
     },
     actOnSubagent,
     saveTaskTemplate: async (workspaceId, id, input) => {
-      const data = await store.load()
-      if (!data.workspaces.some((item) => item.id === workspaceId)) throw new Error('工作区已不存在。')
-      const owner = moiOwner(auth.session)
-      const saved = id === null ? undefined : data.taskTemplates.find((item) =>
-        item.id === id && item.owner === owner && item.workspaceId === workspaceId)
-      if (id !== null && !saved) throw new Error('找不到任务模板。')
-      const name = typeof input?.name === 'string' ? input.name.trim() : ''
-      const steps = typeof input?.steps === 'string' ? input.steps.trim() : ''
-      const roles = typeof input?.roles === 'string' ? input.roles.trim() : ''
-      const deliverables = typeof input?.deliverables === 'string' ? input.deliverables.trim() : ''
-      if (!name || name.length > 80 || !steps || steps.length > 4000 || roles.length > 1000 || deliverables.length > 1000
-        || (input?.access !== 'read-only' && input?.access !== 'workspace')) throw new Error('任务模板内容无效。')
-      const entry = { id: saved?.id ?? crypto.randomUUID(), owner, workspaceId, name, steps, roles, deliverables, access: input.access }
-      if (saved) Object.assign(saved, entry)
-      else data.taskTemplates.push(entry)
-      await store.save()
+      await saveWorkspaceTaskTemplate(moiOwner(auth.session), workspaceId, id, input)
       await broadcast()
     },
     deleteTaskTemplate: async (workspaceId, id) => {
-      const data = await store.load()
-      const owner = moiOwner(auth.session)
-      data.taskTemplates = data.taskTemplates.filter((item) =>
-        item.id !== id || item.owner !== owner || item.workspaceId !== workspaceId)
-      await store.save()
+      await deleteWorkspaceTaskTemplate(moiOwner(auth.session), workspaceId, id)
       await broadcast()
     },
     setMessageBookmark: async (conversationId, messageId, saved) => {
@@ -4844,39 +4937,14 @@ function desktopCommands(): DesktopCommands {
     },
     readRoleMemories: async (revision, workspaceId) => {
       const owner = composerDraftOwner(revision)
-      await conversationPersistence.hydrate()
-      const data = store.getCurrent()
-      if (!data.workspaces.some((item) => item.id === workspaceId)) throw new Error('工作区不存在。')
-      const rows = await roleMemories().list(owner, workspaceId)
+      const result = await readWorkspaceRoleMemories(owner, workspaceId)
       composerDraftOwner(revision)
-      const sources = data.conversations.filter((item) => item.workspaceId === workspaceId && visibleConversation(item))
-        .flatMap((item) => confirmedRoleSources(item.id, item.title, item.messages))
-        .sort((a, b) => b.verifiedAt.localeCompare(a.verifiedAt)).slice(0, 30)
-      const memories = rows.map(({ owner: _owner, workspacePath: _path, ...item }) => item)
-      return { memories, sources }
+      return result
     },
     saveRoleMemory: async (revision, workspaceId, roleKey, input) => {
       const owner = composerDraftOwner(revision)
-      await conversationPersistence.hydrate()
-      const data = store.getCurrent()
-      const project = data.workspaces.find((item) => item.id === workspaceId)
-      if (!project) throw new Error('工作区不存在。')
-      if (typeof roleKey !== 'string' || !/^(?:user|project):[a-z][a-z0-9-]{0,39}$/.test(roleKey)) throw new Error('Agent 定义格式无效。')
-      if (input === null) {
-        composerDraftOwner(revision)
-        return roleMemories().update(owner, workspaceId, roleKey)
-      }
-      const { effective } = await readDelegatedAgents(app.getPath('userData'), project.path)
-      if (!effective.some((agent) => agent.enabled && agent.scope + ':' + agent.id === roleKey)) throw new Error('Agent 未启用或不允许此调用。')
-      const conversation = data.conversations.find((item) => item.id === input.sourceConversationId && item.workspaceId === workspaceId && visibleConversation(item))
-      const source = conversation && confirmedRoleSources(conversation.id, conversation.title, conversation.messages)
-        .find((item) => item.messageId === input.sourceMessageId)
-      if (!source) throw new Error(ui("请选择有已确认验证结果的回复。"))
-      const fields = validateRoleMemoryInput(input)
+      await saveWorkspaceRoleMemory(owner, workspaceId, roleKey, input)
       composerDraftOwner(revision)
-      await roleMemories().update(owner, workspaceId, roleKey, {
-        ...fields, source, workspacePath: project.path, updatedAt: new Date().toISOString(),
-      })
     },
     saveDelegatedAgents: async (workspaceId, scope, input) => {
       const workspace = (await store.load()).workspaces.find((item) => item.id === workspaceId)

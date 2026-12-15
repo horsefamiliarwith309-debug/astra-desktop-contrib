@@ -318,6 +318,7 @@ export type RoleMemorySource = {
   title: string
   verifiedAt: string
   commands: string[]
+  verification?: 'legacy-requires-confirmation' | 'user-confirmed-legacy'
 }
 
 export type RoleMemoryInput = {
@@ -1255,7 +1256,7 @@ export type DesktopApi = {
   attachConversationReferences(conversationId: string, ids: string[]): Promise<Conversation>
   dispatchConversationInstruction(originConversationId: string, targetConversationId: string | null, instruction: string, requestId?: string, scope?: DelegatedTaskWorkspace['mode'], agentId?: string): Promise<CollaborationTask>
   readDelegatedAgents(workspaceId: string): Promise<DelegatedAgentCatalog>
-  readRoleMemories(revision: number, workspaceId: string): Promise<{ memories: Omit<RoleMemory, 'owner' | 'workspacePath'>[]; sources: RoleMemorySource[] }>
+  readRoleMemories(revision: number, workspaceId: string): Promise<{ memories: Omit<RoleMemory, 'owner' | 'workspacePath'>[]; sources: RoleMemorySource[]; legacySources: RoleMemorySource[] }>
   saveRoleMemory(revision: number, workspaceId: string, roleKey: string, input: RoleMemoryInput | null): Promise<void>
   saveDelegatedAgents(workspaceId: string, scope: DelegatedAgentScope, input: string): Promise<void>
   cancelCollaborationTask(taskId: string): Promise<CollaborationTask>
