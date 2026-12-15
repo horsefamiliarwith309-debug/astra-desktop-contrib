@@ -226,6 +226,8 @@ try {
   await openEditor()
   await selectRole()
   await see('document.querySelector(\'textarea[aria-label="执行步骤"]\')?.value === "pnpm lint"')
+  await see('document.querySelector(".ant-modal")?.textContent.includes("历史来源，已确认")')
+  await see('!document.querySelector(".ant-modal")?.textContent.includes("历史来源，待确认")')
   await see('document.querySelector(\'[aria-label="确认历史来源"]\').checked')
   await see(primarySave + ' && !' + primarySave + '.disabled')
   await replaceText('textarea[aria-label="交付格式"]', '历史来源再次编辑成功')

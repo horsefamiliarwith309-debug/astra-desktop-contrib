@@ -22,7 +22,7 @@ export function RoleMemoryEditor({ workspaceId, revision, roles, onClose, onOpen
   const memory = catalog?.memories.find((item) => item.roleKey === roleKey)
   const sources = catalog ? [...catalog.sources, ...catalog.legacySources] : []
   const keyOf = (source: RoleMemory['source']) => JSON.stringify([source.conversationId, source.messageId])
-  const sourceOptions = [...new Map([...(memory ? [memory.source] : []), ...sources].map((item) => [keyOf(item), item])).values()]
+  const sourceOptions = [...new Map([...sources, ...(memory ? [memory.source] : [])].map((item) => [keyOf(item), item])).values()]
   const selectedSource = sourceOptions.find((item) => keyOf(item) === sourceKey)
   const legacySelected = selectedSource?.verification === 'legacy-requires-confirmation' || selectedSource?.verification === 'user-confirmed-legacy'
   const sourceLabel = (source: RoleMemory['source']) => source.title
