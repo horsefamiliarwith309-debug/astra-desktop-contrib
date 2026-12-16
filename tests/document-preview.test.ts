@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { isPathInside, readDocumentPreview } from '../src/main/document-preview'
+import { isPathInside, readDocumentPreview, supportsDocumentPreview } from '../src/main/document-preview'
 
 const roots: string[] = []
 
@@ -26,6 +26,44 @@ describe('document preview', () => {
       kind: 'markdown',
       content: '# 验收清单\n\n- 双机联机',
     })
+  })
+
+  it('keeps HTML source separate from rendered preview', async () => {
+    const root = await workspace()
+    await writeFile(path.join(root, 'report.html'), '<h1>Report</h1><script>alert(1)</script>')
+    await expect(readDocumentPreview(root, 'report.html')).resolves.toMatchObject({
+      kind: 'html',
+      mimeType: 'text/html',
+      content: '<h1>Report</h1><script>alert(1)</script>',
+    })
+  })
+
+  it('passes Office and image bytes to the local viewer without external conversion', async () => {
+    const root = await workspace()
+    const file = path.join(root, 'slides.pptx')
+    await writeFile(file, Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+    await expect(readDocumentPreview(root, file)).resolves.toMatchObject({
+      kind: 'viewer',
+      mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+      dataUrl: 'data:application/vnd.openxmlformats-officedocument.presentationml.presentation;base64,UEsDBA==',
+    })
+  })
+
+  it('routes delimited data to the spreadsheet viewer', async () => {
+    const root = await workspace()
+    await writeFile(path.join(root, 'data.csv'), 'name,value\nalpha,1\n')
+    await expect(readDocumentPreview(root, 'data.csv')).resolves.toMatchObject({
+      kind: 'viewer',
+      mimeType: 'text/csv',
+      dataUrl: `data:text/csv;base64,${Buffer.from('name,value\nalpha,1\n').toString('base64')}`,
+    })
+  })
+
+  it('supports the accepted legacy Office, data and LaTeX formats', () => {
+    for (const file of ['legacy.doc', 'legacy.ppt', 'legacy.xls', 'macro.xlsm', 'source.tex']) {
+      expect(supportsDocumentPreview(file, 100), file).toBe(true)
+    }
+    expect(supportsDocumentPreview('large.pptx', 20_000_001)).toBe(false)
   })
 
   it('rejects paths outside the workspace', async () => {

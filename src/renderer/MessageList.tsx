@@ -60,6 +60,7 @@ export const MessageList = memo(function MessageList({
   onLoadEarlier,
   onLoadLater,
   onOpenLink,
+  onOpenDocument,
   baseDirectory,
   onLinkAction,
   subagents,
@@ -87,6 +88,7 @@ export const MessageList = memo(function MessageList({
   onLoadEarlier: () => void
   onLoadLater: () => void
   onOpenLink: (href: string, baseDirectory?: string) => void
+  onOpenDocument: (path: string) => void
   baseDirectory: string
   onLinkAction: (action: LinkAction, context: LinkActionContext) => void
   subagents?: Conversation[]
@@ -150,6 +152,7 @@ export const MessageList = memo(function MessageList({
             message={item}
             recapCard={recapCard}
             onOpenLink={onOpenLink}
+            onOpenDocument={onOpenDocument}
             baseDirectory={baseDirectory}
             onLinkAction={onLinkAction}
             subagents={subagents}

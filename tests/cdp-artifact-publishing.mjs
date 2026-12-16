@@ -8,7 +8,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateSync } from 'node:zlib'
-import electron from 'electron'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+const electron = require('electron')
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url))
 const root = await mkdtemp(path.join(os.tmpdir(), 'astra-artifact-publishing-'))
@@ -108,10 +111,12 @@ listener.listen(0, '127.0.0.1')
 await once(listener, 'listening')
 const { port } = listener.address()
 await new Promise((resolve) => listener.close(resolve))
+const childEnvironment = { ...process.env }
+delete childEnvironment.ELECTRON_RUN_AS_NODE
 const child = spawn(electron, [runner, `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
   cwd: appRoot,
   env: {
-    ...process.env,
+    ...childEnvironment,
     ASTRA_DESKTOP_BIN: fakeCli,
     ASTRA_DESKTOP_TEST_APP_ROOT: appRoot,
     ASTRA_LOCAL_STATE_ROOT: stateRoot,
@@ -171,7 +176,10 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
     const logs = existsSync(artifactLog) ? await readFile(artifactLog, 'utf8') : ''
-    assert.fail(`Timed out waiting for ${description}\n${output}\n${logs}`)
+    const images = await evaluate(`[...document.querySelectorAll('.message-image-preview')].map((image) => ({ src: image.src, complete: image.complete, naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight }))`)
+    const failure = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false })
+    await writeFile(path.join(evidence, 'failure.png'), Buffer.from(failure.data, 'base64'))
+    assert.fail(`Timed out waiting for ${description}\n${output}\n${logs}\n${JSON.stringify(images)}`)
   }
   await send('Page.bringToFront')
   const attachments = (id) => evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => {
@@ -316,14 +324,9 @@ try {
   await writeFile(path.join(evidence, 'desktop-1440.png'), Buffer.from(desktopImage.data, 'base64'))
 
   await evaluate(`document.querySelector('.assistant-message .message-image-preview img').click()`)
-  await waitFor(`(() => {
-    const preview = document.querySelector('.ant-image-preview');
-    const image = preview && preview.querySelector('img');
-    return preview && image && image.complete && image.naturalWidth === 64;
-  })()`, 'native image preview')
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 53 })
-  await waitFor(`!document.querySelector('.ant-image-preview')`, 'preview close')
+  await waitFor(`Boolean(document.querySelector('.document-panel .document-file-viewer')) && !document.querySelector('.ant-image-preview')`, 'image side-panel preview')
+  await evaluate(`document.querySelector('button[aria-label="关闭文档预览"]').click()`)
+  await waitFor(`!document.querySelector('.document-panel')`, 'side-panel preview close')
 
   const composerImages = [
     { name: 'composer-a.png', dataUrl: `data:image/png;base64,${pixelsA.toString('base64')}` },

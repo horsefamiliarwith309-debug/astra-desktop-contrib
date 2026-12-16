@@ -256,6 +256,18 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .document-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-text); font: 12px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .document-status { flex: 1; display: grid; place-items: center; padding: 24px; color: var(--color-muted); font-size: 12px; }
 .document-caption { flex: 0 0 auto; padding: 7px 12px; border-top: 1px solid var(--color-border); color: var(--color-faint); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.document-file-viewer { flex: 1; min-height: 0; height: 100%; }
+.legacy-ppt-viewer { position: relative; overflow: auto; background: var(--color-canvas); }
+.legacy-ppt-mount { min-height: 100%; }
+.legacy-ppt-mount > .legacy-ppt-slides { box-sizing: border-box; min-width: 0; background: transparent !important; }
+.legacy-ppt-slides > div { overflow: hidden; box-shadow: 0 10px 34px color-mix(in srgb, var(--color-text) 14%, transparent); }
+.legacy-ppt-status, .legacy-ppt-error { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; }
+.legacy-ppt-status { color: var(--color-muted); font-size: 12px; pointer-events: none; }
+.legacy-ppt-error { background: var(--color-surface); }
+.document-html-toolbar { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--color-border); }
+.document-html-toolbar > span { margin-left: auto; color: var(--color-faint); font-size: 10px; }
+.document-html-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: var(--color-canvas); }
+.latex-compile-error { overflow: auto; max-height: 180px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .subagent-activity-rail { position: relative; z-index: 11; flex: 0 0 48px; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px 0 16px; border-left: 1px solid var(--color-border); background: var(--color-surface); }
 .subagent-rail-button { position: relative; width: 40px; height: 40px; flex: 0 0 40px; display: grid; place-items: center; padding: 4px; border: 1px solid transparent; border-radius: 50%; background: transparent; cursor: pointer; }
 .subagent-rail-button:hover { background: color-mix(in srgb, var(--subagent-soft) 55%, transparent); }
@@ -361,14 +373,16 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .message-attachments { max-width: 420px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .assistant-message .message-attachments { justify-content: flex-start; }
 .message-attachments img { width: 180px; max-width: 100%; height: auto; max-height: 180px; object-fit: contain; border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-canvas); }
-.message-attachments .message-image-preview { display: block; width: 180px; max-width: 100%; }
-.message-attachments .message-image-preview img { width: 100%; height: 180px; object-fit: contain; cursor: zoom-in; }
+.message-attachments .message-image-button.ant-btn { display: block; width: 180px; max-width: 100%; height: auto; padding: 0; border: 0; background: transparent; }
+.message-attachments img.message-image-preview { display: block; width: 100%; height: 180px; object-fit: contain; cursor: pointer; }
 .message-file { width: min(100%, 320px); display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-panel); background: var(--color-canvas); }
-.message-file > .anticon { flex: 0 0 auto; color: var(--color-accent); font-size: 20px; }
-.message-file > div { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
-.message-file strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 550; }
+.message-file .message-file-preview.ant-btn { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-start; gap: 10px; height: auto; padding: 0; text-align: left; color: var(--color-text) !important; }
+.message-file-preview > .anticon { flex: 0 0 auto; color: var(--color-accent); font-size: 20px; }
+.message-file-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.message-file strong, .message-file-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message-file strong { font-size: 11px; font-weight: 550; }
 .message-file small { color: var(--color-faint); font-size: 10px; }
-.message-file .ant-btn { flex: 0 0 auto; color: var(--color-muted) !important; }
+.message-file .ant-btn:not(.message-file-preview) { flex: 0 0 auto; color: var(--color-muted) !important; }
 .user-bubble { max-width: 100%; padding: 12px 16px; background: var(--color-sidebar); border-radius: 12px 12px 3px 12px; font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .user-message-actions { display: flex; justify-content: flex-end; opacity: 0; transition: opacity .15s ease; }
 .user-message:hover .user-message-actions, .user-message:focus-within .user-message-actions { opacity: 1; }

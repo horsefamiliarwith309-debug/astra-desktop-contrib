@@ -740,8 +740,13 @@ export type DocumentPreview = {
   name: string
   path: string
   content: string
-  kind: 'markdown' | 'text'
+  kind: 'markdown' | 'html' | 'latex' | 'text' | 'viewer'
   truncated: boolean
+  dataUrl?: string
+  pdfDataUrl?: string
+  pdfStale?: boolean
+  compileError?: string
+  mimeType?: string
 }
 
 export type DocumentOpenTarget = 'default' | 'preview' | 'choose'

@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import { fileViewerRenderers } from '@file-viewer/vite-plugin'
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
@@ -51,7 +52,7 @@ export default defineConfig({
   },
   renderer: {
     root: path.resolve(__dirname, 'src/renderer'),
-    plugins: [react()],
+    plugins: [react(), fileViewerRenderers({ copyAssets: true })],
     resolve: {
       alias: {
         '@shared': path.resolve(__dirname, 'src/shared'),
