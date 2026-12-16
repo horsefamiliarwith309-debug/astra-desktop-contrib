@@ -48,6 +48,7 @@ import { AutomationService } from './automation-service'
 import { verifyLocalUi } from './local-ui-verification'
 import { DesktopAutomationDriver } from './desktop-driver'
 import { readDocumentPreview, resolveDocumentFile, supportsDocumentPreview } from './document-preview'
+import type { DocumentPreviewOptions } from './document-preview'
 import { searchProjectFiles } from './project-file-search'
 import { copyWorkspaceDocument, documentOpenCommand, readWorkspaceDocumentContent } from './document-actions'
 import { readWorkspaceInstructions, saveWorkspaceInstructions } from './workspace-instructions'
@@ -342,6 +343,18 @@ function activeConversation(): Conversation | null {
 function activeDocumentWorkspace(): Workspace {
   const conversation = activeConversation()
   return conversation ? workspaceForConversation(conversation) : activeWorkspace()
+}
+
+function documentPreviewOptions(): DocumentPreviewOptions {
+  const architecture = `darwin-${process.arch}`
+  return {
+    latex: {
+      executable: app.isPackaged
+        ? path.join(process.resourcesPath, 'tectonic', architecture, 'tectonic')
+        : path.resolve('vendor', 'tectonic', '0.17.0', architecture, 'tectonic'),
+      cacheRoot: path.join(app.getPath('userData'), 'latex-preview'),
+    },
+  }
 }
 
 function selectedConversationTarget(): ConversationTarget {
@@ -4920,7 +4933,7 @@ function desktopCommands(): DesktopCommands {
       }
       const preview = await readDocumentPreview(attachmentRoot(), resolved).catch(() => null)
       checkArtifactSearchAccount(revision)
-      return preview ? { kind: 'text', content: preview.content } : { kind: 'external' }
+      return preview && preview.kind !== 'viewer' ? { kind: 'text', content: preview.content } : { kind: 'external' }
     },
     openConversationArtifact: async (revision, target) => {
       const { resolved } = await resolveConversationArtifact(revision, target)
@@ -5104,7 +5117,7 @@ function desktopCommands(): DesktopCommands {
       const resolved = await resolveDocumentFile(workspace.path, String(file))
       const info = await stat(resolved)
       if (supportsDocumentPreview(resolved, info.size)) {
-        const preview = await readDocumentPreview(workspace.path, resolved)
+        const preview = await readDocumentPreview(workspace.path, resolved, documentPreviewOptions())
         projectFileWorkspace(revision, target)
         return preview
       }
@@ -5116,7 +5129,9 @@ function desktopCommands(): DesktopCommands {
     readDocument: (filePath) => {
       const workspace = activeDocumentWorkspace()
       if (workspace.available === false) throw new Error('项目目录不存在。')
-      return readDocumentPreview(workspace.path, String(filePath))
+      const value = String(filePath)
+      const root = isAttachmentPath(value) ? attachmentRoot() : workspace.path
+      return readDocumentPreview(root, value, documentPreviewOptions())
     },
     openDocument: async (filePath, target = 'default') => {
       const workspace = activeDocumentWorkspace()

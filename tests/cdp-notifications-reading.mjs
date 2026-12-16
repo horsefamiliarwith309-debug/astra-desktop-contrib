@@ -7,7 +7,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { deflateSync } from 'node:zlib'
-import electron from 'electron'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+const electron = require('electron')
 import { openAppNavigation } from './cdp-navigation.mjs'
 
 function pngChunk(type, data) {
@@ -149,10 +152,12 @@ const address = portServer.address()
 assert(address && typeof address === 'object')
 const port = address.port
 await new Promise((resolve) => portServer.close(resolve))
+const childEnvironment = { ...process.env }
+delete childEnvironment.ELECTRON_RUN_AS_NODE
 const child = spawn(electron, ['.', `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
   cwd: root,
   env: {
-    ...process.env,
+    ...childEnvironment,
     PATH: [gitBin, process.env.PATH].join(path.delimiter),
     ASTRA_QA_GIT_LOG: gitLog,
     ASTRA_QA_TURN_LOG: turnLog,
@@ -313,17 +318,11 @@ try {
 
     await waitFor('document.querySelector(".message-image-preview img").naturalWidth > 0')
     await evaluate('document.querySelector(".message-image-preview img").click()')
-    await waitFor('Boolean(document.querySelector(".ant-image-preview-mask:not(.ant-image-preview-mask-hidden)"))')
-    await waitFor('document.querySelector(".ant-image-preview-img")?.naturalWidth > 0')
+    await waitFor('Boolean(document.querySelector(".document-panel .document-file-viewer")) && !document.querySelector(".ant-image-preview")')
     await new Promise((resolve) => setTimeout(resolve, 400))
-    await screenshot('notifications-reading-lightbox-1440')
-    await key('Escape', 'Escape', 27)
-    await waitFor(`(() => {
-      const mask = document.querySelector('.ant-image-preview-mask')
-      if (!mask) return true
-      const style = getComputedStyle(mask)
-      return mask.classList.contains('ant-image-preview-mask-hidden') || style.display === 'none' || style.opacity === '0'
-    })()`)
+    await screenshot('notifications-reading-image-panel-1440')
+    await evaluate('document.querySelector("button[aria-label=\\"关闭文档预览\\"]").click()')
+    await waitFor('!document.querySelector(".document-panel")')
   }
 
   await evaluate(`(() => {

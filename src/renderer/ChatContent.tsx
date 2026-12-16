@@ -1,6 +1,6 @@
 import { productText, ui } from '@shared/ui-language'
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { App as AntApp, Button, Image, Tag, Tooltip } from 'antd'
+import { App as AntApp, Button, Tag, Tooltip } from 'antd'
 import {
   BranchesOutlined,
   BulbOutlined,
@@ -454,10 +454,48 @@ function MessageActions({ text, message, handlers }: { text: string; message: Ch
   )
 }
 
+type MessageAttachment = NonNullable<ChatMessage['attachments']>[number]
+
+function AttachmentImage({ attachment, onOpenDocument }: { attachment: MessageAttachment; onOpenDocument: (path: string) => void }) {
+  return (
+    <Button type="text" className="message-image-button" aria-label={ui`预览附件 ${attachment.name}`} onClick={() => onOpenDocument(attachment.path)}>
+      <span className="message-image-preview"><img src={attachment.url} alt={attachment.name} loading="lazy" /></span>
+    </Button>
+  )
+}
+
+function AttachmentFileRow({
+  attachment,
+  description,
+  onOpenDocument,
+  externalOpen = false,
+}: {
+  attachment: MessageAttachment
+  description: string
+  onOpenDocument: (path: string) => void
+  externalOpen?: boolean
+}) {
+  const { message: antMessage } = AntApp.useApp()
+  const reportError = (error: unknown) => antMessage.error(error instanceof Error ? error.message : String(error))
+  return (
+    <div className="message-file">
+      <Button type="text" className="message-file-preview" aria-label={ui`预览附件 ${attachment.name}`} onClick={() => onOpenDocument(attachment.path)}>
+        <FileTextOutlined />
+        <span className="message-file-copy"><strong>{attachment.name}</strong><small>{formatFileSize(attachment.size)} · {description}</small></span>
+      </Button>
+      {externalOpen && <Tooltip title={ui("打开附件")}><Button type="text" size="small" icon={<FolderOpenOutlined />} aria-label={ui`打开附件 ${attachment.name}`} onClick={() => void window.astraDesktop.openAttachment(attachment.path).catch(reportError)} /></Tooltip>}
+      <Tooltip title={ui("下载附件")}>
+        <Button type="text" size="small" icon={<DownloadOutlined />} aria-label={ui`下载附件 ${attachment.name}`} onClick={() => void window.astraDesktop.saveDocumentAs(attachment.path).catch(reportError)} />
+      </Tooltip>
+    </div>
+  )
+}
+
 export const MessageView = memo(function MessageView({
   message,
   recapCard,
   onOpenLink,
+  onOpenDocument,
   baseDirectory,
   onLinkAction,
   subagents,
@@ -477,6 +515,7 @@ export const MessageView = memo(function MessageView({
   message: ChatMessage
   recapCard?: ReactNode
   onOpenLink: (href: string, baseDirectory?: string) => void
+  onOpenDocument: (path: string) => void
   baseDirectory?: string
   onLinkAction?: (action: LinkAction, context: LinkActionContext) => void
   subagents?: Conversation[]
@@ -493,7 +532,6 @@ export const MessageView = memo(function MessageView({
   onBranchMessage?: (message: ChatMessage) => void
   canRetry?: boolean
 }) {
-  const { message: antMessage } = AntApp.useApp()
   const handleOpenLink = useCallback((href: string) => onOpenLink(href, baseDirectory), [onOpenLink, baseDirectory])
   if (message.role === 'system') {
     return (
@@ -517,13 +555,9 @@ export const MessageView = memo(function MessageView({
           {message.attachments && message.attachments.length > 0 && (
             <div className="message-attachments" aria-label={ui("消息附件")}>
               {message.attachments.map((attachment) => attachment.url && (attachment.kind === 'image' || !attachment.kind) ? (
-                <Image key={attachment.id} rootClassName="message-image-preview" src={attachment.url} alt={attachment.name} preview={{ destroyOnClose: true }} />
+                <AttachmentImage key={attachment.id} attachment={attachment} onOpenDocument={onOpenDocument} />
               ) : (
-                <div className="message-file" key={attachment.id}>
-                  <FileTextOutlined />
-                  <div><strong>{attachment.name}</strong><small>{formatFileSize(attachment.size)} · {attachment.extractedText ? ui("已提取内容") : ui("原文件")}</small></div>
-                  <Tooltip title={ui("打开附件")}><Button type="text" size="small" icon={<FolderOpenOutlined />} aria-label={ui`打开附件 ${attachment.name}`} onClick={() => void window.astraDesktop.openAttachment(attachment.path).catch((error: unknown) => antMessage.error(error instanceof Error ? error.message : String(error)))} /></Tooltip>
-                </div>
+                <AttachmentFileRow key={attachment.id} attachment={attachment} description={attachment.extractedText ? ui("已提取内容") : ui("原文件")} onOpenDocument={onOpenDocument} externalOpen />
               ))}
             </div>
           )}
@@ -576,21 +610,9 @@ export const MessageView = memo(function MessageView({
             {message.attachments.map((attachment) => (
               <div key={attachment.id}>
                 {attachment.url && (attachment.kind === 'image' || !attachment.kind) ? (
-                  <Image rootClassName="message-image-preview" src={attachment.url} alt={attachment.name} preview={{ destroyOnClose: true }} />
+                  <AttachmentImage attachment={attachment} onOpenDocument={onOpenDocument} />
                 ) : null}
-                <div className="message-file">
-                  <FileTextOutlined />
-                  <div><strong>{attachment.name}</strong><small>{formatFileSize(attachment.size)} · {ui("消息附件")}</small></div>
-                  <Tooltip title={ui("下载附件")}>
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<DownloadOutlined />}
-                      aria-label={ui`下载附件 ${attachment.name}`}
-                      onClick={() => void window.astraDesktop.saveDocumentAs(attachment.path).catch((error: unknown) => antMessage.error(error instanceof Error ? error.message : String(error)))}
-                    />
-                  </Tooltip>
-                </div>
+                <AttachmentFileRow attachment={attachment} description={ui("消息附件")} onOpenDocument={onOpenDocument} />
               </div>
             ))}
           </div>

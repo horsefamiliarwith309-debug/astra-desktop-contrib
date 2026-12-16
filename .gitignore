@@ -5,6 +5,7 @@ test-evidence/
 coverage/
 .cache/
 .vite/
+vendor/tectonic/
 *.tsbuildinfo
 *.log
 .DS_Store

@@ -3164,6 +3164,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 onLoadEarlier={loadEarlierMessages}
                 onLoadLater={loadLaterMessages}
                 onOpenLink={openLink}
+                onOpenDocument={openLink}
                 baseDirectory={activeWorkspace?.path || ''}
                 onLinkAction={handleLinkAction}
                 subagents={snapshot.subagents}

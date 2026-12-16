@@ -7,7 +7,8 @@
   "main": "./out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
-    "predev": "node scripts/build-desktop-input.mjs && node scripts/build-speech-helper.mjs",
+    "predev": "node scripts/prepare-tectonic.mjs && node scripts/build-desktop-input.mjs && node scripts/build-speech-helper.mjs",
+    "prebuild": "node scripts/prepare-tectonic.mjs",
     "build": "electron-vite build && node scripts/build-desktop-input.mjs && node scripts/build-speech-helper.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
@@ -20,6 +21,10 @@
   },
   "dependencies": {
     "@ant-design/icons": "6.3.4",
+    "@file-viewer/ppt": "1.0.2",
+    "@file-viewer/preset-lite": "3.4.1",
+    "@file-viewer/preset-office": "3.4.1",
+    "@file-viewer/react": "3.4.1",
     "@iarna/toml": "2.2.5",
     "antd": "6.7.2",
     "electron-updater": "6.8.11",
@@ -30,6 +35,7 @@
   },
   "devDependencies": {
     "@ant-design/cli": "6.7.2",
+    "@file-viewer/vite-plugin": "3.4.1",
     "@types/iarna__toml": "2.0.4",
     "@types/node": "24.10.0",
     "@types/react": "19.2.13",
@@ -39,6 +45,7 @@
     "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
     "js-yaml": "4.3.2",
+    "jszip": "3.10.2",
     "typescript": "5.9.3",
     "vite": "8.3.8",
     "vitest": "4.0.18"
@@ -57,6 +64,10 @@
       {
         "from": "app-update.yml",
         "to": "app-update.yml"
+      },
+      {
+        "from": "vendor/tectonic/0.17.0",
+        "to": "tectonic"
       }
     ],
     "publish": {
