@@ -136,7 +136,7 @@ describe('task checkpoints', () => {
     ])
     target.runtimeId = 'runtime'
     const unique = checkpoint({ id: 'unique', messageId: 'original-unique', runtimeId: 'runtime', unavailableReason })
-    const ambiguous = checkpoint({ id: 'ambiguous', messageId: 'original-ambiguous', runtimeId: 'runtime', unavailableReason })
+    const ambiguous = checkpoint({ id: 'ambiguous', messageId: 'original-ambiguous', runtimeId: 'runtime', unavailableReason, messageCount: 1 })
     const uniqueSnapshot = await saveTaskCheckpointMessage(unique.id, message('original-unique', 'assistant', 'Unique result'))
     const ambiguousSnapshot = await saveTaskCheckpointMessage(ambiguous.id, message('original-ambiguous', 'assistant', 'Duplicate result'))
     target.checkpoints = [
@@ -149,10 +149,32 @@ describe('task checkpoints', () => {
     expect(target.messages[1].id).toBe('recovered-duplicate-a')
     expect(target.messages[2].id).toBe('recovered-duplicate-b')
     expect(target.checkpoints[0].unavailableReason).toBeUndefined()
-    expect(target.checkpoints[1].unavailableReason).toBe(unavailableReason)
+    expect(target.checkpoints[1].unavailableReason).toContain('多条内容相同')
   })
 
-  it('keeps unrecoverable checkpoints and recovered messages unchanged', async () => {
+  it('uses checkpoint positions to repair empty and duplicate recovered messages', async () => {
+    const unavailableReason = '此检查点无法与恢复后的消息确认对应关系。请从备份恢复原会话，或在已恢复的消息上重新保存检查点。'
+    const target = conversation([
+      message('recovered-empty', 'assistant', ''),
+      message('recovered-duplicate-a', 'assistant', 'Duplicate result'),
+      message('recovered-duplicate-b', 'assistant', 'Duplicate result'),
+    ])
+    target.runtimeId = 'runtime'
+    const empty = checkpoint({ id: 'empty', messageId: 'original-empty', runtimeId: 'runtime', unavailableReason, messageCount: 1 })
+    const duplicate = checkpoint({ id: 'duplicate', messageId: 'original-duplicate', runtimeId: 'runtime', unavailableReason, messageCount: 3 })
+    const emptySnapshot = await saveTaskCheckpointMessage(empty.id, message('original-empty', 'assistant', ''))
+    const duplicateSnapshot = await saveTaskCheckpointMessage(duplicate.id, message('original-duplicate', 'assistant', 'Duplicate result'))
+    target.checkpoints = [
+      { ...empty, messageSnapshotPath: emptySnapshot },
+      { ...duplicate, messageSnapshotPath: duplicateSnapshot },
+    ]
+
+    await expect(repairTaskCheckpointAnchors(target, 'runtime')).resolves.toEqual({ repairedCount: 2, remainingCount: 0 })
+    expect(target.messages.map((item) => item.id)).toEqual(['original-empty', 'recovered-duplicate-a', 'original-duplicate'])
+    expect(target.checkpoints.every((item) => !item.unavailableReason)).toBe(true)
+  })
+
+  it('explains unrecoverable checkpoints without changing recovered messages', async () => {
     const unavailableReason = '此检查点无法与恢复后的消息确认对应关系。请从备份恢复原会话，或在已恢复的消息上重新保存检查点。'
     const target = conversation([message('recovered', 'assistant', 'Recovered result')])
     target.runtimeId = 'runtime'
@@ -160,10 +182,12 @@ describe('task checkpoints', () => {
     const messageSnapshotPath = await saveTaskCheckpointMessage(otherRuntime.id, message('original', 'assistant', 'Recovered result'))
     const withoutSnapshot = checkpoint({ id: 'without-snapshot', messageId: 'absent', runtimeId: 'runtime', unavailableReason })
     target.checkpoints = [{ ...otherRuntime, messageSnapshotPath }, withoutSnapshot]
-    const before = structuredClone(target)
+    const beforeMessages = structuredClone(target.messages)
 
     await expect(repairTaskCheckpointAnchors(target, 'runtime')).resolves.toEqual({ repairedCount: 0, remainingCount: 2 })
-    expect(target).toEqual(before)
+    expect(target.messages).toEqual(beforeMessages)
+    expect(target.checkpoints[0].unavailableReason).toContain('另一个会话运行时')
+    expect(target.checkpoints[1].unavailableReason).toContain('消息快照缺失或无法读取')
   })
 
   it('asks the model to continue without repeating completed tools', () => {

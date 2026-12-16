@@ -57,6 +57,15 @@ export async function readTaskCheckpointMessage(checkpoint: TaskCheckpoint): Pro
 }
 
 const missingCheckpointAnchor = '此检查点无法与恢复后的消息确认对应关系。请从备份恢复原会话，或在已恢复的消息上重新保存检查点。'
+const ambiguousCheckpointAnchor = '恢复后的消息中有多条内容相同的记录，无法唯一确认检查点对应的消息。请从备份恢复原会话，或在已恢复的消息上重新保存检查点。'
+const missingCheckpointSnapshot = '检查点的消息快照缺失或无法读取，无法自动确认对应消息。请从备份恢复原会话，或重新保存检查点。'
+const differentCheckpointRuntime = '检查点属于另一个会话运行时，不能自动关联到当前会话。请从原会话备份恢复，或重新保存检查点。'
+const checkpointAnchorReasons = new Set([
+  missingCheckpointAnchor,
+  ambiguousCheckpointAnchor,
+  missingCheckpointSnapshot,
+  differentCheckpointRuntime,
+])
 
 export async function restoreCheckpointMessageIds(conversation: Conversation, runtimeId: string): Promise<void> {
   const checkpoints = (conversation.checkpoints || []).filter((checkpoint) => checkpoint.conversationId === conversation.id)
@@ -64,14 +73,27 @@ export async function restoreCheckpointMessageIds(conversation: Conversation, ru
   const anchors = new Set(checkpoints.map((checkpoint) => checkpoint.messageId))
   const candidates = new Map<string, Set<ChatMessage>>()
   for (const checkpoint of checkpoints) {
-    if (existingIds.has(checkpoint.messageId)
-      || (checkpoint.runtimeId && checkpoint.runtimeId !== runtimeId)) continue
+    if (existingIds.has(checkpoint.messageId)) continue
+    if (checkpoint.runtimeId && checkpoint.runtimeId !== runtimeId) {
+      checkpoint.unavailableReason = differentCheckpointRuntime
+      continue
+    }
     const frozen = await readTaskCheckpointMessage(checkpoint).catch(() => null)
-    if (!frozen?.text || frozen.id !== checkpoint.messageId) continue
+    if (!frozen || frozen.id !== checkpoint.messageId) {
+      checkpoint.unavailableReason = missingCheckpointSnapshot
+      continue
+    }
     const matches = conversation.messages.filter((message) => message.role === frozen.role && message.text === frozen.text)
-    if (matches.length !== 1 || anchors.has(matches[0].id)) continue
+    const expectedTarget = conversation.messages[checkpoint.messageCount - 1]
+    const positionedMatches = matches.length > 1 && expectedTarget && matches.includes(expectedTarget) && !anchors.has(expectedTarget.id)
+      ? [expectedTarget]
+      : matches
+    if (positionedMatches.length !== 1 || anchors.has(positionedMatches[0].id)) {
+      checkpoint.unavailableReason = matches.length > 1 ? ambiguousCheckpointAnchor : missingCheckpointAnchor
+      continue
+    }
     const choices = candidates.get(frozen.id) || new Set<ChatMessage>()
-    choices.add(matches[0])
+    choices.add(positionedMatches[0])
     candidates.set(frozen.id, choices)
   }
   // Keep the original ID only when the evidence identifies one recovered message for one original ID.
@@ -93,7 +115,7 @@ export function markMissingCheckpointAnchors(conversation: Conversation): void {
   const ids = new Set(conversation.messages.map((message) => message.id))
   for (const checkpoint of conversation.checkpoints || []) {
     if (!ids.has(checkpoint.messageId)) checkpoint.unavailableReason ||= missingCheckpointAnchor
-    else if (checkpoint.unavailableReason === missingCheckpointAnchor) delete checkpoint.unavailableReason
+    else if (checkpoint.unavailableReason && checkpointAnchorReasons.has(checkpoint.unavailableReason)) delete checkpoint.unavailableReason
   }
 }
 

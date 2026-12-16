@@ -178,16 +178,11 @@ describe('conversation persistence', () => {
       expect(recovered.messages.map((message) => message.text)).toEqual(['First question', 'First answer', 'Original question', finalAnswer])
       const recoveredCheckpoint = recovered.checkpoints![0]
       expect(recoveredCheckpoint.id).toBe(checkpoint.id)
-      if (initialState === 'ambiguous checkpoint') {
-        expect(recoveredCheckpoint.unavailableReason).toContain('无法与恢复后的消息确认对应关系')
-        await expect(checkpointHistory(recovered, recoveredCheckpoint)).rejects.toThrow(recoveredCheckpoint.unavailableReason!)
-      } else {
-        expect(recoveredCheckpoint.unavailableReason).toBeUndefined()
-        const restoredHistory = await checkpointHistory(recovered, recoveredCheckpoint)
-        expect(restoredHistory.map((message) => message.text)).toEqual(recovered.messages.map((message) => message.text))
-        expect(restoredHistory.at(-1)?.id).toBe('old-answer')
-        expect(recovered.messages.at(-1)?.checkpointIds).toEqual([checkpoint.id])
-      }
+      expect(recoveredCheckpoint.unavailableReason).toBeUndefined()
+      const restoredHistory = await checkpointHistory(recovered, recoveredCheckpoint)
+      expect(restoredHistory.map((message) => message.text)).toEqual(recovered.messages.map((message) => message.text))
+      expect(restoredHistory.at(-1)?.id).toBe('old-answer')
+      expect(recovered.messages.at(-1)?.checkpointIds).toEqual([checkpoint.id])
       if (initialState === 'previous partial replacement') {
         expect(recovered.messages.slice(0, 2).map((message) => message.id)).toEqual(['original-runtime-1-user', 'original-runtime-2-assistant'])
       }

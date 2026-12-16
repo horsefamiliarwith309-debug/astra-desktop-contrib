@@ -1024,6 +1024,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [messageEditValue, setMessageEditValue] = useState('')
   const [messageActionBusy, setMessageActionBusy] = useState(false)
   const [checkpointBusy, setCheckpointBusy] = useState(false)
+  const [dismissedCheckpointWarnings, setDismissedCheckpointWarnings] = useState<string[]>([])
   const [quickOpen, setQuickOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [paletteQuery, setPaletteQuery] = useState('')
@@ -1194,9 +1195,18 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     })
     return () => window.cancelAnimationFrame(frame)
   }, [composerFocusRequest, conversation?.id, conversationReadOnly, navigationClosingForFocus, navigationOpen, paletteOpen, pendingConversationId, settingsOpen, snapshot?.authRevision, view, workspaceCreatorOpen])
-  const missingCheckpoint = conversation?.checkpoints?.find((checkpoint) => (
+  const missingCheckpoints = conversation?.checkpoints?.filter((checkpoint) => (
     checkpoint.unavailableReason && !conversation.messages.some((item) => item.id === checkpoint.messageId)
-  ))
+  )) || []
+  const missingCheckpointReasons = [...new Set(missingCheckpoints.map((checkpoint) => checkpoint.unavailableReason!))]
+  const checkpointWarningKey = conversation && missingCheckpoints.length
+    ? `${conversation.id}:${missingCheckpoints.map((checkpoint) => checkpoint.id).sort().join(',')}`
+    : null
+  const checkpointWarningVisible = Boolean(checkpointWarningKey && !dismissedCheckpointWarnings.includes(checkpointWarningKey))
+  const dismissCheckpointWarning = () => {
+    if (!checkpointWarningKey) return
+    setDismissedCheckpointWarnings((current) => current.includes(checkpointWarningKey) ? current : [...current, checkpointWarningKey])
+  }
   const queuedMessages = conversation?.messages.filter((message) => message.role === 'user' && message.status === 'queued') || []
   const running = snapshot?.runningConversationIds.includes(conversation?.id || '') || false
   const canGuideRunningTurn = snapshot?.liveGuidanceConversationIds?.includes(conversation?.id || '') || false
@@ -3113,13 +3123,14 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
           <Alert className="readonly-alert" type="warning" showIcon title={ui("会话记录无法读取")}
             description={productText(conversation.snapshotReadError)} action={<Button onClick={() => void refresh()}>{ui("重试读取")}</Button>} />
         )}
-        {missingCheckpoint && !conversation?.snapshotReadError && (
+        {checkpointWarningVisible && !conversation?.snapshotReadError && (
           <Alert
             className="readonly-alert"
             type="warning"
             showIcon
+            closable={{ 'aria-label': ui("关闭"), onClose: dismissCheckpointWarning }}
             title={ui("部分检查点暂不可用")}
-            description={productText(missingCheckpoint.unavailableReason)}
+            description={<div>{missingCheckpointReasons.map((reason) => <div key={reason}>{productText(reason)}</div>)}</div>}
             action={<Button loading={checkpointBusy} disabled={running} onClick={repairCheckpoints}>{ui("自动修复")}</Button>}
           />
         )}

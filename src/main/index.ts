@@ -4122,7 +4122,8 @@ async function performTaskCheckpointRepair(conversationId: string) {
   try {
     const repaired = structuredClone(conversation)
     const result = await repairTaskCheckpointAnchors(repaired, repaired.runtimeId || repaired.id)
-    if (!result.repairedCount) return result
+    const reasonsChanged = JSON.stringify(conversation.checkpoints) !== JSON.stringify(repaired.checkpoints)
+    if (!result.repairedCount && !reasonsChanged) return result
     if (revision !== authRevision || !visibleConversation(conversation)
       || !store.getCurrent().conversations.includes(conversation)) throw new Error('当前对话不存在。')
     if (conversation.messages.length !== originalMessages.length
