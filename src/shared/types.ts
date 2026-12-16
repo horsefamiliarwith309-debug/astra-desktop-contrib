@@ -1262,7 +1262,7 @@ export type DesktopApi = {
   dispatchConversationInstruction(originConversationId: string, targetConversationId: string | null, instruction: string, requestId?: string, scope?: DelegatedTaskWorkspace['mode'], agentId?: string): Promise<CollaborationTask>
   readDelegatedAgents(workspaceId: string): Promise<DelegatedAgentCatalog>
   readRoleMemories(revision: number, workspaceId: string): Promise<{ memories: Omit<RoleMemory, 'owner' | 'workspacePath'>[]; sources: RoleMemorySource[]; legacySources: RoleMemorySource[] }>
-  saveRoleMemory(revision: number, workspaceId: string, roleKey: string, input: RoleMemoryInput | null): Promise<void>
+  saveRoleMemory(revision: number, workspaceId: string, roleKey: string, input: (RoleMemoryInput & { confirmLegacySource?: boolean }) | null): Promise<void>
   saveDelegatedAgents(workspaceId: string, scope: DelegatedAgentScope, input: string): Promise<void>
   cancelCollaborationTask(taskId: string): Promise<CollaborationTask>
   retryCollaborationTask(taskId: string): Promise<CollaborationTask>
