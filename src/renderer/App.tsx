@@ -120,6 +120,7 @@ import { WorkCenter } from './WorkCenter'
 import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
 import { VoicePermissionModal } from './VoicePermissionModal'
+import { ImageAnnotationModal } from './ImageAnnotationModal'
 import { interjectionFeedbackLabel, type ComposerInterjectionFeedback } from './interjection-feedback'
 import { voiceTranscriptInsertion } from './voice-input'
 import { createAntTheme } from './theme'
@@ -1037,6 +1038,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [browserOpen, setBrowserOpen] = useState(false)
   const [documentPreview, setDocumentPreview] = useState<DocumentPreview | null>(null)
   const [documentConversationId, setDocumentConversationId] = useState<string | null>(null)
+  const [imageAnnotationTarget, setImageAnnotationTarget] = useState<{ key: string; index: number; file: FileAttachmentInput } | null>(null)
   const [documentLoading, setDocumentLoading] = useState(false)
   const [documentError, setDocumentError] = useState('')
   const [view, setView] = useState<'chat' | 'imports' | 'capabilities' | 'collaboration' | 'usage' | 'memory' | 'work' | 'scheduled'>('chat')
@@ -1309,6 +1311,16 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const setPendingFiles = useCallback((value: FileAttachmentInput[] | ((current: FileAttachmentInput[]) => FileAttachmentInput[])) => {
     updateDraft((current) => ({ ...current, files: typeof value === 'function' ? value(current.files) : value }))
   }, [updateDraft])
+  const saveImageAnnotation = useCallback((annotated: FileAttachmentInput) => {
+    const target = imageAnnotationTarget
+    if (!target) return
+    updateDraft((current) => {
+      if (current.files[target.index] !== target.file) return current
+      const files = [...current.files]
+      files[target.index] = annotated
+      return { ...current, files }
+    }, target.key)
+  }, [imageAnnotationTarget, updateDraft])
   const defaultModelSelection = snapshot ? conversationModel(null, snapshot.settings, snapshot.models) : undefined
   const modelSelection = snapshot ? conversationModel(conversation, snapshot.settings, snapshot.models) : undefined
   const runningModel = running ? [...(conversation?.messages || [])].reverse().find((item) => item.role === 'assistant' && item.status === 'streaming')?.model : undefined
@@ -3325,11 +3337,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                   return (
                     <figure key={`${file.name}-${index}`} className={kind === 'image' ? 'is-image' : 'is-file'} title={file.name}>
                       {kind === 'image' ? (
-                        <Image rootClassName="attachment-image-preview" src={file.dataUrl} alt={file.name} preview={{ destroyOnClose: true }} />
+                        <Button type="text" className="attachment-image-button" aria-label={ui`预览附件 ${file.name}`} onClick={() => setImageAnnotationTarget({ key: composerKey, index, file })}>
+                          <Image rootClassName="attachment-image-preview" src={file.dataUrl} alt={file.name} preview={false} />
+                        </Button>
                       ) : (
                         <div className="file-preview-copy"><FileTextOutlined /><span>{file.name}</span><small>{formatFileSize(file.size)}</small></div>
                       )}
-                      <Button type="text" size="small" danger icon={<CloseOutlined />} aria-label={ui`移除文件 ${file.name}`} onClick={() => setPendingFiles((current) => current.filter((_item, itemIndex) => itemIndex !== index))} />
+                      <Button className="attachment-remove" type="text" size="small" danger icon={<CloseOutlined />} aria-label={ui`移除文件 ${file.name}`} onClick={() => setPendingFiles((current) => current.filter((_item, itemIndex) => itemIndex !== index))} />
                     </figure>
                   )
                 })}
@@ -4363,6 +4377,15 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             }).finally(() => setApprovalBusy(false))
           }} />
         </Modal>
+      )}
+
+      {imageAnnotationTarget && (
+        <ImageAnnotationModal
+          key={`${imageAnnotationTarget.key}:${imageAnnotationTarget.index}`}
+          file={imageAnnotationTarget.file}
+          onCancel={() => setImageAnnotationTarget(null)}
+          onConfirm={saveImageAnnotation}
+        />
       )}
 
       <WycccObservatory open={secrets.observatoryOpen} discovered={secrets.discovered} onClose={secrets.closeObservatory} onAuthorEcho={secrets.showAuthorEcho} />

@@ -2218,5 +2218,12 @@
   "服务端仍在运行原任务。请稍后再次检查。": "El servidor sigue ejecutando la tarea original. Vuelve a comprobarlo más tarde.",
   "服务端已确认原任务完成。可以取回已有结果。": "El servidor confirmó que la tarea original terminó. Puedes recuperar el resultado.",
   "服务端已确认原任务停止。可以从当前工作目录检查已完成的改动，再继续剩余工作。": "El servidor confirmó que la tarea original se detuvo. Comprueba los cambios en el directorio actual antes de continuar.",
-  "暂时无法核验原任务或工作目录。请检查连接及工作区后再试。": "No se pudo verificar la tarea o el directorio original. Comprueba la conexión y el espacio de trabajo y vuelve a intentarlo."
+  "暂时无法核验原任务或工作目录。请检查连接及工作区后再试。": "No se pudo verificar la tarea o el directorio original. Comprueba la conexión y el espacio de trabajo y vuelve a intentarlo.",
+  "标注图片": "Anotar imagen",
+  "确认标注": "Aplicar anotaciones",
+  "撤销": "Deshacer",
+  "正在加载图片": "Cargando imagen",
+  "无法加载图片，请重试。": "No se pudo cargar la imagen. Inténtalo de nuevo.",
+  "生成标注图片失败，请重试。": "No se pudo crear la imagen anotada. Inténtalo de nuevo.",
+  "拖拽以矩形框选": "Arrastra para dibujar un rectángulo"
 }

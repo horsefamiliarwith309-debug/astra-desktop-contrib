@@ -2218,5 +2218,12 @@
   "服务端仍在运行原任务。请稍后再次检查。": "The server is still running the original task. Check again later.",
   "服务端已确认原任务完成。可以取回已有结果。": "The server confirmed the original task completed. You can retrieve the result.",
   "服务端已确认原任务停止。可以从当前工作目录检查已完成的改动，再继续剩余工作。": "The server confirmed the original task stopped. Check the changes in the current directory before continuing.",
-  "暂时无法核验原任务或工作目录。请检查连接及工作区后再试。": "The original task or directory could not be verified. Check the connection and workspace, then try again."
+  "暂时无法核验原任务或工作目录。请检查连接及工作区后再试。": "The original task or directory could not be verified. Check the connection and workspace, then try again.",
+  "标注图片": "Annotate image",
+  "确认标注": "Apply annotations",
+  "撤销": "Undo",
+  "正在加载图片": "Loading image",
+  "无法加载图片，请重试。": "Unable to load the image. Please try again.",
+  "生成标注图片失败，请重试。": "Failed to create the annotated image. Please try again.",
+  "拖拽以矩形框选": "Drag to draw a rectangle"
 }
