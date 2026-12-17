@@ -61,9 +61,9 @@ import zhTW from 'antd/locale/zh_TW'
 import enUS from 'antd/locale/en_US'
 import esES from 'antd/locale/es_ES'
 import { getUiLanguage, productText, setUiLanguage, uiLanguageOptions, type UiLanguage } from '@shared/ui-language'
-import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS } from '@shared/constants'
+import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS, MAX_PREVIEW_REFERENCES } from '@shared/constants'
 import { classifyFile, FILE_ACCEPT, formatFileSize, maxBytesForFile } from '@shared/files'
-import type { AuthInfo, AutomationState, ChatMessage, ComposerDraft, ComposerDraftPatch, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, InterjectionReceipt, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, SendShortcut, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
+import type { AuthInfo, AutomationState, ChatMessage, ComposerDraft, ComposerDraftPatch, ComposerPreviewReference, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, InterjectionReceipt, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, SendShortcut, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
 import { conversationTargetKey, VISIBLE_PERMISSION_MODES } from '@shared/types'
 import { conversationModel, DEFAULT_ASTRA_MODEL, defaultSubagentModel } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance, resolveThemeMode, type AppearancePreferences, type ResolvedThemeMode } from '@shared/appearance'
@@ -121,6 +121,8 @@ import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
 import { VoicePermissionModal } from './VoicePermissionModal'
 import { ImageAnnotationModal } from './ImageAnnotationModal'
+import { PreviewReferenceTags } from './PreviewReferenceTags'
+import { mergePreviewReferences, previewReferenceFiles, previewReferencePrompt } from './preview-references'
 import { interjectionFeedbackLabel, type ComposerInterjectionFeedback } from './interjection-feedback'
 import { voiceTranscriptInsertion } from './voice-input'
 import { createAntTheme } from './theme'
@@ -945,7 +947,7 @@ type ComposerFocusRequest = {
   fromPalette: boolean
 }
 
-const EMPTY_COMPOSER: ComposerDraft = { text: '', files: [], references: [] }
+const EMPTY_COMPOSER: ComposerDraft = { text: '', files: [], references: [], previewReferences: [] }
 const MENTION_LIST_ID = 'composer-conversation-mentions'
 const NEXT_MESSAGE_SUGGESTION_ID = 'composer-next-message-suggestion'
 
@@ -1037,6 +1039,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   // The browser owns a native child view, so its visibility is coordinated with the React panel.
   const [browserOpen, setBrowserOpen] = useState(false)
   const [documentPreview, setDocumentPreview] = useState<DocumentPreview | null>(null)
+  const [documentRevealReference, setDocumentRevealReference] = useState<ComposerPreviewReference | null>(null)
   const [documentConversationId, setDocumentConversationId] = useState<string | null>(null)
   const [imageAnnotationTarget, setImageAnnotationTarget] = useState<{ key: string; index: number; file: FileAttachmentInput } | null>(null)
   const [documentLoading, setDocumentLoading] = useState(false)
@@ -1235,7 +1238,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const composerKey = conversationTargetKey(conversationTarget)
   const [voicePreview, setVoicePreview] = useState({ key: '', text: '' })
   const updateVoicePreview = useCallback((text: string) => setVoicePreview({ key: composerKey, text }), [composerKey])
-  const { text: draft, files: pendingFiles, references: draftReferences } = drafts[composerKey] || EMPTY_COMPOSER
+  const { text: draft, files: pendingFiles, references: draftReferences, previewReferences: draftPreviewReferences } = drafts[composerKey] || EMPTY_COMPOSER
   const sending = sendingScopes.has(composerKey)
   const interjectionFeedback = interjectionFeedbacks[composerKey]
   const receiptMessageId = interjectionFeedback?.receipt && 'messageId' in interjectionFeedback.receipt
@@ -1258,7 +1261,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const waitingForFirstResponse = (Boolean(submittingFirstId) || (sending && !firstMessage)
     || Boolean(running && lastUserIndex >= 0))
     && !conversation?.messages.slice(lastUserIndex + 1).some((item) => item.role === 'assistant')
-  const hasComposerInput = Boolean(draft.trim() || pendingFiles.length || draftReferences.length)
+  const hasComposerInput = Boolean(draft.trim() || pendingFiles.length || draftReferences.length || draftPreviewReferences.length)
   const draftsReady = draftRevision !== undefined && draftRevision === snapshot?.authRevision
   composerDirty.current = sendingScopes.size > 0 || Boolean(queuedEditValue || messageEditValue)
   const persistDraft = useCallback((revision: number, key: string, patch: ComposerDraftPatch, full: ComposerDraft) => {
@@ -1281,7 +1284,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     const previous = draftValues.current[key] || EMPTY_COMPOSER
     const next = update(previous)
     const all = { ...draftValues.current }
-    if (next.text || next.files.length || next.references.length) all[key] = next
+    if (next.text || next.files.length || next.references.length || next.previewReferences.length) all[key] = next
     else delete all[key]
     draftValues.current = all
     setDrafts(all)
@@ -1290,6 +1293,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       if (previous.text !== next.text) patch.text = next.text
       if (previous.files !== next.files) patch.files = next.files
       if (previous.references !== next.references) patch.references = next.references
+      if (previous.previewReferences !== next.previewReferences) patch.previewReferences = next.previewReferences
       if (Object.keys(patch).length > 0) void persistDraft(draftRevision, key, patch, next)
     }
   }, [composerKey, draftRevision, draftsReady, persistDraft])
@@ -1307,6 +1311,22 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }))
     return true
   }, [conversationReadOnly, draftRevision, draftsReady, pendingConversationId, setDraft])
+  const addPreviewReference = useCallback((reference: ComposerPreviewReference) => {
+    if (!draftsReady || draftRevision !== accountRevisionRef.current || pendingConversationId || conversationReadOnly || updateHandoff.current) return false
+    const current = draftValues.current[composerKey] || EMPTY_COMPOSER
+    if (current.previewReferences.length >= MAX_PREVIEW_REFERENCES) {
+      message.error(ui("每条消息最多引用 8 个附件选区。"))
+      return false
+    }
+    if (reference.kind === 'image' && current.files.length + previewReferenceFiles(current.previewReferences).length >= MAX_FILE_ATTACHMENTS) {
+      message.error(ui("图片选区也会占用附件数量，每条消息最多添加 4 个文件。"))
+      return false
+    }
+    updateDraft((latest) => ({ ...latest, previewReferences: mergePreviewReferences(latest.previewReferences, [reference]) }))
+    composerDirty.current = true
+    requestAnimationFrame(() => inputRef.current?.focus({ cursor: 'end' }))
+    return true
+  }, [composerKey, conversationReadOnly, draftRevision, draftsReady, message, pendingConversationId, updateDraft])
   const draftQuoteSources = useMemo(() => replyQuoteSources(draft), [draft])
   const setPendingFiles = useCallback((value: FileAttachmentInput[] | ((current: FileAttachmentInput[]) => FileAttachmentInput[])) => {
     updateDraft((current) => ({ ...current, files: typeof value === 'function' ? value(current.files) : value }))
@@ -1452,7 +1472,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const suggestionsEnabled = snapshot?.settings.nextMessageSuggestions !== false
   const suggestionAuthReady = snapshot?.auth.state === 'signed_in' || snapshot?.auth.state === 'not_configured'
   const suggestionBlocked = !suggestionsEnabled || !draftsReady || !displayedConversationId || !suggestionAuthReady
-    || Boolean(pendingConversationId || conversationReadOnly || draft || pendingFiles.length || draftReferences.length
+    || Boolean(pendingConversationId || conversationReadOnly || draft || pendingFiles.length || draftReferences.length || draftPreviewReferences.length
       || draftWarnings[composerKey]?.length || attachmentReads.current || mentionComposing || mention || slashOptions.length
       || voiceInputActive || (voicePreview.key === composerKey && voicePreview.text) || voicePermissionOpen
       || referenceOpen || taskTemplateTarget === composerKey || browsingHistory || checkpointBusy || pendingQueue.length)
@@ -1801,6 +1821,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const closeDocument = useCallback(() => {
     documentRequestRef.current += 1
     setDocumentPreview(null)
+    setDocumentRevealReference(null)
     setDocumentConversationId(null)
     setDocumentLoading(false)
     setDocumentError('')
@@ -1829,7 +1850,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
   }, [closeDocument])
 
-  const openLink = useCallback((href: string, baseDirectory = '') => {
+  const openLink = useCallback((href: string, baseDirectory = '', revealReference?: ComposerPreviewReference) => {
     if (isExternalLink(href)) {
       void execute(() => window.astraDesktop.openExternal(href))
       return
@@ -1842,6 +1863,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     const requestId = ++documentRequestRef.current
     setBrowserOpen(false)
     setDocumentPreview(null)
+    setDocumentRevealReference(revealReference || null)
     setDocumentConversationId(conversationId)
     setDocumentError('')
     setDocumentLoading(true)
@@ -1851,10 +1873,22 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setDocumentLoading(false)
     }).catch((cause: unknown) => {
       if (documentRequestRef.current !== requestId) return
+      setDocumentRevealReference(null)
       setDocumentError(cause instanceof Error ? cause.message : String(cause))
       setDocumentLoading(false)
     })
   }, [conversationId, execute, message])
+
+  const completeDocumentReveal = useCallback((restored: boolean) => {
+    // Keep successful reveals stable so a rerender cannot collapse the restored selection.
+    if (restored) return
+    setDocumentRevealReference(null)
+    message.warning(ui("已打开来源附件，但未找到原选区。"))
+  }, [message])
+
+  const openDocumentLink = useCallback((href: string) => {
+    openLink(href, displayedDocumentPreview?.path.replace(/[^/]+$/, '') || activeWorkspace?.path || '')
+  }, [activeWorkspace?.path, displayedDocumentPreview?.path, openLink])
 
   const handleLinkAction = useCallback((action: LinkAction, { href, filePath, fileName }: LinkActionContext) => {
     if (action === 'open-external') {
@@ -2547,7 +2581,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   async function addFiles(files: File[]) {
     if (files.length === 0 || updateHandoff.current) return
     dismissNextMessageSuggestion()
-    const available = MAX_FILE_ATTACHMENTS - pendingFiles.length
+    const available = MAX_FILE_ATTACHMENTS - pendingFiles.length - previewReferenceFiles(draftPreviewReferences).length
     if (available <= 0) {
       message.warning(ui("每条消息最多添加 4 个文件。"))
       return
@@ -2561,7 +2595,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     const accepted = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
     if (accepted.length) {
       composerDirty.current = true
-      updateDraft((current) => ({ ...current, files: [...current.files, ...accepted].slice(0, MAX_FILE_ATTACHMENTS) }))
+      updateDraft((current) => ({ ...current, files: [...current.files, ...accepted].slice(0, Math.max(0, MAX_FILE_ATTACHMENTS - previewReferenceFiles(current.previewReferences).length)) }))
     }
     const rejected = results.find((result) => result.status === 'rejected')
     if (rejected?.status === 'rejected') {
@@ -2606,7 +2640,8 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
 
   async function submit(mode: SendMessageMode = 'steer') {
     if (updateHandoff.current || pendingConversationId || !draftsReady || recallingRef.current.has(composerKey)) return
-    const text = draft.trim()
+    const draftText = draft.trim()
+    const text = [draftText, previewReferencePrompt(draftPreviewReferences)].filter(Boolean).join('\n\n')
     if (conversationReadOnly || !hasComposerInput || submittingRef.current.has(composerKey) || checkpointBusy) return
     if (draftWarnings[composerKey]?.length) {
       message.error(ui("请先移除无法恢复的附件。"))
@@ -2616,13 +2651,19 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       message.error(ui("请先移除不可用的对话引用。"))
       return
     }
-    const files = pendingFiles
+    const files = [...pendingFiles, ...previewReferenceFiles(draftPreviewReferences)]
+    if (files.length > MAX_FILE_ATTACHMENTS) {
+      message.error(ui("图片选区也会占用附件数量，每条消息最多添加 4 个文件。"))
+      return
+    }
+    const previewReferences = draftPreviewReferences
     const revision = accountRevisionRef.current
     const restoreDraft = () => {
       if (revision !== accountRevisionRef.current) return
       updateDraft((current) => ({
-        text: [draft, current.text].filter(Boolean).join('\n'),
-        files: [...files, ...current.files].slice(0, MAX_FILE_ATTACHMENTS),
+        text: [draftText, current.text].filter(Boolean).join('\n'),
+        files: [...pendingFiles, ...current.files].slice(0, MAX_FILE_ATTACHMENTS),
+        previewReferences: mergePreviewReferences(previewReferences, current.previewReferences),
         references: [...new Map([...draftReferences, ...current.references].map((reference) => [reference.conversationId, reference])).values()]
           .slice(0, MAX_CONVERSATION_REFERENCES),
       }), composerKey, false)
@@ -2655,6 +2696,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 files: [...restored.files, ...destination.files].slice(0, MAX_FILE_ATTACHMENTS),
                 references: [...new Map([...restored.references, ...destination.references].map((item) => [item.conversationId, item])).values()]
                   .slice(0, MAX_CONVERSATION_REFERENCES),
+                previewReferences: mergePreviewReferences(restored.previewReferences, destination.previewReferences),
               }
               updateDraft(() => retained, targetKey, false)
               updateDraft(() => EMPTY_COMPOSER, composerKey, false)
@@ -3358,6 +3400,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 ))}
               </div>
             )}
+            <PreviewReferenceTags
+              references={draftPreviewReferences}
+              onReveal={(reference) => openLink(reference.path, '', reference)}
+              onRemove={(id) => updateDraft((current) => ({ ...current, previewReferences: current.previewReferences.filter((reference) => reference.id !== id) }))}
+            />
             {draftReferences.length > 0 && (
               <div className="composer-reference-tags" aria-label={ui("待发送的对话引用")}>
                 {draftReferences.map((reference) => (
@@ -3572,7 +3619,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                 </Tooltip>}
                 <Tooltip title={running ? ui("任务进行中，停止后可保存检查点") : ui("保存当前对话与文件状态")}><Button type="text" size="small" icon={<SaveOutlined />} aria-label={ui("保存检查点")} loading={checkpointBusy} disabled={running || !conversation?.messages.length} onClick={saveManualCheckpoint} /></Tooltip>
                 <Tooltip title={ui("引用旧对话摘要")}><Button type="text" size="small" icon={<HistoryOutlined />} aria-label={ui("引用旧对话")} disabled={running} onClick={() => setReferenceOpen(true)} /></Tooltip>
-                <Tooltip title={ui("添加文件（图片也可直接粘贴）")}><Button type="text" size="small" icon={<UploadOutlined />} aria-label={ui("添加文件")} disabled={pendingFiles.length >= MAX_FILE_ATTACHMENTS} onClick={() => fileInputRef.current?.click()} /></Tooltip>
+                <Tooltip title={ui("添加文件（图片也可直接粘贴）")}><Button type="text" size="small" icon={<UploadOutlined />} aria-label={ui("添加文件")} disabled={pendingFiles.length + previewReferenceFiles(draftPreviewReferences).length >= MAX_FILE_ATTACHMENTS} onClick={() => fileInputRef.current?.click()} /></Tooltip>
                 <VoiceInput
                   key={composerKey}
                   onPartialText={updateVoicePreview}
@@ -3652,7 +3699,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
                   </Dropdown>
                 )}
                 <Tooltip title={running
-                  ? canGuideRunningTurn && !pendingFiles.length && !draftReferences.length
+                  ? canGuideRunningTurn && !pendingFiles.length && !draftReferences.length && !draftPreviewReferences.length
                     ? ui("文字补充和提问会进入当前任务")
                     : ui("补充消息将排队，明确指令可停止或改向")
                   : ui("发送消息")}>
@@ -3701,8 +3748,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             loading={documentLoading}
             error={documentError}
             onClose={closeDocument}
-            onOpenLink={(href) => openLink(href, displayedDocumentPreview?.path.replace(/[^/]+$/, '') || activeWorkspace?.path || '')}
+            onOpenLink={openDocumentLink}
             onLinkAction={handleLinkAction}
+            onQuote={conversationReadOnly || !draftsReady || pendingConversationId ? undefined : addPreviewReference}
+            revealReference={documentRevealReference}
+            onRevealComplete={completeDocumentReveal}
           />
         )}
         {view === 'chat' && (
