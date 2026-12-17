@@ -88,7 +88,7 @@ import { DesktopNotificationCenter } from './notification-center'
 import { buildTaskInbox } from './task-inbox'
 import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from './change-set'
 import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, repairTaskCheckpointAnchors, saveTaskCheckpointMessage } from './task-checkpoints'
-import { launchAstraWorkContinue, launchAstraWorkStart, showAstraWork } from './work'
+import { launchAstraWorkContinue, launchAstraWorkStart, markWorkInterrupted, sanitizeWorkDiagnostic, showAstraWork, type WorkProcessOutcome } from './work'
 import { bindConversationThread, markQuietTurns, respondToApproval, resolveTurnExecutionContext, scheduledTaskExecution, TurnNotifications, type TurnExecutionContext } from './turn-execution'
 import { ScheduledTaskService } from './scheduled-task-service'
 import { findScheduledConversation } from './scheduled-conversation'
@@ -217,7 +217,11 @@ const activeTurns = new Map<string, ActiveTurn>()
 const reconnectingTurns = new Map<string, number>()
 const recoveryOperations = new Set<ActiveTurn>()
 const workOperations = new Set<string>()
-const workProcesses = new Map<string, ChildProcessWithoutNullStreams>()
+interface TrackedWorkProcess {
+  process: ChildProcessWithoutNullStreams
+  attemptId?: string
+}
+const workProcesses = new Map<string, TrackedWorkProcess>()
 const startingTurnBaselines = new Map<string, WorkspaceTreeSnapshot>()
 const interruptedTurns = new Set<string>()
 const startingTurns = new Set<string>()
@@ -2580,7 +2584,7 @@ async function pauseTasksForQuit(): Promise<void> {
       settlements: turnSettlements,
       interruptTurn: interruptTurnForQuit,
     })
-    for (const current of workProcesses.values()) current.kill()
+    for (const current of workProcesses.values()) current.process.kill()
     workProcesses.clear()
   } catch (error) {
     pausingForQuit = false
@@ -4323,23 +4327,52 @@ async function toggleNotificationDoNotDisturb(): Promise<void> {
   await broadcast()
 }
 
-async function settleWorkProcess(record: WorkRecord, code: number | null, signal: NodeJS.Signals | null, stderr = ''): Promise<WorkRecord | null> {
-  workProcesses.delete(record.id)
+async function saveWorkObservationFailure(existing: WorkRecord, cause: unknown): Promise<WorkRecord | null> {
+  const data = await store.load()
+  const current = data.works.find((item) => item.id === existing.id)
+  if (!current || current.localAttemptId !== existing.localAttemptId) return current || null
+  const work: WorkRecord = {
+    ...current,
+    status: 'unknown',
+    recoveryRequired: true,
+    error: `无法确认原 Work 状态：${sanitizeWorkDiagnostic(errorText(cause))}\n请先同步状态，不要直接重试。`,
+    updatedAt: new Date().toISOString(),
+  }
+  data.works = data.works.map((item) => item.id === work.id ? work : item)
+  await store.save()
+  await broadcast()
+  return work
+}
+
+async function settleWorkProcess(record: WorkRecord, outcome: WorkProcessOutcome): Promise<WorkRecord | null> {
+  const tracked = workProcesses.get(record.id)
+  if (tracked && tracked.attemptId !== record.localAttemptId) {
+    return store.getCurrent().works.find((item) => item.id === record.id) || null
+  }
+  if (tracked) workProcesses.delete(record.id)
   const data = await store.load()
   const existing = data.works.find((item) => item.id === record.id)
   if (!existing) return null
-  if (existing.activity !== 'working') return existing
-  const diagnostic = stderr.trim()
+  if (existing.localAttemptId !== record.localAttemptId || existing.activity !== 'working') return existing
+  const diagnostic = sanitizeWorkDiagnostic(outcome.stderr)
   const work: WorkRecord = {
     ...existing,
+    status: outcome.code === 0 ? existing.status : 'unknown',
     activity: 'idle',
-    processNote: code === 0 ? undefined : `本地 Astra Work 进程已退出（${code ?? signal ?? 'unknown'}）。${diagnostic ? `\n${diagnostic}` : ''}`,
+    recoveryRequired: true,
+    processNote: outcome.code === 0 ? undefined : `本地 Astra Work 进程已退出（${outcome.code ?? outcome.signal ?? 'unknown'}）。${diagnostic ? `\n${diagnostic}` : ''}`,
+    error: undefined,
+    updatedAt: new Date().toISOString(),
   }
   data.works = data.works.map((item) => item.id === record.id ? work : item)
   await store.save()
   await broadcast()
-  if (code === 0 && record.moiOwner === moiOwner(auth.session)) return await observeWork(work, authRevision)
-  return work
+  if (record.moiOwner !== moiOwner(auth.session)) return work
+  try {
+    return await observeWork(work, authRevision)
+  } catch (cause) {
+    return await saveWorkObservationFailure(work, cause)
+  }
 }
 
 async function observeWork(existing: WorkRecord, revision: number): Promise<WorkRecord> {
@@ -4360,10 +4393,7 @@ async function observeWork(existing: WorkRecord, revision: number): Promise<Work
 
 function trackWorkProcess(work: WorkRecord, process: ChildProcessWithoutNullStreams): void {
   if (process.exitCode !== null || process.signalCode !== null) return
-  workProcesses.set(work.id, process)
-  process.once('exit', () => {
-    if (workProcesses.get(work.id) === process) workProcesses.delete(work.id)
-  })
+  workProcesses.set(work.id, { process, attemptId: work.localAttemptId })
 }
 
 async function startWork(input: WorkStartInput, revision = authRevision): Promise<WorkRecord> {
@@ -4372,21 +4402,21 @@ async function startWork(input: WorkStartInput, revision = authRevision): Promis
     ? data.workspaces.find((item) => item.id === input.workspaceId)
     : activeWorkspace()
   if (!workspace) throw new Error('工作区不存在。')
+  const workspaceEntry = await stat(workspace.path).catch(() => undefined)
+  if (!workspaceEntry?.isDirectory()) throw new Error(`工作区目录不可访问：${workspace.path}`)
   const operationKey = `start:${workspace.id}`
   if (workOperations.has(operationKey)) throw new Error('这个工作区正在创建 Work。')
   workOperations.add(operationKey)
   try {
     const { session } = await requireRuntimeAuth(revision)
     const launched = await launchAstraWorkStart(executable, workspace.path, input, workspace.id, session, {
-      onExit: (record, code, signal, stderr) => { void settleWorkProcess(record, code, signal, stderr).catch((error) => console.error('Work settlement failed:', error)) },
+      onClose: (record, outcome) => { void settleWorkProcess(record, outcome).catch((error) => console.error('Work settlement failed:', error)) },
     })
     launched.record.moiOwner = moiOwner(session)
     trackWorkProcess(launched.record, launched.process)
     data.works = [launched.record, ...data.works.filter((item) => item.id !== launched.record.id)]
     await store.save()
-    if (launched.process.exitCode !== null || launched.process.signalCode !== null) {
-      await settleWorkProcess(launched.record, launched.process.exitCode, launched.process.signalCode)
-    }
+    if (launched.outcome) await settleWorkProcess(launched.record, launched.outcome)
     await broadcast()
     await requireRuntimeAuth(revision)
     return data.works.find((work) => work.id === launched.record.id) ?? launched.record
@@ -4404,7 +4434,8 @@ async function refreshWork(id: string): Promise<WorkRecord> {
   if (workOperations.has(operationKey)) throw new Error('这个 Work 正在更新。')
   workOperations.add(operationKey)
   try {
-    return await observeWork(existing, revision)
+    const observed = existing.activity === 'working' && !workProcesses.has(id) ? markWorkInterrupted(existing) : existing
+    return await observeWork(observed, revision)
   } finally {
     workOperations.delete(operationKey)
   }
@@ -4416,22 +4447,23 @@ async function continueWork(input: WorkContinueInput, revision = authRevision): 
   if (!existing) throw new Error('没有找到这个 Work。')
   const workspace = data.workspaces.find((item) => item.id === existing.workspaceId)
   if (!workspace) throw new Error('工作区不存在。')
-  if (workProcesses.has(input.id)) throw new Error('这个 Work 正在运行，请等待当前轮次结束。')
+  if (existing.recoveryRequired || existing.status === 'unknown') throw new Error('原 Work 的结果尚未确认，请先同步状态，再决定是否继续。')
+  if (existing.activity === 'working' || existing.status === 'preparing' || existing.status === 'running' || workProcesses.has(input.id)) {
+    throw new Error('这个 Work 正在运行，请等待当前轮次结束并完成状态同步。')
+  }
   const operationKey = `work:${input.id}`
   if (workOperations.has(operationKey)) throw new Error('这个 Work 正在更新。')
   workOperations.add(operationKey)
   try {
     const { session } = await requireRuntimeAuth(revision)
     const launched = await launchAstraWorkContinue(executable, workspace.path, existing, input.message, session, {
-      onExit: (record, code, signal, stderr) => { void settleWorkProcess(record, code, signal, stderr).catch((error) => console.error('Work settlement failed:', error)) },
+      onClose: (record, outcome) => { void settleWorkProcess(record, outcome).catch((error) => console.error('Work settlement failed:', error)) },
     })
     launched.record.moiOwner = moiOwner(session)
     trackWorkProcess(launched.record, launched.process)
     data.works = data.works.map((item) => item.id === input.id ? launched.record : item)
     await store.save()
-    if (launched.process.exitCode !== null || launched.process.signalCode !== null) {
-      await settleWorkProcess(launched.record, launched.process.exitCode, launched.process.signalCode)
-    }
+    if (launched.outcome) await settleWorkProcess(launched.record, launched.outcome)
     await broadcast()
     await requireRuntimeAuth(revision)
     return data.works.find((work) => work.id === launched.record.id) ?? launched.record
@@ -5385,7 +5417,7 @@ async function setupAutomation(): Promise<void> {
 async function setupFeatureServices(): Promise<void> {
   const data = await store.load()
   if (data.works.some((work) => work.activity === 'working')) {
-    data.works = data.works.map((work) => work.activity === 'working' ? { ...work, activity: 'idle' } : work)
+    data.works = data.works.map(markWorkInterrupted)
     await store.save()
   }
   voiceInputService?.dispose()
@@ -5591,7 +5623,7 @@ if (!singleInstanceLock) {
     memoryStore = null
     for (const conversationId of subagentPollers.keys()) stopSubagentPolling(conversationId)
     for (const current of liveProcesses) void stopProcessInstance(current)
-    for (const current of workProcesses.values()) current.kill()
+    for (const current of workProcesses.values()) current.process.kill()
     workProcesses.clear()
     void automationBridge?.stop()
     void scheduledTaskService?.stop()

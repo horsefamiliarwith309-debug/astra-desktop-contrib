@@ -518,7 +518,7 @@ export type TaskCheckpointRepairResult = {
   remainingCount: number
 }
 
-export type WorkStatus = 'running' | 'waiting' | 'paused' | 'ready_for_review' | 'completed' | 'failed' | 'blocked' | 'unknown'
+export type WorkStatus = 'preparing' | 'running' | 'waiting' | 'paused' | 'ready_for_review' | 'completed' | 'failed' | 'blocked' | 'unknown'
 export type WorkActivity = 'working' | 'waiting' | 'paused' | 'idle' | 'unknown'
 export type WorkTaskStatus = 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'blocked' | 'cancelled' | 'unknown'
 
@@ -546,6 +546,8 @@ export interface WorkRecord {
   doneWhen: string[]
   status: WorkStatus
   activity?: WorkActivity
+  localAttemptId?: string
+  recoveryRequired?: boolean
   processNote?: string
   deliveryStatus?: string
   summary?: string

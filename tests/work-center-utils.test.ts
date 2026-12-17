@@ -15,7 +15,14 @@ describe('Work center state', () => {
     expect(canContinueWork(work('working', 'blocked'))).toBe(false)
   })
 
-  it('allows continuing after the process settles', () => {
+  it('requires canonical reconciliation after an interrupted or uncertain attempt', () => {
+    const interrupted = { ...work('idle', 'unknown'), recoveryRequired: true }
+    expect(canContinueWork(interrupted)).toBe(false)
+    expect(canContinueWork({ ...interrupted, status: 'ready_for_review' })).toBe(false)
+    expect(canContinueWork(work('idle', 'unknown'))).toBe(false)
+  })
+
+  it('allows continuing after the process settles and synchronization succeeds', () => {
     expect(canContinueWork(work('idle', 'blocked'))).toBe(true)
     expect(canContinueWork(work('idle', 'ready_for_review'))).toBe(true)
   })

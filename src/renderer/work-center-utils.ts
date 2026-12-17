@@ -2,6 +2,7 @@ import { ui } from '@shared/ui-language'
 import type { WorkRecord, WorkStatus, WorkTaskStatus } from '@shared/types'
 
 export const workStatusLabels: Record<WorkStatus, string> = {
+  get preparing() { return ui("准备中") },
   get running() { return ui("运行中") },
   get waiting() { return ui("等待输入") },
   get paused() { return ui("已暂停") },
@@ -9,10 +10,11 @@ export const workStatusLabels: Record<WorkStatus, string> = {
   get completed() { return ui("已完成") },
   get failed() { return ui("失败") },
   get blocked() { return ui("阻塞") },
-  get unknown() { return ui("未知") },
+  get unknown() { return ui("待确认") },
 }
 
 export const workStatusColors: Record<WorkStatus, string> = {
+  preparing: 'processing',
   running: 'processing',
   waiting: 'warning',
   paused: 'warning',
@@ -58,5 +60,5 @@ export function filterWorks(works: WorkRecord[], workspaceId: string): WorkRecor
 }
 
 export function canContinueWork(work: WorkRecord): boolean {
-  return work.activity !== 'working' && work.status !== 'running'
+  return work.activity !== 'working' && work.status !== 'running' && work.status !== 'preparing' && work.status !== 'unknown' && work.recoveryRequired !== true
 }

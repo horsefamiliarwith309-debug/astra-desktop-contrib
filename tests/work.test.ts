@@ -4,25 +4,34 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { launchAstraWorkContinue, launchAstraWorkStart, normalizeWorkRecord, parseWorkStartLine, showAstraWork } from '../src/main/work'
+import { launchAstraWorkContinue, launchAstraWorkStart, markWorkInterrupted, normalizeWorkRecord, parseWorkStartLine, sanitizeWorkDiagnostic, showAstraWork } from '../src/main/work'
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-astra.mjs', import.meta.url))
 
 describe('Astra Work adapter', () => {
   let root = ''
   let statePath = ''
-  let previousState = ''
+  let previousEnv: Record<string, string | undefined> = {}
+  const envKeys = [
+    'ASTRA_FAKE_WORK_STATE',
+    'ASTRA_FAKE_WORK_BEHAVIOR',
+    'ASTRA_FAKE_WORK_SHOW_PAYLOAD',
+    'ASTRA_DESKTOP_WORK_LAUNCH_TIMEOUT_MS',
+  ]
 
   beforeEach(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'astra-work-test-'))
     statePath = path.join(root, 'work-state.json')
-    previousState = process.env.ASTRA_FAKE_WORK_STATE || ''
+    previousEnv = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]))
     process.env.ASTRA_FAKE_WORK_STATE = statePath
   })
 
   afterEach(async () => {
-    if (previousState) process.env.ASTRA_FAKE_WORK_STATE = previousState
-    else delete process.env.ASTRA_FAKE_WORK_STATE
+    for (const key of envKeys) {
+      const value = previousEnv[key]
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
     await rm(root, { recursive: true, force: true })
   })
 
@@ -43,8 +52,10 @@ describe('Astra Work adapter', () => {
       goal: '完成登录改造',
       doneWhen: ['所有测试通过', '完成窄屏验收'],
       activity: 'working',
-      status: 'unknown',
+      status: 'preparing',
+      recoveryRequired: false,
     })
+    expect(started.record.localAttemptId).toBeTruthy()
     await once(started.process, 'exit')
 
     const observed = await showAstraWork(fixture, root, started.record.id, 'workspace-1', { ...started.record, activity: 'idle' })
@@ -126,5 +137,50 @@ describe('Astra Work adapter', () => {
     })
     expect(exited).toMatchObject({ status: 'blocked', summary: 'delivery_evidence_missing', activity: 'idle', processNote: 'process exited (1)' })
     expect(normalizeWorkRecord({}, { ...context, activity: 'working' }).status).toBe('unknown')
+  })
+
+  it('preserves fast-close outcomes and removes terminal control sequences from diagnostics', async () => {
+    process.env.ASTRA_FAKE_WORK_BEHAVIOR = 'fast-fail'
+    const started = await launchAstraWorkStart(fixture, root, {
+      goal: '快速失败', doneWhen: [],
+    }, 'workspace-1')
+    if (!started.outcome) await once(started.process, 'close')
+    expect(started.outcome).toMatchObject({ code: 3 })
+    expect(started.outcome?.stderr).toContain('Server error: outcome unavailable')
+    const diagnostic = sanitizeWorkDiagnostic(started.outcome?.stderr || '')
+    expect(diagnostic).toContain('Server error: outcome unavailable')
+    expect(diagnostic).not.toContain('\u001b')
+  })
+
+  it('recovers an identity emitted after the launch timeout and keeps it gated for reconciliation', async () => {
+    process.env.ASTRA_FAKE_WORK_BEHAVIOR = 'late-id'
+    process.env.ASTRA_DESKTOP_WORK_LAUNCH_TIMEOUT_MS = '100'
+    const started = await launchAstraWorkStart(fixture, root, {
+      goal: '迟到标识', doneWhen: [],
+    }, 'workspace-1')
+    expect(started.record).toMatchObject({ id: 'work-test-1', status: 'unknown', recoveryRequired: true })
+    if (!started.outcome) await once(started.process, 'close')
+    expect(started.outcome).toMatchObject({ code: 0 })
+  })
+
+  it('rejects error payloads and mismatched observations instead of marking them synchronized', async () => {
+    process.env.ASTRA_FAKE_WORK_SHOW_PAYLOAD = JSON.stringify({ error: 'unavailable' })
+    await expect(showAstraWork(fixture, root, 'work-test-1', 'workspace-1')).rejects.toThrow(/匹配标识或有效状态/)
+
+    process.env.ASTRA_FAKE_WORK_SHOW_PAYLOAD = JSON.stringify({
+      work: { overview: { work_id: 'work-other', delivery: { status: 'ready_for_review' } } },
+    })
+    await expect(showAstraWork(fixture, root, 'work-test-1', 'workspace-1')).rejects.toThrow(/匹配标识或有效状态/)
+  })
+
+  it('marks interrupted local attempts as unknown and requires reconciliation', () => {
+    const running = normalizeWorkRecord({
+      work: { overview: { delivery: { status: 'verification_required' } } },
+    }, { id: 'work-1', workspaceId: 'workspace-1', activity: 'working' })
+    const interrupted = markWorkInterrupted({ ...running, localAttemptId: 'attempt-1' })
+    expect(interrupted).toMatchObject({
+      id: 'work-1', localAttemptId: 'attempt-1', status: 'unknown', activity: 'idle', recoveryRequired: true,
+    })
+    expect(interrupted.processNote).toContain('实际结果尚未确认')
   })
 })
