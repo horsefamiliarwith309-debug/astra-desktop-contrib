@@ -50,7 +50,7 @@ import { DesktopAutomationDriver } from './desktop-driver'
 import { readDocumentPreview, resolveDocumentFile, supportsDocumentPreview } from './document-preview'
 import type { DocumentPreviewOptions } from './document-preview'
 import { searchProjectFiles } from './project-file-search'
-import { copyWorkspaceDocument, documentOpenCommand, readWorkspaceDocumentContent } from './document-actions'
+import { copyWorkspaceDocument, documentDownloadName, documentOpenCommand, readWorkspaceDocumentContent } from './document-actions'
 import { readWorkspaceInstructions, saveWorkspaceInstructions } from './workspace-instructions'
 import { applyModelContextChange, mergeRuntimeContext, parseRuntimeFeedbackContext, parseSavedContinuation, seedConversationContext } from './runtime-context'
 import {
@@ -5155,7 +5155,7 @@ function desktopCommands(): DesktopCommands {
       const error = await shell.openPath(resolved)
       if (error) throw new Error(error)
     },
-    saveDocumentAs: async (filePath) => {
+    saveDocumentAs: async (filePath, displayName) => {
       const value = String(filePath)
       const attachment = isAttachmentPath(value)
       const workspace = activeDocumentWorkspace()
@@ -5163,7 +5163,7 @@ function desktopCommands(): DesktopCommands {
       const result = await dialog.showSaveDialog(window!, {
         title: '另存为',
         buttonLabel: '保存',
-        defaultPath: path.join(app.getPath('downloads'), path.basename(resolved)),
+        defaultPath: path.join(app.getPath('downloads'), documentDownloadName(resolved, typeof displayName === 'string' ? displayName : undefined)),
       })
       if (result.canceled || !result.filePath) return null
       if (attachment) {

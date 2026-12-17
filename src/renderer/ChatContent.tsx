@@ -485,7 +485,7 @@ function AttachmentFileRow({
       </Button>
       {externalOpen && <Tooltip title={ui("打开附件")}><Button type="text" size="small" icon={<FolderOpenOutlined />} aria-label={ui`打开附件 ${attachment.name}`} onClick={() => void window.astraDesktop.openAttachment(attachment.path).catch(reportError)} /></Tooltip>}
       <Tooltip title={ui("下载附件")}>
-        <Button type="text" size="small" icon={<DownloadOutlined />} aria-label={ui`下载附件 ${attachment.name}`} onClick={() => void window.astraDesktop.saveDocumentAs(attachment.path).catch(reportError)} />
+        <Button type="text" size="small" icon={<DownloadOutlined />} aria-label={ui`下载附件 ${attachment.name}`} onClick={() => void window.astraDesktop.saveDocumentAs(attachment.path, attachment.name).catch(reportError)} />
       </Tooltip>
     </div>
   )

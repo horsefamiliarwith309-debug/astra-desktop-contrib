@@ -1036,6 +1036,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   // The browser owns a native child view, so its visibility is coordinated with the React panel.
   const [browserOpen, setBrowserOpen] = useState(false)
   const [documentPreview, setDocumentPreview] = useState<DocumentPreview | null>(null)
+  const [documentConversationId, setDocumentConversationId] = useState<string | null>(null)
   const [documentLoading, setDocumentLoading] = useState(false)
   const [documentError, setDocumentError] = useState('')
   const [view, setView] = useState<'chat' | 'imports' | 'capabilities' | 'collaboration' | 'usage' | 'memory' | 'work' | 'scheduled'>('chat')
@@ -1149,6 +1150,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }, [onUiLanguageChange, snapshot?.settings.uiLanguage, Boolean(snapshot)])
 
   const conversation = snapshot?.conversations.find((item) => item.id === snapshot.settings.activeConversationId) || null
+  const displayedDocumentPreview = useMemo(() => {
+    if (!documentPreview) return null
+    const displayName = conversation?.messages.flatMap((message) => message.attachments || [])
+      .find((attachment) => attachment.path === documentPreview.path)?.name
+    return displayName && displayName !== documentPreview.name ? { ...documentPreview, name: displayName } : documentPreview
+  }, [conversation, documentPreview])
   const visibleMessageCount = conversation && messageWindow?.conversationId === conversation.id
     ? Math.min(conversation.messages.length, messageWindow.visibleCount + Math.max(0, conversation.messages.length - messageWindow.messageCount))
     : MESSAGE_PAGE_SIZE
@@ -1511,6 +1518,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     setError('')
     documentRequestRef.current += 1
     setDocumentPreview(null)
+    setDocumentConversationId(null)
     setDocumentLoading(false)
     setDocumentError('')
     setBrowserOpen(false)
@@ -1781,9 +1789,12 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const closeDocument = useCallback(() => {
     documentRequestRef.current += 1
     setDocumentPreview(null)
+    setDocumentConversationId(null)
     setDocumentLoading(false)
     setDocumentError('')
   }, [])
+
+  useEffect(() => closeDocument(), [conversationId, closeDocument])
 
   const controlAutomation = useCallback(async (action: () => Promise<AutomationState>) => {
     setAutomationBusy(true)
@@ -1819,6 +1830,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     const requestId = ++documentRequestRef.current
     setBrowserOpen(false)
     setDocumentPreview(null)
+    setDocumentConversationId(conversationId)
     setDocumentError('')
     setDocumentLoading(true)
     void window.astraDesktop.readDocument(filePath).then((document) => {
@@ -1830,9 +1842,9 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       setDocumentError(cause instanceof Error ? cause.message : String(cause))
       setDocumentLoading(false)
     })
-  }, [execute, message])
+  }, [conversationId, execute, message])
 
-  const handleLinkAction = useCallback((action: LinkAction, { href, filePath }: LinkActionContext) => {
+  const handleLinkAction = useCallback((action: LinkAction, { href, filePath, fileName }: LinkActionContext) => {
     if (action === 'open-external') {
       void execute(() => window.astraDesktop.openExternal(href))
       return
@@ -1857,7 +1869,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     else if (action === 'choose-application') void execute(() => window.astraDesktop.openDocument(documentPath, 'choose'))
     else if (action === 'save-as') {
       void execute(async () => {
-        const saved = await window.astraDesktop.saveDocumentAs(documentPath)
+        const saved = await window.astraDesktop.saveDocumentAs(documentPath, fileName)
         if (saved) message.success(ui`已保存到 ${saved}`)
       })
     } else if (action === 'copy-path') void execute(() => window.astraDesktop.writeClipboard(documentPath), ui("路径已复制"))
@@ -3669,13 +3681,13 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             }}
           />
         )}
-        {view === 'chat' && (documentPreview || documentLoading || documentError) && (
+        {view === 'chat' && documentConversationId === conversationId && (displayedDocumentPreview || documentLoading || documentError) && (
           <DocumentPanel
-            document={documentPreview}
+            document={displayedDocumentPreview}
             loading={documentLoading}
             error={documentError}
             onClose={closeDocument}
-            onOpenLink={(href) => openLink(href, documentPreview?.path.replace(/[^/]+$/, '') || activeWorkspace?.path || '')}
+            onOpenLink={(href) => openLink(href, displayedDocumentPreview?.path.replace(/[^/]+$/, '') || activeWorkspace?.path || '')}
             onLinkAction={handleLinkAction}
           />
         )}
@@ -3909,6 +3921,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
             if (!preview) return
             closeDocument()
             setBrowserOpen(false)
+            setDocumentConversationId(conversationId)
             setDocumentPreview(preview)
           }} />
       )}

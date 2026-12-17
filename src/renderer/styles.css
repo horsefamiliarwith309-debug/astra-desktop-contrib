@@ -247,7 +247,10 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .browser-caption > span:last-child { flex: 0 0 auto; color: var(--color-faint); }
 .browser-error { flex: 0 0 auto; padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, var(--color-danger) 25%, var(--color-border)); color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 6%, var(--color-surface)); font-size: 11px; line-height: 1.5; }
 .browser-viewport { flex: 1; min-height: 0; background: var(--color-surface); }
-.document-panel { width: min(620px, 68vw); }
+.document-panel { width: var(--document-panel-width, min(620px, 68vw)); }
+.document-resize-handle { position: absolute; z-index: 2; top: 0; bottom: 0; left: -5px; width: 11px; cursor: col-resize; touch-action: none; outline: none; }
+.document-resize-handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 5px; width: 1px; background: var(--color-border); transition: width .15s, background .15s; }
+.document-resize-handle:hover::after, .document-resize-handle:active::after, .document-resize-handle:focus-visible::after { left: 4px; width: 3px; background: var(--color-accent); }
 .document-icon { flex: 0 0 auto; color: var(--color-accent); font-size: 16px; }
 .document-heading { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
 .document-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
@@ -1245,7 +1248,7 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
   .mobile-menu { display: inline-flex; margin-left: 68px; }
   .header-title h1 { max-width: 250px; }
   .message-list { padding-top: 24px; }
-  .browser-panel { width: min(540px, 78vw); }
+  .browser-panel:not(.document-panel) { width: min(540px, 78vw); }
 }
 
 @media (hover: none) {
@@ -1256,6 +1259,7 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
   :root { --space-page: 16px; }
   .main-header { height: 64px; flex-basis: 64px; gap: 8px; padding-right: 12px; }
   .browser-panel { inset: 64px 0 0; width: 100%; border-left: 0; }
+  .document-resize-handle { display: none; }
   .browser-toolbar { gap: 4px; padding-inline: 6px; }
   .mobile-menu { margin-left: 62px; padding-inline: 4px; }
   .header-title { gap: 4px; }

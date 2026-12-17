@@ -14,6 +14,13 @@ export async function readWorkspaceDocumentContent(workspacePath: string, value:
   return readFile(resolved, 'utf8')
 }
 
+export function documentDownloadName(filePath: string, displayName?: string): string {
+  const fallback = path.basename(filePath)
+  const normalized = displayName?.trim().replace(/\\/g, '/')
+  const name = normalized?.split('/').pop()?.trim()
+  return name && name !== '.' && name !== '..' && !name.includes('\0') ? name : fallback
+}
+
 export async function copyWorkspaceDocument(workspacePath: string, value: string, destination: string): Promise<string> {
   const resolved = await resolveDocumentFile(workspacePath, value)
   const target = path.resolve(destination)

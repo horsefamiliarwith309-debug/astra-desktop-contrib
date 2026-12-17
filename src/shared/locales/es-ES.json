@@ -1103,6 +1103,7 @@
   "文档超过 2 MB，暂不支持内嵌预览。": "El documento excede 2 MB y la vista previa inline no está actualmente soportada.",
   "文档超过 2 MB，暂不支持复制内容。": "El documento supera 2 MB y actualmente no se admite la copia del contenido.",
   "文档预览": "Documento de vista previa",
+  "调整文档预览宽度": "Ajustar el ancho de la vista previa del documento",
   "文稿文件夹": "Carpeta de documento",
   "文稿访问尚未开启": "Todavía no se ha habilitado el acceso a los documentos",
   "文稿访问已开启": "El acceso a documentos está habilitado",

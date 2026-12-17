@@ -23,6 +23,7 @@ const conversationRoot = path.join(userData, 'conversations', 'astra')
 const attachmentRoot = path.join(userData, 'attachments')
 const evidence = process.env.ASTRA_UI_CHECK_OUTPUT || path.join(appRoot, 'test-evidence', 'attachment-preview')
 const downloaded = path.join(root, 'downloaded.pptx')
+const saveOptions = path.join(root, 'save-options.json')
 const executable = path.join(root, 'fake-preview-astra.mjs')
 const runner = path.join(root, 'runner')
 const now = new Date().toISOString()
@@ -146,7 +147,7 @@ const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAY
 const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')
 const webp = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64')
 const fixtures = [
-  { name: 'slides.pptx', bytes: await pptx() },
+  { name: 'slides.pptx', storageName: '550e8400-e29b-41d4-a716-446655440000.pptx', bytes: await pptx() },
   { name: 'report.docx', bytes: await docx() },
   { name: 'data.xlsx', bytes: await xlsx() },
   { name: 'data.xlsm', bytes: await xlsx(true) },
@@ -174,7 +175,7 @@ if (legacyDirectory) {
 }
 const attachments = []
 for (const fixture of fixtures) {
-  const filePath = path.join(attachmentRoot, fixture.name)
+  const filePath = path.join(attachmentRoot, fixture.storageName || fixture.name)
   await writeFile(filePath, fixture.bytes)
   const extension = path.extname(fixture.name)
   const imageMimeTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' }
@@ -191,10 +192,17 @@ const conversation = {
   ],
 }
 conversation.sourcePath = path.join(conversationRoot, `${conversation.id}.json`)
+const alternateConversations = ['B', 'C'].map((label) => {
+  const id = `preview-chat-${label.toLowerCase()}`
+  const messages = [{ id: `message-${id}`, role: 'assistant', text: `Attachment preview ${label}`, createdAt: now, status: 'completed', tools: [] }]
+  const sourcePath = path.join(conversationRoot, `${id}.json`)
+  return { id, workspaceId: 'workspace', title: `Attachment preview ${label}`, model: 'test-model', createdAt: now, updatedAt: now, source: 'astra', messages, sourcePath }
+})
 await writeFile(conversation.sourcePath, JSON.stringify({ version: 1, source: 'astra', id: conversation.id, title: conversation.title, model: conversation.model, createdAt: now, updatedAt: now, messages: conversation.messages }))
+await Promise.all(alternateConversations.map((item) => writeFile(item.sourcePath, JSON.stringify({ version: 1, source: 'astra', id: item.id, title: item.title, model: item.model, createdAt: now, updatedAt: now, messages: item.messages }))))
 await writeFile(path.join(userData, 'workspace.json'), JSON.stringify({
   workspaces: [{ id: 'workspace', path: workspace, name: 'preview-workspace', available: true }],
-  conversations: [conversation], collaborationTasks: [], subagents: [], works: [], scheduledTasks: [], scheduledRuns: [],
+  conversations: [conversation, ...alternateConversations], collaborationTasks: [], subagents: [], works: [], scheduledTasks: [], scheduledRuns: [],
   codexImport: null, fileAccessGuideCompleted: true, restrictWorkspaces: false, deletedConversationIds: [],
   settings: { model: 'test-model', permissionMode: 'prompt', activeWorkspaceId: 'workspace', activeConversationId: conversation.id, notificationsEnabled: false },
 }))
@@ -214,7 +222,7 @@ if (sourceTectonicCache !== targetTectonicCache && existsSync(sourceTectonicCach
 }
 const child = spawn(electron, [runner, `--remote-debugging-port=${port}`, `--user-data-dir=${userData}`], {
   cwd: appRoot,
-  env: { ...childEnvironment, ASTRA_DESKTOP_BIN: executable, ASTRA_DESKTOP_TEST_APP_ROOT: appRoot, ASTRA_LOCAL_STATE_ROOT: stateRoot, ASTRA_CLI_CREDENTIALS_DIR: path.join(root, 'credentials'), ASTRA_QA_SAVE_PATH: downloaded, CODEX_HOME: path.join(root, 'codex'), MOI_AUTH_DIR: path.join(root, 'moi') },
+  env: { ...childEnvironment, ASTRA_DESKTOP_BIN: executable, ASTRA_DESKTOP_TEST_APP_ROOT: appRoot, ASTRA_LOCAL_STATE_ROOT: stateRoot, ASTRA_CLI_CREDENTIALS_DIR: path.join(root, 'credentials'), ASTRA_QA_SAVE_PATH: downloaded, ASTRA_QA_SAVE_OPTIONS: saveOptions, CODEX_HOME: path.join(root, 'codex'), MOI_AUTH_DIR: path.join(root, 'moi') },
   stdio: ['ignore', 'ignore', 'pipe'],
 })
 let output = ''
@@ -250,6 +258,12 @@ const openPreview = async (name, timeout = 30_000) => {
   await waitFor(`Boolean(document.querySelector(${JSON.stringify(selector)}))`, `attachment ${name}`)
   await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`)
   await waitFor(`document.querySelector('.document-heading strong')?.textContent === ${JSON.stringify(name)}`, `side panel ${name}`, timeout)
+}
+const resizePreviewBy = async (delta) => {
+  const start = await evaluate(`(() => { const rect = document.querySelector('.document-resize-handle').getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + 120 } })()`)
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...start, button: 'left', buttons: 1, clickCount: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: start.x - delta, y: start.y, button: 'left', buttons: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: start.x - delta, y: start.y, button: 'left', buttons: 0, clickCount: 1 })
 }
 const loadedImage = `(() => { const walk = (node) => { for (const image of node.querySelectorAll?.('img') || []) if (image.complete && image.naturalWidth > 0) return true; for (const element of node.querySelectorAll?.('*') || []) if (element.shadowRoot && walk(element.shadowRoot)) return true; return false }; return walk(document.querySelector('.document-panel')) })()`
 const verifyImage = async (name) => {
@@ -366,14 +380,51 @@ try {
   await waitFor(`(${deepText}).includes('Second slide acceptance.')`, 'PPT second slide', 45_000)
   pass('uploaded PPTX opens in the side panel and renders both slides')
   const desktopScreenshot = await screenshot('desktop-pptx.png')
+  assert.match(byName['slides.pptx'].path, /550e8400-e29b-41d4-a716-446655440000\.pptx$/)
+
+  const initialPanelWidth = await evaluate(`document.querySelector('.document-panel').getBoundingClientRect().width`)
+  await resizePreviewBy(140)
+  await waitFor(`Math.abs(document.querySelector('.document-panel').getBoundingClientRect().width - ${initialPanelWidth + 140}) < 2`, 'expanded preview width')
+  await screenshot('desktop-pptx-expanded.png')
+  await resizePreviewBy(-60)
+  await waitFor(`Math.abs(document.querySelector('.document-panel').getBoundingClientRect().width - ${initialPanelWidth + 80}) < 2`, 'narrowed preview width')
+  const releasedWidth = await evaluate(`document.querySelector('.document-panel').getBoundingClientRect().width`)
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 40, y: 240, buttons: 0 })
+  await new Promise((resolve) => setTimeout(resolve, 150))
+  assert.equal(await evaluate(`document.querySelector('.document-panel').getBoundingClientRect().width`), releasedWidth)
+  pass('preview divider drags wider and narrower, then stops following the released pointer')
+
+  await evaluate(`document.querySelector('.document-resize-handle').focus()`)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'End', code: 'End', windowsVirtualKeyCode: 35 })
+  await waitFor(`document.querySelector('.document-resize-handle').getAttribute('aria-valuenow') === document.querySelector('.document-resize-handle').getAttribute('aria-valuemax')`, 'maximum preview width')
+  assert(await evaluate(`(() => { const main = document.querySelector('.main-panel').getBoundingClientRect(); const panel = document.querySelector('.document-panel').getBoundingClientRect(); return panel.left >= 0 && panel.left - main.left >= 319 })()`))
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Home', code: 'Home', windowsVirtualKeyCode: 36 })
+  await waitFor(`document.querySelector('.document-resize-handle').getAttribute('aria-valuenow') === document.querySelector('.document-resize-handle').getAttribute('aria-valuemin')`, 'minimum preview width')
+  pass('preview width clamps at accessible minimum and maximum bounds')
+  await resizePreviewBy(initialPanelWidth - 360)
+  await waitFor(`Math.abs(document.querySelector('.document-panel').getBoundingClientRect().width - ${initialPanelWidth}) < 2`, 'restored preview width')
 
   await evaluate(`document.querySelector('button[aria-label="另存为"]').click()`)
   await waitFor(async () => {
-    if (!existsSync(downloaded)) return false
+    if (!existsSync(downloaded) || !existsSync(saveOptions)) return false
     const [actual, expected] = await Promise.all([readFile(downloaded), readFile(byName['slides.pptx'].path)])
     return actual.equals(expected)
   }, 'explicit PPT download')
+  const saveDialog = JSON.parse(await readFile(saveOptions, 'utf8'))
+  assert.equal(path.basename(saveDialog.defaultPath), 'slides.pptx')
   pass('explicit download remains byte-identical')
+  pass('download dialog uses the displayed attachment name instead of its UUID storage name')
+
+  await evaluate(`document.querySelector('[data-conversation-id="preview-chat-b"] .conversation-select').click()`)
+  await waitFor(`document.querySelector('.header-title h1')?.textContent === 'Attachment preview B' && !document.querySelector('.document-panel')`, 'switch A to B closes preview')
+  await screenshot('switch-to-b.png')
+  await evaluate(`document.querySelector('[data-conversation-id="preview-chat-c"] .conversation-select').click()`)
+  await waitFor(`document.querySelector('.header-title h1')?.textContent === 'Attachment preview C' && !document.querySelector('.document-panel')`, 'switch B to C leaves preview closed')
+  await evaluate(`document.querySelector('[data-conversation-id="preview-chat"] .conversation-select').click()`)
+  await waitFor(`document.querySelector('.header-title h1')?.textContent === 'Attachment preview acceptance' && !document.querySelector('.document-panel')`, 'return to A does not reopen preview')
+  pass('A to B to C conversation switches close the previous attachment preview without restoring it')
 
   await openPreview('report.docx')
   await waitFor(`(${deepText}).includes('Attachment Preview DOCX')`, 'DOCX text', 45_000)
@@ -440,7 +491,7 @@ try {
       return false
     }))
   })()`, 'second worksheet non-empty canvas', 45_000)
-  await screenshot('xlsx-second-sheet.png')
+  // Keep the published evidence within the eight-screenshot verification contract.
   pass('spreadsheet worksheet switching renders the selected sheet and a non-empty canvas')
 
   await openPreview('data.xlsm')

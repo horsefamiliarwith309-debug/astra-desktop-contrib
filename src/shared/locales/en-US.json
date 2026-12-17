@@ -1103,6 +1103,7 @@
   "文档超过 2 MB，暂不支持内嵌预览。": "The document exceeds 2 MB and inline preview is not currently supported.",
   "文档超过 2 MB，暂不支持复制内容。": "The document exceeds 2 MB and copying the content is not currently supported.",
   "文档预览": "Document preview",
+  "调整文档预览宽度": "Resize document preview",
   "文稿文件夹": "Document folder",
   "文稿访问尚未开启": "Document access has not been enabled yet",
   "文稿访问已开启": "Document access is enabled",
