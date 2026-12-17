@@ -52,6 +52,16 @@ describe('Codex continuation context', () => {
     expect(prompt).toContain('<new_user_message>')
   })
 
+  it('excludes failed unsent user input from continuation history', () => {
+    const stale = { ...message('stale', 'user', 'STALE_GENERATION_MUST_NOT_LEAK'), status: 'failed' as const, moiGeneration: 'old-generation' }
+    const current = { ...message('current', 'user', 'CURRENT_GENERATION_CONTEXT'), moiGeneration: 'current-generation' }
+    const prompt = codexContinuationPrompt(conversation([stale, current]), 'Next question.')
+
+    expect(prompt).not.toContain('STALE_GENERATION_MUST_NOT_LEAK')
+    expect(prompt).toContain('CURRENT_GENERATION_CONTEXT')
+    expect(prompt).toContain('Next question.')
+  })
+
   it('drops older history when the context exceeds the limit', () => {
     const prompt = codexContinuationPrompt(conversation([
       message('old', 'user', `OLD_${'x'.repeat(50_000)}`),

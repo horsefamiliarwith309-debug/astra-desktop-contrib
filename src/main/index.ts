@@ -3154,8 +3154,27 @@ async function startTurn(
   let baselineTransferred = false
   try {
     const observed = await requireRuntimeAuth(revision)
-    if (!visibleConversation(conversation) || (queuedMessage && queuedMessage.moiGeneration !== observed.session?.generation)) {
+    if (!visibleConversation(conversation)) {
       throw new Error('此任务属于另一个 MOI 账号或会话，请使用提交时的会话。')
+    }
+    if (queuedMessage && queuedMessage.moiGeneration !== observed.session?.generation) {
+      if (scheduledRunId) throw new Error('此任务属于另一个 MOI 账号或会话，请使用提交时的会话。')
+      // Never rebind stale input to the current login. Mark it unsent so the drain can advance.
+      queuedMessage.status = 'failed'
+      const now = new Date().toISOString()
+      conversation.messages.push({
+        id: crypto.randomUUID(),
+        role: 'system',
+        text: '一条排队消息因 MOI 登录会话已变化而未发送。请复制原消息内容，并在当前会话中重新发送。',
+        createdAt: now,
+        status: 'failed',
+        tools: [],
+      })
+      conversation.updatedAt = now
+      await conversationPersistence.save(conversation)
+      await store.save()
+      await finishCollaborationTask(queuedMessage.collaborationTaskId, 'failed', undefined, 'MOI 登录会话已变化，排队消息未发送。')
+      return
     }
     const data = await store.load()
     const effectiveExecution = resolveTurnExecutionContext(data.settings, execution, conversationModel(conversation, data.settings, models))
