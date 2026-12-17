@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { copyWorkspaceDocument, documentOpenCommand, readWorkspaceDocumentContent } from '../src/main/document-actions'
+import { copyWorkspaceDocument, documentDownloadName, documentOpenCommand, readWorkspaceDocumentContent } from '../src/main/document-actions'
 
 const roots: string[] = []
 
@@ -17,6 +17,15 @@ afterEach(async () => {
 })
 
 describe('document actions', () => {
+  it('uses the displayed attachment name for downloads without allowing path traversal', () => {
+    expect(documentDownloadName('/attachments/550e8400-e29b-41d4-a716-446655440000.pptx', '产品汇报.pptx')).toBe('产品汇报.pptx')
+    expect(documentDownloadName('/attachments/internal.pdf', '../../季度报告.pdf')).toBe('季度报告.pdf')
+    expect(documentDownloadName('/attachments/internal.txt', '..\\named.txt')).toBe('named.txt')
+    expect(documentDownloadName('/attachments/internal.md')).toBe('internal.md')
+    expect(documentDownloadName('/attachments/internal.md', '..')).toBe('internal.md')
+    expect(documentDownloadName('/attachments/internal.md', '')).toBe('internal.md')
+  })
+
   it('copies a document without changing the source', async () => {
     const workspace = await temporaryDirectory()
     const destination = path.join(await temporaryDirectory(), '下载.md')

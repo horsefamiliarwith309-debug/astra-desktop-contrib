@@ -1311,7 +1311,7 @@ export type DesktopApi = {
   openProjectFile(revision: number, target: ConversationTarget, file: string): Promise<DocumentPreview | null>
   readDocument(path: string): Promise<DocumentPreview>
   openDocument(path: string, target?: DocumentOpenTarget): Promise<void>
-  saveDocumentAs(path: string): Promise<string | null>
+  saveDocumentAs(path: string, displayName?: string): Promise<string | null>
   readDocumentContent(path: string): Promise<string>
   revealDocument(path: string): Promise<void>
   writeClipboard(text: string): Promise<void>

@@ -5,6 +5,7 @@ export type LinkAction = 'open-file' | 'preview-app' | 'choose-application' | 's
 export type LinkActionContext = {
   href: string
   filePath: string | null
+  fileName?: string
 }
 
 export function canCopyDocumentContent(filePath: string): boolean {
