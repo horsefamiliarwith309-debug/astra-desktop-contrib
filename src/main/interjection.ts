@@ -158,7 +158,8 @@ export function isReturnedGuidanceFollowUp(message: ChatMessage): boolean {
 }
 
 export function isAdmittedConversationMessage(message: ChatMessage): boolean {
-  if (message.status === 'queued') return false
+  // Failed user input was never admitted and must not leak into a later login session as history.
+  if (message.status === 'queued' || (message.role === 'user' && message.status === 'failed')) return false
   if (!message.guidance) return true
   if (message.guidance.status === 'applied') return true
   return isReturnedGuidanceFollowUp(message) && message.status === 'completed'
