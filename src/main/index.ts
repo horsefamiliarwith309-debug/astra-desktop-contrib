@@ -27,6 +27,7 @@ import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnec
 import { countRunningTasks, pauseRunningTurns } from './turn-shutdown'
 import { cliError, findExecutable, loginAstra, logoutMoi, moiCliArgs, moiDeploymentUrl, readAuth, readModels, readSupportedVersion, refreshCredentials, runCli, startThreadWithAuthRecovery, supportsMoiCliGeneration } from './cli'
 import { DesktopStore } from './store'
+import { removeWorkspaceConversations } from './workspace-conversations'
 import { ComposerDraftStore } from './composer-drafts'
 import { exportMessageSelection } from './selection-export'
 import { DesktopIpc, type DesktopCommands } from './desktop-ipc'
@@ -4790,8 +4791,7 @@ function desktopCommands(): DesktopCommands {
         || data.works.some((work) => work.workspaceId === id && workProcesses.has(work.id))
       if (workspaceBusy) throw new Error('Stop the tasks in this project before removing it.')
       data.workspaces = data.workspaces.filter((item) => item.id !== id)
-      const removedConversationIds = data.conversations.filter((item) => item.workspaceId === id).map((item) => item.id)
-      data.conversations = data.conversations.filter((item) => item.workspaceId !== id)
+      const removedConversationIds = removeWorkspaceConversations(data, id).map((item) => item.id)
       data.collaborationTasks = data.collaborationTasks.filter((task) => task.workspaceId !== id)
       data.works = data.works.filter((item) => item.workspaceId !== id)
       data.scheduledTasks = data.scheduledTasks.filter((item) => item.workspaceId !== id)

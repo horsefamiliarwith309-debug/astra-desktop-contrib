@@ -12,6 +12,7 @@ vi.mock('electron', () => ({
 
 import { detectCodexResources, importCodexSnapshot, migrateCodexWorkspacePaths, recoverCodexImportMetadata } from '../src/main/codex-import'
 import { isCodexWorkspacePath } from '../src/main/codex-workspace'
+import { removeWorkspaceConversations } from '../src/main/workspace-conversations'
 
 describe('Codex import preservation', () => {
   let root = ''
@@ -446,5 +447,55 @@ describe('Codex import preservation', () => {
     expect(data.conversations[0].contextSeeded).toBe(false)
     expect(await readFile(path.join(source, 'file.txt'), 'utf8')).toBe('old project\n')
     expect(await migrateCodexWorkspacePaths(data)).toBe(false)
+  })
+
+  it('does not restore a removed Codex workspace from retained import snapshots', async () => {
+    const source = path.join(root, 'removed-project')
+    const keptSource = path.join(root, 'kept-project')
+    await Promise.all([mkdir(source), mkdir(keptSource)])
+    const database = new DatabaseSync(path.join(codexHome, 'state_5.sqlite'))
+    const insert = database.prepare('insert into threads (id, title, cwd, model, created_at, updated_at, rollout_path, first_user_message, preview, archived) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    const now = Date.now()
+    insert.run('removed-1', '已删除会话一', source, 'test', now, now, '', '第一条', '', 0)
+    insert.run('removed-2', '已删除会话二', source, 'test', now, now, '', '第二条', '', 0)
+    insert.run('kept-1', '保留会话', keptSource, 'test', now, now, '', '保留', '', 0)
+    database.close()
+    const createdAt = new Date().toISOString()
+    const data = {
+      workspaces: [{ id: 'native', path: root, name: 'native' }],
+      conversations: [{
+        id: 'astra:native', workspaceId: 'native', title: '原生会话', model: 'test', messages: [],
+        createdAt, updatedAt: createdAt, source: 'astra' as const,
+      }] as Conversation[],
+      codexImport: null,
+      restrictWorkspaces: false,
+      deletedConversationIds: [] as string[],
+    }
+    await importCodexSnapshot(data, async () => {})
+    const [resolvedSource, resolvedKeptSource] = await Promise.all([realpath(source), realpath(keptSource)])
+    const removedWorkspace = data.workspaces.find((workspace) => workspace.codexSourcePath === resolvedSource)!
+    const keptWorkspace = data.workspaces.find((workspace) => workspace.codexSourcePath === resolvedKeptSource)!
+    expect(removedWorkspace).toBeDefined()
+    expect(keptWorkspace).toBeDefined()
+
+    const removed = removeWorkspaceConversations(data, removedWorkspace.id)
+    data.workspaces = data.workspaces.filter((workspace) => workspace.id !== removedWorkspace.id)
+    expect(removed.map((conversation) => conversation.id).sort()).toEqual(['codex:removed-1', 'codex:removed-2'])
+
+    // A new app process can recover metadata and migrate paths more than once.
+    await recoverCodexImportMetadata(data)
+    await migrateCodexWorkspacePaths(data)
+    await recoverCodexImportMetadata(data)
+
+    expect(data.workspaces).toHaveLength(2)
+    expect(data.workspaces.map((workspace) => workspace.id)).toEqual(expect.arrayContaining(['native', keptWorkspace.id]))
+    expect(data.conversations.map((conversation) => conversation.id)).toEqual(expect.arrayContaining(['astra:native', 'codex:kept-1']))
+    expect(data.conversations).toHaveLength(2)
+    expect([...data.deletedConversationIds].sort()).toEqual(['codex:removed-1', 'codex:removed-2'])
+
+    // A later ordinary import must honor the same tombstones instead of resurrecting the workspace.
+    await importCodexSnapshot(data, async () => {})
+    expect(data.workspaces).toHaveLength(2)
+    expect(data.conversations.map((conversation) => conversation.id).sort()).toEqual(['astra:native', 'codex:kept-1'])
   })
 })
