@@ -263,6 +263,7 @@
   "{0}必须使用 HTTPS；本地测试仅允许 loopback HTTP。": "{0} must use HTTPS; only loopback HTTP is allowed for local testing.",
   "{0}无效。": "{0} is invalid.",
   "{0}最近会话": "{0} recent conversations",
+  "最近定时任务": "Recent scheduled tasks",
   "更多操作": "More actions",
   "审阅 {0} 个文件": "Review {0} files",
   "{0} 项验证失败": "{0} checks failed",

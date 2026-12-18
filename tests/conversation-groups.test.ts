@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Conversation } from '@shared/types'
-import { buildConversationGroups, buildRecentConversationItems, buildWorkspaceConversationItems, conversationBranchDepth } from '../src/renderer/conversation-groups'
+import { buildConversationGroups, buildRecentConversationItems, buildScheduledConversationItems, buildWorkspaceConversationItems, conversationBranchDepth } from '../src/renderer/conversation-groups'
 
 function conversation(id: string, overrides: Partial<Conversation> = {}): Conversation {
   return {
@@ -97,6 +97,18 @@ describe('conversation grouping', () => {
     expect(items.map((item) => item.id)).toEqual(['older', 'newest', 'archived', 'middle'])
     older.lastUserMessageAt = '2026-12-01T00:00:00.000Z'
     expect(buildRecentConversationItems(items).map((item) => item.id)).toEqual(['older', 'newest', 'middle'])
+  })
+
+  it('separates scheduled conversations from the ordinary recent list in activity order', () => {
+    const older = conversation('ordinary-older', { lastUserMessageAt: '2026-11-25T00:00:00.000Z' })
+    const newer = conversation('ordinary-newer', { lastUserMessageAt: '2026-11-28T00:00:00.000Z' })
+    const scheduledOlder = conversation('scheduled-older', { scheduledTaskId: 'task-a', lastUserMessageAt: '2026-11-26T00:00:00.000Z' })
+    const scheduledNewer = conversation('scheduled-newer', { scheduledTaskId: 'task-b', lastUserMessageAt: '2026-11-29T00:00:00.000Z' })
+    const archivedScheduled = conversation('scheduled-archived', { scheduledTaskId: 'task-c', archivedAt: '2026-11-30T00:00:00.000Z' })
+    const items = [older, scheduledNewer, newer, scheduledOlder, archivedScheduled]
+
+    expect(buildRecentConversationItems(items).map((item) => item.id)).toEqual(['ordinary-newer', 'ordinary-older'])
+    expect(buildScheduledConversationItems(items).map((item) => item.id)).toEqual(['scheduled-newer', 'scheduled-older'])
   })
 
   it('returns the complete ordered recent list for incremental scrolling', () => {
