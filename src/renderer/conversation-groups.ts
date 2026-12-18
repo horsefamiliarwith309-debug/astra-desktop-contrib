@@ -133,12 +133,24 @@ export function conversationBranchDepth(item: Conversation, byId: Map<string, Co
   return Math.min(depth, 3)
 }
 
-export function buildRecentConversationItems(conversations: Conversation[]): Conversation[] {
+function buildActivityConversationItems(conversations: Conversation[], scheduled: boolean): Conversation[] {
   return conversations
-    .filter((conversation) => !conversation.archivedAt && !isUnsentConversation(conversation))
+    .filter((conversation) => (
+      !conversation.archivedAt
+      && !isUnsentConversation(conversation)
+      && Boolean(conversation.scheduledTaskId) === scheduled
+    ))
     .map((conversation) => ({ conversation, time: Date.parse(recentConversationDate(conversation)) || 0 }))
     .sort((a, b) => b.time - a.time || a.conversation.id.localeCompare(b.conversation.id))
     .map(({ conversation }) => conversation)
+}
+
+export function buildRecentConversationItems(conversations: Conversation[]): Conversation[] {
+  return buildActivityConversationItems(conversations, false)
+}
+
+export function buildScheduledConversationItems(conversations: Conversation[]): Conversation[] {
+  return buildActivityConversationItems(conversations, true)
 }
 
 export function recentConversationDate(conversation: Conversation): string {

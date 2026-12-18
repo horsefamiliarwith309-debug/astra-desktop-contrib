@@ -173,7 +173,7 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .workspace-show-more:hover { color: var(--color-text); }
 .conversation-group h2 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 12px 8px 6px; background: var(--color-sidebar); color: var(--color-faint); font-size: 10px; font-weight: 550; letter-spacing: .02em; }
 .conversation-group:first-child h2 { padding-top: 6px; }
-.recent-conversation-group { margin-top: 12px; }
+.recent-conversation-group, .scheduled-conversation-group { margin-top: 12px; }
 .recent-conversation-heading { display: flex; align-items: center; gap: 2px; }
 .recent-conversation-toggle.ant-btn { width: 24px; height: 24px; min-width: 24px; padding: 0; color: var(--color-faint); font-size: 10px; }
 .conversation-item { position: relative; display: flex; align-items: center; min-height: 36px; border-radius: var(--radius-panel); color: var(--color-muted); margin-bottom: 2px; }
