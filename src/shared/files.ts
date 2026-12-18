@@ -1,6 +1,6 @@
 import { MAX_FILE_BYTES, MAX_IMAGE_BYTES } from '@shared/constants'
 
-export type FileAttachmentKind = 'image' | 'document' | 'text'
+export type FileAttachmentKind = 'image' | 'document' | 'text' | 'archive'
 
 const EXTENSIONS: Record<string, { mimeType: string; kind: FileAttachmentKind }> = {
   png: { mimeType: 'image/png', kind: 'image' },
@@ -18,6 +18,10 @@ const EXTENSIONS: Record<string, { mimeType: string; kind: FileAttachmentKind }>
   xlsx: { mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', kind: 'document' },
   ppt: { mimeType: 'application/vnd.ms-powerpoint', kind: 'document' },
   pptx: { mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', kind: 'document' },
+  zip: { mimeType: 'application/zip', kind: 'archive' },
+  tar: { mimeType: 'application/x-tar', kind: 'archive' },
+  tgz: { mimeType: 'application/gzip', kind: 'archive' },
+  'tar.gz': { mimeType: 'application/gzip', kind: 'archive' },
   tex: { mimeType: 'application/x-tex', kind: 'text' },
   txt: { mimeType: 'text/plain', kind: 'text' },
   md: { mimeType: 'text/markdown', kind: 'text' },
@@ -59,7 +63,8 @@ const EXTENSIONS: Record<string, { mimeType: string; kind: FileAttachmentKind }>
 export const FILE_ACCEPT = Object.keys(EXTENSIONS).map((extension) => `.${extension}`).join(',')
 
 export function classifyFile(name: string, mimeType = ''): { mimeType: string; kind: FileAttachmentKind; extension: string } | null {
-  const extension = name.split('.').at(-1)?.toLowerCase() || ''
+  const lowerName = name.toLowerCase()
+  const extension = lowerName.endsWith('.tar.gz') ? 'tar.gz' : lowerName.split('.').at(-1) || ''
   const known = EXTENSIONS[extension]
   if (known) return { ...known, extension }
   if (mimeType.startsWith('image/')) {

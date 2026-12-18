@@ -61,7 +61,7 @@ import zhTW from 'antd/locale/zh_TW'
 import enUS from 'antd/locale/en_US'
 import esES from 'antd/locale/es_ES'
 import { getUiLanguage, productText, setUiLanguage, uiLanguageOptions, type UiLanguage } from '@shared/ui-language'
-import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS, MAX_PREVIEW_REFERENCES } from '@shared/constants'
+import { MAX_ATTACHMENT_TOTAL_BYTES, MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS, MAX_PREVIEW_REFERENCES } from '@shared/constants'
 import { classifyFile, FILE_ACCEPT, formatFileSize, maxBytesForFile } from '@shared/files'
 import type { AuthInfo, AutomationState, ChatMessage, ComposerDraft, ComposerDraftPatch, ComposerPreviewReference, CodexDetection, CodexImportOptions, CodexImportProgress, Conversation, ConversationMetadataPatch, ConversationSearchResult, ConversationTarget, DesktopApi, DesktopSnapshot, DocumentPreview, ExternalCapabilities, FileAttachmentInput, InterjectionReceipt, McpTestResult, NotificationTarget, PermissionMode, SendMessageMode, SendShortcut, TaskCheckpoint, UpdateSnapshot, Workspace, WorkspaceMemory, WorkspaceMetadataPatch } from '@shared/types'
 import { conversationTargetKey, VISIBLE_PERMISSION_MODES } from '@shared/types'
@@ -204,6 +204,10 @@ async function readAttachment(file: File): Promise<FileAttachmentInput> {
     reader.readAsDataURL(file)
   })
   return { name: file.name || 'file', mimeType: definition.mimeType, size: file.size, dataUrl }
+}
+
+function totalAttachmentBytes(files: Array<{ size: number }>): number {
+  return files.reduce((total, file) => total + file.size, 0)
 }
 
 type WorkspaceAction = 'pin' | 'rename' | 'appearance' | 'open' | 'archive' | 'remove'
@@ -1321,7 +1325,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
       return false
     }
     if (reference.kind === 'image' && current.files.length + previewReferenceFiles(current.previewReferences).length >= MAX_FILE_ATTACHMENTS) {
-      message.error(ui("图片选区也会占用附件数量，每条消息最多添加 4 个文件。"))
+      message.error(ui`图片选区也会占用附件数量，每条消息最多添加 ${MAX_FILE_ATTACHMENTS} 个文件。`)
+      return false
+    }
+    if (reference.kind === 'image' && totalAttachmentBytes([...current.files, ...previewReferenceFiles(current.previewReferences), reference.file]) > MAX_ATTACHMENT_TOTAL_BYTES) {
+      message.error(ui`每条消息附件总大小不能超过 ${MAX_ATTACHMENT_TOTAL_BYTES / 1024 / 1024} MB。`)
       return false
     }
     updateDraft((latest) => ({ ...latest, previewReferences: mergePreviewReferences(latest.previewReferences, [reference]) }))
@@ -2592,21 +2600,48 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   async function addFiles(files: File[]) {
     if (files.length === 0 || updateHandoff.current) return
     dismissNextMessageSuggestion()
-    const available = MAX_FILE_ATTACHMENTS - pendingFiles.length - previewReferenceFiles(draftPreviewReferences).length
+    const referenceFiles = previewReferenceFiles(draftPreviewReferences)
+    const available = MAX_FILE_ATTACHMENTS - pendingFiles.length - referenceFiles.length
     if (available <= 0) {
-      message.warning(ui("每条消息最多添加 4 个文件。"))
+      message.warning(ui`每条消息最多添加 ${MAX_FILE_ATTACHMENTS} 个文件。`)
       return
     }
-    if (files.length > available) message.warning(ui("每条消息最多添加 4 个文件，已忽略多余文件。"))
+    let remainingBytes = MAX_ATTACHMENT_TOTAL_BYTES - totalAttachmentBytes([...pendingFiles, ...referenceFiles])
+    const candidates: File[] = []
+    let ignoredByCount = 0
+    let ignoredBySize = 0
+    for (const file of files) {
+      if (candidates.length >= available) {
+        ignoredByCount += 1
+      } else if (file.size > remainingBytes) {
+        ignoredBySize += 1
+      } else {
+        candidates.push(file)
+        remainingBytes -= file.size
+      }
+    }
+    if (ignoredByCount) message.warning(ui`每条消息最多添加 ${MAX_FILE_ATTACHMENTS} 个文件，已忽略 ${ignoredByCount} 个多余文件。`)
+    if (ignoredBySize) message.warning(ui`每条消息附件总大小不能超过 ${MAX_ATTACHMENT_TOTAL_BYTES / 1024 / 1024} MB，已忽略 ${ignoredBySize} 个文件。`)
     const revision = accountRevisionRef.current
     attachmentReads.current += 1
-    const results = await Promise.allSettled(files.slice(0, available).map(readAttachment))
+    const results = await Promise.allSettled(candidates.map(readAttachment))
     attachmentReads.current -= 1
     if (revision !== accountRevisionRef.current) return
     const accepted = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
     if (accepted.length) {
       composerDirty.current = true
-      updateDraft((current) => ({ ...current, files: [...current.files, ...accepted].slice(0, Math.max(0, MAX_FILE_ATTACHMENTS - previewReferenceFiles(current.previewReferences).length)) }))
+      updateDraft((current) => {
+        const nextFiles = [...current.files]
+        const currentReferences = previewReferenceFiles(current.previewReferences)
+        let totalBytes = totalAttachmentBytes([...nextFiles, ...currentReferences])
+        for (const file of accepted) {
+          if (nextFiles.length + currentReferences.length >= MAX_FILE_ATTACHMENTS) break
+          if (totalBytes + file.size > MAX_ATTACHMENT_TOTAL_BYTES) continue
+          nextFiles.push(file)
+          totalBytes += file.size
+        }
+        return { ...current, files: nextFiles }
+      })
     }
     const rejected = results.find((result) => result.status === 'rejected')
     if (rejected?.status === 'rejected') {
@@ -2664,7 +2699,11 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
     }
     const files = [...pendingFiles, ...previewReferenceFiles(draftPreviewReferences)]
     if (files.length > MAX_FILE_ATTACHMENTS) {
-      message.error(ui("图片选区也会占用附件数量，每条消息最多添加 4 个文件。"))
+      message.error(ui`图片选区也会占用附件数量，每条消息最多添加 ${MAX_FILE_ATTACHMENTS} 个文件。`)
+      return
+    }
+    if (totalAttachmentBytes(files) > MAX_ATTACHMENT_TOTAL_BYTES) {
+      message.error(ui`每条消息附件总大小不能超过 ${MAX_ATTACHMENT_TOTAL_BYTES / 1024 / 1024} MB。`)
       return
     }
     const previewReferences = draftPreviewReferences
