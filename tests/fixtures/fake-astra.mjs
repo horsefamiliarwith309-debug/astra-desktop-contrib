@@ -100,10 +100,39 @@ if (args[0] === 'work') {
   }
   if (args[1] === 'start') {
     const state = { workId: 'work-test-1', branchId: 'branch-test-1', goal: args[2], doneWhen, continued: false }
+    const behavior = process.env.ASTRA_FAKE_WORK_BEHAVIOR || ''
     writeFileSync(statePath, JSON.stringify(state))
-    process.stderr.write(`Work ${state.workId} · branch ${state.branchId}\n`)
-    setTimeout(() => process.exit(0), 80)
+    const writeIdentity = () => process.stderr.write(`Work ${state.workId} · branch ${state.branchId}\n`)
+    if (behavior === 'fast-fail') {
+      writeIdentity()
+      process.stderr.write('\\u001b[38;5;9mServer error: outcome unavailable\\u001b[39m\n')
+      setTimeout(() => process.exit(3), 0)
+      await new Promise(() => {})
+    } else if (behavior === 'late-id') {
+      process.on('SIGTERM', () => {})
+      setTimeout(() => {
+        writeIdentity()
+        setTimeout(() => process.exit(0), 20)
+      }, 250)
+      // Do not fall through to the stdin lifecycle below before the delayed identity is emitted.
+      await new Promise(() => {})
+    } else if (behavior === 'no-id') {
+      setTimeout(() => process.exit(0), 250)
+      await new Promise(() => {})
+    } else {
+      writeIdentity()
+      setTimeout(() => process.exit(0), 80)
+    }
   } else if (args[1] === 'show') {
+    const payload = process.env.ASTRA_FAKE_WORK_SHOW_PAYLOAD
+    if (payload) {
+      console.log(payload)
+      process.exit(0)
+    }
+    if (process.env.ASTRA_FAKE_WORK_BEHAVIOR === 'fast-fail') {
+      console.log(JSON.stringify({ error: 'work outcome unavailable' }))
+      process.exit(0)
+    }
     const state = JSON.parse(readFileSync(statePath, 'utf8'))
     console.log(JSON.stringify({
       work: {

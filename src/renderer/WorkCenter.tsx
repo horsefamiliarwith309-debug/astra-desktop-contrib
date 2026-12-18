@@ -54,7 +54,7 @@ export function WorkCenter({
   const visibleWorks = useMemo(() => filterWorks(works, workspaceFilter), [works, workspaceFilter])
   const selected = visibleWorks.find((work) => work.id === selectedId) || visibleWorks[0] || null
   const workspaceName = (id: string) => snapshot.workspaces.find((workspace) => workspace.id === id)?.name || ui("已移除工作区")
-  const runningCount = visibleWorks.filter((work) => work.status === 'running').length
+  const runningCount = visibleWorks.filter((work) => work.status === 'running' || work.status === 'preparing').length
   const completedCount = visibleWorks.filter((work) => work.status === 'completed' || work.status === 'ready_for_review').length
   const blockedCount = visibleWorks.filter((work) => work.status === 'failed' || work.status === 'blocked').length
 
@@ -92,7 +92,17 @@ export function WorkCenter({
       setSelectedId(work.id)
       resetCreator()
       await onRefreshSnapshot()
-      message.success(ui("Work 已创建"))
+      if (work.recoveryRequired || work.status === 'unknown') {
+        message.warning(ui("Work 已记录，但原运行结果待确认，请先同步状态。"))
+      } else if (work.status === 'failed') {
+        message.warning(ui("Work 执行失败，请查看状态原因。"))
+      } else if (work.status === 'blocked') {
+        message.warning(ui("Work 已记录，当前处于阻塞状态，请查看状态原因。"))
+      } else if (work.status === 'preparing' || work.activity === 'working') {
+        message.info(ui("Work 已记录，正在准备执行环境。"))
+      } else {
+        message.success(ui("Work 已创建并同步状态"))
+      }
     } catch (cause) {
       setCreateError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -101,7 +111,7 @@ export function WorkCenter({
   }
 
   const syncSelected = useCallback(async (silent = false) => {
-    if (!selected || busyKey) return
+    if (!selected || busyKey || refreshing) return
     setRefreshing(true)
     if (!silent) setError('')
     try {
@@ -112,13 +122,15 @@ export function WorkCenter({
     } finally {
       setRefreshing(false)
     }
-  }, [busyKey, onRefreshSnapshot, selected])
+  }, [busyKey, refreshing, onRefreshSnapshot, selected])
 
   useEffect(() => {
-    if (selected?.status !== 'running' && selected?.activity !== 'working') return
+    const needsSync = selected?.status === 'preparing' || selected?.status === 'running' || selected?.status === 'unknown'
+      || selected?.activity === 'working' || selected?.recoveryRequired === true
+    if (!needsSync) return
     const timer = window.setInterval(() => void syncSelected(true), 10_000)
     return () => window.clearInterval(timer)
-  }, [selected?.id, selected?.status, syncSelected])
+  }, [selected?.id, selected?.status, selected?.activity, selected?.recoveryRequired, syncSelected])
 
   const submitContinue = async () => {
     if (!selected || !continueText.trim() || busyKey || !canContinueWork(selected)) return
@@ -128,7 +140,7 @@ export function WorkCenter({
       await window.astraDesktop.continueWork({ id: selected.id, message: continueText.trim() }, snapshot.authRevision)
       setContinueText('')
       await onRefreshSnapshot()
-      message.success(ui("已继续 Work"))
+      message.info(ui("已提交继续请求，正在同步 Work 状态"))
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
@@ -217,9 +229,11 @@ export function WorkCenter({
                     <Tag color={workStatusColors[selected.status]}>{workStatusLabels[selected.status]}</Tag>
                   </header>
 
+                  {selected.status === 'preparing' && <Alert type="info" showIcon title={ui("正在准备执行环境")} description={ui("目标已记录，但尚未确认可执行；请勿重复创建。")} />}
+                  {(selected.recoveryRequired || selected.status === 'unknown') && <Alert type="warning" showIcon title={ui("原 Work 结果待确认")} description={ui("请先点击“同步状态”获取权威结果；确认前不能继续，避免重复执行。")} />}
                   {selected.summary && <Alert type="info" showIcon title={ui("状态原因")} description={selected.summary} />}
                   {selected.error && <Alert type="error" showIcon title={ui("最近错误")} description={selected.error} />}
-                  {selected.activity === 'working' && <p>{ui("本地 CLI 正在运行。")}</p>}
+                  {selected.activity === 'working' && selected.status !== 'preparing' && <p>{ui("本地 CLI 正在运行。")}</p>}
                   {selected.processNote && <Alert type="warning" showIcon title={ui("本地进程")} description={selected.processNote} />}
 
                   <section className="work-detail-section">
@@ -272,12 +286,12 @@ export function WorkCenter({
                   </section>
 
                   <section className="work-continue">
-                    <div className="work-section-heading"><h3>{ui("继续任务")}</h3><span>{canContinueWork(selected) ? ui("可补充约束或纠偏") : ui("任务运行中")}</span></div>
+                    <div className="work-section-heading"><h3>{ui("继续任务")}</h3><span>{(selected.recoveryRequired || selected.status === 'unknown') ? ui("请先同步原 Work 状态") : canContinueWork(selected) ? ui("可补充约束或纠偏") : ui("任务运行中")}</span></div>
                     <Input.TextArea
                       aria-label={ui("继续 Work 的说明")}
                       value={continueText}
                       onChange={(event) => setContinueText(event.target.value)}
-                      placeholder={canContinueWork(selected) ? ui("例如：优先修复登录回归，并补充测试。") : ui("请等待当前 Work 完成或进入阻塞状态。")}
+                      placeholder={(selected.recoveryRequired || selected.status === 'unknown') ? ui("结果未确认，请先同步状态，避免重复执行。") : canContinueWork(selected) ? ui("例如：优先修复登录回归，并补充测试。") : ui("请等待当前 Work 完成或进入阻塞状态。")}
                       rows={3}
                       disabled={!canContinueWork(selected) || Boolean(busyKey)}
                     />
@@ -301,7 +315,7 @@ export function WorkCenter({
         open={creatorOpen}
         onOk={() => void submitCreate()}
         onCancel={() => { if (!busyKey) resetCreator() }}
-        okText={ui("创建并启动")}
+        okText={ui("创建目标")}
         cancelText={ui("取消")}
         confirmLoading={busyKey === 'create'}
         okButtonProps={{ disabled: !goal.trim() || Boolean(busyKey) }}
