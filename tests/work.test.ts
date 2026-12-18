@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { launchAstraWorkContinue, launchAstraWorkStart, markWorkInterrupted, normalizeWorkRecord, parseWorkStartLine, sanitizeWorkDiagnostic, showAstraWork } from '../src/main/work'
+import { isUnresolvedWorkStart, launchAstraWorkContinue, launchAstraWorkStart, markWorkInterrupted, normalizeWorkRecord, parseWorkStartLine, sanitizeWorkDiagnostic, showAstraWork } from '../src/main/work'
 
 const fixture = fileURLToPath(new URL('./fixtures/fake-astra.mjs', import.meta.url))
 
@@ -159,7 +159,22 @@ describe('Astra Work adapter', () => {
       goal: '迟到标识', doneWhen: [],
     }, 'workspace-1')
     expect(started.record).toMatchObject({ id: 'work-test-1', status: 'unknown', recoveryRequired: true })
+    expect(isUnresolvedWorkStart(started.record)).toBe(false)
     if (!started.outcome) await once(started.process, 'close')
+    expect(started.outcome).toMatchObject({ code: 0 })
+  })
+
+  it('returns an unresolved start record when the process closes without an identity', async () => {
+    process.env.ASTRA_FAKE_WORK_BEHAVIOR = 'no-id'
+    process.env.ASTRA_DESKTOP_WORK_LAUNCH_TIMEOUT_MS = '100'
+    const started = await launchAstraWorkStart(fixture, root, {
+      goal: '未知创建结果', doneWhen: [],
+    }, 'workspace-1')
+    expect(started.record).toMatchObject({ status: 'unknown', activity: 'idle', recoveryRequired: true })
+    expect(started.record.localAttemptId).toBeTruthy()
+    expect(started.record.id).toBe(`pending:${started.record.localAttemptId}`)
+    expect(isUnresolvedWorkStart(started.record)).toBe(true)
+    expect(started.record.error).toContain('启动超时')
     expect(started.outcome).toMatchObject({ code: 0 })
   })
 

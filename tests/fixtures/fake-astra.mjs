@@ -116,6 +116,9 @@ if (args[0] === 'work') {
       }, 250)
       // Do not fall through to the stdin lifecycle below before the delayed identity is emitted.
       await new Promise(() => {})
+    } else if (behavior === 'no-id') {
+      setTimeout(() => process.exit(0), 250)
+      await new Promise(() => {})
     } else {
       writeIdentity()
       setTimeout(() => process.exit(0), 80)

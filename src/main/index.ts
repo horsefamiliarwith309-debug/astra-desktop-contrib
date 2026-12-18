@@ -88,7 +88,7 @@ import { DesktopNotificationCenter } from './notification-center'
 import { buildTaskInbox } from './task-inbox'
 import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from './change-set'
 import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, repairTaskCheckpointAnchors, saveTaskCheckpointMessage } from './task-checkpoints'
-import { launchAstraWorkContinue, launchAstraWorkStart, markWorkInterrupted, sanitizeWorkDiagnostic, showAstraWork, type WorkProcessOutcome } from './work'
+import { isUnresolvedWorkStart, launchAstraWorkContinue, launchAstraWorkStart, markWorkInterrupted, sanitizeWorkDiagnostic, showAstraWork, type WorkProcessOutcome } from './work'
 import { bindConversationThread, markQuietTurns, respondToApproval, resolveTurnExecutionContext, scheduledTaskExecution, TurnNotifications, type TurnExecutionContext } from './turn-execution'
 import { ScheduledTaskService } from './scheduled-task-service'
 import { findScheduledConversation } from './scheduled-conversation'
@@ -4409,10 +4409,13 @@ async function startWork(input: WorkStartInput, revision = authRevision): Promis
   workOperations.add(operationKey)
   try {
     const { session } = await requireRuntimeAuth(revision)
+    const owner = moiOwner(session)
+    const unresolved = data.works.find((item) => item.moiOwner === owner && item.workspaceId === workspace.id && isUnresolvedWorkStart(item))
+    if (unresolved) throw new Error('上一次 Work 创建结果尚未确认，已阻止重复创建。请先核对原 Work 状态。')
     const launched = await launchAstraWorkStart(executable, workspace.path, input, workspace.id, session, {
       onClose: (record, outcome) => { void settleWorkProcess(record, outcome).catch((error) => console.error('Work settlement failed:', error)) },
     })
-    launched.record.moiOwner = moiOwner(session)
+    launched.record.moiOwner = owner
     trackWorkProcess(launched.record, launched.process)
     data.works = [launched.record, ...data.works.filter((item) => item.id !== launched.record.id)]
     await store.save()

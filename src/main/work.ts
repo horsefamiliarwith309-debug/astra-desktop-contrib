@@ -85,6 +85,10 @@ export function parseWorkStartLine(line: string): { workId: string; branchId: st
   return match ? { workId: match[1], branchId: match[2] } : null
 }
 
+export function isUnresolvedWorkStart(work: Pick<WorkRecord, 'id'>): boolean {
+  return work.id.startsWith('pending:')
+}
+
 export function extractWorkId(value: unknown, stdout = ''): string {
   const visit = (candidate: unknown, depth: number): string => {
     if (depth > 5 || !candidate || typeof candidate !== 'object') return ''
@@ -265,9 +269,11 @@ function launchWorkProcess(
     let promiseSettled = false
     let pendingError: Error | undefined
     let launchTimer: NodeJS.Timeout | undefined
+    let terminateTimer: NodeJS.Timeout | undefined
     let forceKillTimer: NodeJS.Timeout | undefined
     const clearLaunchTimers = () => {
       if (launchTimer) clearTimeout(launchTimer)
+      if (terminateTimer) clearTimeout(terminateTimer)
       if (forceKillTimer) clearTimeout(forceKillTimer)
     }
     const fail = (error: Error) => {
@@ -307,7 +313,25 @@ function launchWorkProcess(
     child.on('close', (code, signal) => {
       clearLaunchTimers()
       if (!launched) {
-        fail(pendingError || new Error(`Astra ${args.slice(0, 2).join(' ')} 结束（${code ?? signal}）。${stderr.trim()}`, { cause: { code, signal, stderr } }))
+        const error = pendingError || new Error(`Astra ${args.slice(0, 2).join(' ')} 结束（${code ?? signal}）。${stderr.trim()}`, { cause: { code, signal, stderr } })
+        if (!promiseSettled && isUnresolvedWorkStart(initial)) {
+          const outcome = { code, signal, stderr }
+          const note = sanitizeWorkDiagnostic(error.message)
+          const record: WorkRecord = {
+            ...initial,
+            status: 'unknown',
+            activity: 'idle',
+            recoveryRequired: true,
+            processNote: note,
+            error: note,
+            updatedAt: new Date().toISOString(),
+          }
+          launched = { record, process: child, outcome }
+          promiseSettled = true
+          resolve(launched)
+          return
+        }
+        fail(error)
         return
       }
       const outcome = { code, signal, stderr }
@@ -317,11 +341,15 @@ function launchWorkProcess(
     launchTimer = setTimeout(() => {
       if (promiseSettled) return
       pendingError = new Error('Astra Work 启动超时，正在等待原进程收敛；确认结果前请勿重复创建。')
-      child.kill()
-      forceKillTimer = setTimeout(() => {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      terminateTimer = setTimeout(() => {
+        if (promiseSettled || child.exitCode !== null || child.signalCode !== null) return
+        child.kill()
+        forceKillTimer = setTimeout(() => {
+          if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        }, 5_000)
+        forceKillTimer.unref()
       }, 5_000)
-      forceKillTimer.unref()
+      terminateTimer.unref()
     }, Number(process.env.ASTRA_DESKTOP_WORK_LAUNCH_TIMEOUT_MS) || 15_000)
   })
 }
@@ -340,14 +368,15 @@ export async function launchAstraWorkStart(
   const args = ['work', 'start', goal]
   for (const criterion of doneWhen) args.push('--done-when', criterion)
   const now = new Date().toISOString()
+  const localAttemptId = randomUUID()
   const initial: WorkRecord = {
-    id: 'pending',
+    id: `pending:${localAttemptId}`,
     workspaceId,
     goal,
     doneWhen,
     status: 'preparing',
     activity: 'working',
-    localAttemptId: randomUUID(),
+    localAttemptId,
     recoveryRequired: false,
     tasks: [],
     artifacts: [],
