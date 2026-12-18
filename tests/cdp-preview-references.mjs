@@ -193,8 +193,9 @@ const selectPreviewText = async (text) => {
   await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...point, button: 'left', buttons: 0, clickCount: 1 })
 }
 const clickModalButton = async (text) => {
-  await waitFor(`Array.from(document.querySelectorAll('.image-region-quote-modal button')).some((button) => button.textContent.includes(${JSON.stringify(text)}) && !button.disabled)`, `modal button ${text}`)
-  await evaluate(`Array.from(document.querySelectorAll('.image-region-quote-modal button')).find((button) => button.textContent.includes(${JSON.stringify(text)})).click()`)
+  const normalizedText = text.replace(/\s/g, '')
+  await waitFor(`Array.from(document.querySelectorAll('.image-region-quote-modal button')).some((button) => button.textContent.replace(/\\s/g, '').includes(${JSON.stringify(normalizedText)}) && !button.disabled)`, `modal button ${text}`)
+  await evaluate(`Array.from(document.querySelectorAll('.image-region-quote-modal button')).find((button) => button.textContent.replace(/\\s/g, '').includes(${JSON.stringify(normalizedText)})).click()`)
 }
 const referenceState = () => evaluate(`(() => ({
   draft: document.querySelector('.composer-input')?.value || '',
@@ -243,6 +244,7 @@ try {
   }
   await send('Page.enable')
   await send('Runtime.enable')
+  await send('DOM.enable')
   await setViewport(1440, 900)
   await waitFor(`Boolean(document.querySelector('.composer-input'))`, 'composer')
   await waitFor(async () => {
@@ -268,6 +270,12 @@ try {
 
   await evaluate(`document.querySelector('button[aria-label="定位附件引用 notes.md"]').click()`)
   await waitFor(`document.querySelector('.document-heading strong')?.textContent === 'notes.md' && window.getSelection()?.toString() === 'First selected passage.'`, 'source navigation restores the text selection')
+  await evaluate(`Array.from(document.querySelectorAll('.document-html-toolbar button')).find((button) => button.textContent.includes('查看源码')).click()`)
+  await new Promise((resolve) => setTimeout(resolve, 350))
+  assert(await evaluate(`Boolean(document.querySelector('.document-panel pre.document-text'))`), 'source mode remains selected after reveal')
+  await evaluate(`Array.from(document.querySelectorAll('.document-html-toolbar button')).find((button) => button.textContent.includes('渲染预览')).click()`)
+  await waitFor(`!document.querySelector('.document-panel pre.document-text') && Boolean(document.querySelector('.document-text-quote .document-scroll'))`, 'rendered preview restored')
+  pass('source navigation still allows switching between source and rendered preview modes')
   await evaluate(`document.querySelector('button[aria-label="关闭文档预览"]').click()`)
   await waitFor(`!document.querySelector('.document-panel')`, 'preview closed')
   assert.equal((await referenceState()).references.length, 2)
@@ -304,6 +312,33 @@ try {
   assert.equal((await referenceState()).draft, 'Keep this draft')
   await screenshot('desktop-references.png')
   pass('image region becomes a correctly cropped PNG reference while the original image and other draft content stay unchanged')
+
+  const documentNode = await send('DOM.getDocument', { depth: 1 })
+  const inputNode = await send('DOM.querySelector', { nodeId: documentNode.root.nodeId, selector: '.attachment-file-input' })
+  await send('DOM.setFileInputFiles', { nodeId: inputNode.nodeId, files: [byName['notes.md'].filePath, byName['comparison.md'].filePath, byName['pixel.png'].filePath] })
+  await waitFor(`document.querySelectorAll('.attachment-preview figure').length === 3`, 'attachment limit fixtures')
+  await evaluate(`Array.from(document.querySelectorAll('.document-html-toolbar button')).find((button) => button.textContent.includes('框选追问')).click()`)
+  await waitFor(`document.querySelector('.image-region-quote-modal .image-annotation-canvas')?.dataset.ready === 'true'`, 'attachment limit modal ready')
+  const limitBounds = await evaluate(`(() => { const rect = document.querySelector('.image-region-quote-modal .image-annotation-canvas').getBoundingClientRect(); return { left: rect.left, top: rect.top, width: rect.width, height: rect.height } })()`)
+  const limitStart = { x: limitBounds.left + limitBounds.width * 0.2, y: limitBounds.top + limitBounds.height * 0.25 }
+  const limitEnd = { x: limitBounds.left + limitBounds.width * 0.65, y: limitBounds.top + limitBounds.height * 0.75 }
+  await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...limitStart, button: 'left', buttons: 1, clickCount: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: (limitStart.x + limitEnd.x) / 2, y: (limitStart.y + limitEnd.y) / 2, button: 'left', buttons: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...limitEnd, button: 'left', buttons: 1 })
+  await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...limitEnd, button: 'left', buttons: 0, clickCount: 1 })
+  await waitFor(`document.querySelector('.image-region-quote-modal .image-annotation-canvas')?.dataset.regionSelected === 'true'`, 'attachment limit region selected')
+  await clickModalButton('引用选区')
+  await waitFor(`document.body.textContent.includes('图片选区也会占用附件数量') && Array.from(document.querySelectorAll('.image-region-quote-modal button')).some((button) => button.textContent.includes('引用选区') && !button.disabled)`, 'rejected image reference remains retryable')
+  assert.equal(await evaluate(`document.querySelector('.image-region-quote-modal .image-annotation-canvas')?.dataset.regionSelected`), 'true')
+  assert.equal((await referenceState()).references.length, 2)
+  await screenshot('desktop-image-region-limit.png')
+  pass('attachment limit keeps the image region modal open with its selection and confirm action intact')
+  await clickModalButton('取消')
+  await waitFor(`!document.querySelector('.image-region-quote-modal')`, 'attachment limit modal cancelled')
+  for (const name of ['notes.md', 'comparison.md', 'pixel.png']) {
+    await evaluate(`document.querySelector('button[aria-label="移除文件 ${name}"]').click()`)
+  }
+  await waitFor(`document.querySelectorAll('.attachment-preview figure').length === 0`, 'attachment limit fixtures cleared')
 
   await evaluate(`document.querySelector('button[aria-label="关闭文档预览"]').click()`)
   await send('Page.reload', { ignoreCache: true })

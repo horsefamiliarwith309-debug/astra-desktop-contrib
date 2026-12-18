@@ -135,7 +135,7 @@ export function DocumentPanel({
       onRevealComplete?.(true)
       return
     }
-    if (revealReference.viewMode && revealReference.viewMode !== viewMode) setViewMode(revealReference.viewMode)
+    if (revealReference.viewMode) setViewMode(revealReference.viewMode)
     let active = true
     let attempts = 0
     let timer: number | undefined
@@ -164,7 +164,7 @@ export function DocumentPanel({
       if (firstFrame !== undefined) window.cancelAnimationFrame(firstFrame)
       if (secondFrame !== undefined) window.cancelAnimationFrame(secondFrame)
     }
-  }, [document?.path, loading, onRevealComplete, revealReference, viewMode])
+  }, [document?.path, loading, onRevealComplete, revealReference])
   const quoteText = document && onQuote
     ? (text: string) => onQuote({ id: crypto.randomUUID(), kind: 'text', path: document.path, name: document.name, text, viewMode })
     : undefined
@@ -296,7 +296,11 @@ export function DocumentPanel({
           file={imageFile}
           initialSelection={imageQuoteSelection ?? undefined}
           onCancel={() => { setImageQuoteOpen(false); setImageQuoteSelection(null) }}
-          onConfirm={(file, region) => { onQuote({ id: crypto.randomUUID(), kind: 'image', path: document.path, name: document.name, file, region }) }}
+          onConfirm={(file, region) => {
+            const accepted = onQuote({ id: crypto.randomUUID(), kind: 'image', path: document.path, name: document.name, file, region })
+            if (accepted) setImageQuoteOpen(false)
+            return accepted
+          }}
         />
       )}
       {document && <div className="document-caption">{ui("当前工作区文档")}{directory ? <span title={directory}> · {directory}</span> : null}</div>}

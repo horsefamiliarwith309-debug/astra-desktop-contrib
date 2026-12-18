@@ -26,7 +26,7 @@ function blobDataUrl(blob: Blob): Promise<string> {
 export function ImageRegionQuoteModal({ file, onCancel, onConfirm, initialSelection }: {
   file: FileAttachmentInput
   onCancel: () => void
-  onConfirm: (file: FileAttachmentInput, region: NormalizedRectangle) => void
+  onConfirm: (file: FileAttachmentInput, region: NormalizedRectangle) => boolean
   initialSelection?: NormalizedRectangle
 }) {
   const imageRef = useRef<HTMLImageElement | null>(null)
@@ -96,7 +96,11 @@ export function ImageRegionQuoteModal({ file, onCancel, onConfirm, initialSelect
         canvas.toBlob((result) => result ? resolve(result) : reject(new Error('Unable to encode image')), 'image/png')
       })
       if (blob.size > MAX_IMAGE_BYTES) throw new Error(ui('单张图片不能超过 5 MB。'))
-      onConfirm({ name: regionFileName(file.name), mimeType: 'image/png', size: blob.size, dataUrl: await blobDataUrl(blob) }, selection)
+      const accepted = onConfirm({ name: regionFileName(file.name), mimeType: 'image/png', size: blob.size, dataUrl: await blobDataUrl(blob) }, selection)
+      if (!accepted) {
+        setSaving(false)
+        return
+      }
       setOpen(false)
     } catch (cause) {
       setSaving(false)
