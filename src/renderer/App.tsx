@@ -116,6 +116,7 @@ import { MESSAGE_PAGE_SIZE, messagePageEnd, messageWindowStart, nextVisibleMessa
 import { beginPendingConversationSelection, clearAcknowledgedConversationSelection, completePendingConversationSelection, failPendingConversationSelection, type PendingConversationSelection } from './conversation-selection'
 import { createCompletionSoundPlayer } from './completion-sound-player'
 import { messageCompletionKey, observeMessageCompletions, type MessageCompletionState } from './message-completion'
+import { observeTaskCompletions, type TaskCompletionState } from './task-completion'
 import { WorkCenter } from './WorkCenter'
 import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
@@ -955,6 +956,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [snapshot, setSnapshot] = useState<DesktopSnapshot | null>(null)
   const [completionSoundPlayer] = useState(() => createCompletionSoundPlayer())
   const messageCompletionRef = useRef<MessageCompletionState | null>(null)
+  const taskCompletionRef = useRef<TaskCompletionState | null>(null)
   const [suggestionCandidate, setSuggestionCandidate] = useState<{ revision: number; conversationId: string; messageId: string } | null>(null)
   const [nextMessageSuggestion, setNextMessageSuggestion] = useState('')
   const dismissNextMessageSuggestion = useCallback(() => {
@@ -1464,6 +1466,20 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
 
   useEffect(() => {
     if (!snapshot) return
+    const observed = observeTaskCompletions(taskCompletionRef.current, snapshot)
+    taskCompletionRef.current = observed.state
+    if (!observed.completedConversationIds.length) return
+    const sound = normalizeCompletionSound(snapshot.settings.completionSound)
+    if (sound === 'off') return
+    void (async () => {
+      for (let index = 0; index < observed.completedConversationIds.length; index += 1) {
+        await completionSoundPlayer.play(sound)
+      }
+    })().catch(() => undefined)
+  }, [completionSoundPlayer, snapshot])
+
+  useEffect(() => {
+    if (!snapshot) return
     const observed = observeMessageCompletions(messageCompletionRef.current, snapshot)
     messageCompletionRef.current = observed.state
     if (!observed.completedMessageKeys.length) return
@@ -1473,12 +1489,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         setSuggestionCandidate({ revision: snapshot.authRevision, conversationId: conversation.id, messageId: latestReply.id })
       }
     }
-    const sound = normalizeCompletionSound(snapshot.settings.completionSound)
-    if (sound === 'off') return
-    void (async () => {
-      for (const _key of observed.completedMessageKeys) await completionSoundPlayer.play(sound)
-    })().catch(() => undefined)
-  }, [completionSoundPlayer, conversation, displayedConversationId, latestReply, snapshot, suggestionBlocked])
+  }, [conversation, displayedConversationId, latestReply, snapshot, suggestionBlocked])
 
   useEffect(() => {
     if ((!candidateMatches || suggestionBlocked) && suggestionCandidate) dismissNextMessageSuggestion()

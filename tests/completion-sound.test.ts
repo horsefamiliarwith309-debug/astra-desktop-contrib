@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, DesktopSnapshot } from '../src/shared/types'
 import { DEFAULT_COMPLETION_SOUND, isCompletionSound, normalizeCompletionSound } from '../src/shared/completion-sound'
 import { observeMessageCompletions } from '../src/renderer/message-completion'
+import { observeTaskCompletions } from '../src/renderer/task-completion'
 import { createCompletionSoundPlayer } from '../src/renderer/completion-sound-player'
 
 const now = '2026-12-08T10:00:00.000Z'
@@ -10,13 +11,19 @@ function message(id: string, role: ChatMessage['role'], status?: ChatMessage['st
   return { id, role, text: id, createdAt: now, status, tools: [] }
 }
 
-function snapshot(messages: ChatMessage[], running = false, authRevision = 1): DesktopSnapshot {
+function snapshot(
+  messages: ChatMessage[],
+  running = false,
+  authRevision = 1,
+  taskResult?: 'completed' | 'failed' | 'interrupted',
+): DesktopSnapshot {
   return {
     authRevision,
     runningConversationIds: running ? ['chat'] : [],
     conversations: [{
       id: 'chat', workspaceId: 'workspace', title: 'Test', model: 'test',
       messages, createdAt: now, updatedAt: now,
+      taskInboxResult: taskResult ? { status: taskResult, createdAt: now } : undefined,
     }],
     settings: { activeConversationId: 'chat' },
   } as DesktopSnapshot
@@ -72,6 +79,49 @@ describe('message completion boundary', () => {
       message('one', 'assistant', 'completed'), message('two', 'assistant', 'completed'),
     ]))
     expect(secondDone.completedMessageKeys).toHaveLength(1)
+  })
+})
+
+describe('task completion sound boundary', () => {
+  it('announces a background task when it stops running without requiring its messages', () => {
+    const running = observeTaskCompletions(null, snapshot([], true))
+    const completed = observeTaskCompletions(running.state, snapshot([], false, 1, 'completed'))
+    expect(completed.completedConversationIds).toEqual(['chat'])
+  })
+
+  it('announces only once across repeated snapshots and multiple completed messages', () => {
+    const running = observeTaskCompletions(null, snapshot([message('answer', 'assistant', 'streaming')], true))
+    const final = snapshot([
+      message('answer', 'assistant', 'completed'),
+      message('follow-up', 'assistant', 'completed'),
+    ], false, 1, 'completed')
+    const completed = observeTaskCompletions(running.state, final)
+    expect(completed.completedConversationIds).toEqual(['chat'])
+    expect(observeTaskCompletions(completed.state, final).completedConversationIds).toEqual([])
+  })
+
+  it('does not announce initial history or an auth revision reset', () => {
+    expect(observeTaskCompletions(null, snapshot([], false, 1, 'completed')).completedConversationIds).toEqual([])
+    const running = observeTaskCompletions(null, snapshot([], true))
+    expect(observeTaskCompletions(running.state, snapshot([], false, 2, 'completed')).completedConversationIds).toEqual([])
+  })
+
+  it('does not announce failed or interrupted tasks as completions', () => {
+    const running = observeTaskCompletions(null, snapshot([], true))
+    for (const taskResult of ['failed', 'interrupted'] as const) {
+      const observed = observeTaskCompletions(running.state, snapshot([], false, 1, taskResult))
+      expect(observed.completedConversationIds).toEqual([])
+    }
+  })
+
+  it('announces each new run of the same conversation once', () => {
+    const firstRunning = observeTaskCompletions(null, snapshot([], true))
+    const firstDone = observeTaskCompletions(firstRunning.state, snapshot([], false, 1, 'completed'))
+    expect(firstDone.completedConversationIds).toEqual(['chat'])
+    const secondRunning = observeTaskCompletions(firstDone.state, snapshot([], true, 1, 'completed'))
+    expect(secondRunning.completedConversationIds).toEqual([])
+    const secondDone = observeTaskCompletions(secondRunning.state, snapshot([], false, 1, 'completed'))
+    expect(secondDone.completedConversationIds).toEqual(['chat'])
   })
 })
 
