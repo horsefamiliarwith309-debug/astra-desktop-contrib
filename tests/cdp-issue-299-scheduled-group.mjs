@@ -186,8 +186,21 @@ try {
   debugEvaluate = evaluate
   const waitUi = (expression, label) => waitFor(() => evaluate(expression), label)
   const ids = (selector) => evaluate(`[...document.querySelectorAll(${JSON.stringify(`${selector} [data-conversation-id]`)})].map((item) => item.dataset.conversationId)`)
-  const recentSelector = '.desktop-sidebar .recent-conversation-group'
-  const scheduledSelector = '.desktop-sidebar .scheduled-conversation-group'
+  const activitySelector = '.desktop-sidebar .recent-conversation-group'
+  const clickRecentMenu = async (label, scope = '.desktop-sidebar') => {
+    const clicked = await evaluate(`(() => {
+      const item = [...document.querySelectorAll(${JSON.stringify(`${scope} .recent-conversation-group .ant-segmented-item`)})]
+        .find((candidate) => candidate.textContent.trim() === ${JSON.stringify(label)});
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`)
+    assert.equal(clicked, true, `recent menu ${label}`)
+  }
+  const menuLayout = (scope = '.desktop-sidebar') => evaluate(`[...document.querySelectorAll(${JSON.stringify(`${scope} .recent-conversation-group .ant-segmented-item`)})].map((item) => {
+    const rect = item.getBoundingClientRect();
+    return { label: item.textContent.trim(), left: rect.left, right: rect.right, top: rect.top, selected: item.classList.contains('ant-segmented-item-selected-text') };
+  })`)
   const key = async (value, code, virtualKey) => {
     await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: value, code, windowsVirtualKeyCode: virtualKey, nativeVirtualKeyCode: virtualKey })
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: value, code, windowsVirtualKeyCode: virtualKey, nativeVirtualKeyCode: virtualKey })
@@ -204,90 +217,89 @@ try {
   await send('Runtime.enable')
   await send('Page.enable')
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
-  await waitUi(`Boolean(document.querySelector('.desktop-sidebar .recent-conversation-group') && document.querySelector('.desktop-sidebar .scheduled-conversation-group') && window.astraDesktop)`, 'separate recent and scheduled groups')
+  await waitUi(`Boolean(document.querySelector('.desktop-sidebar .recent-conversation-group .ant-segmented') && window.astraDesktop)`, 'recent task menus')
   await evaluate(`(() => {
     const group = document.querySelector('.desktop-sidebar .workspace-group');
     if (group && !group.classList.contains('is-collapsed')) group.querySelector('.workspace-group-toggle')?.click();
   })()`)
   await waitUi(`document.querySelector('.desktop-sidebar .workspace-group')?.classList.contains('is-collapsed')`, 'workspace collapsed')
 
-  const recentIds = await ids(recentSelector)
-  const scheduledIds = await ids(scheduledSelector)
+  const recentIds = await ids(activitySelector)
   assert.equal(recentIds.length, 10)
-  assert.equal(scheduledIds.length, 10)
   assert(recentIds.every((id) => id.startsWith('ordinary-')))
-  assert(scheduledIds.every((id) => id.startsWith('scheduled-')))
-  assert.deepEqual(recentIds.filter((id) => id.startsWith('scheduled-')), [])
-  assert.equal([...(await ids(recentSelector)), ...(await ids(scheduledSelector))].includes('scheduled-archived-00'), false)
-  assert.equal(await evaluate(`(() => {
-    const recent = document.querySelector('.recent-conversation-group');
-    const scheduled = document.querySelector('.scheduled-conversation-group');
-    return Boolean(recent && scheduled && (recent.compareDocumentPosition(scheduled) & Node.DOCUMENT_POSITION_FOLLOWING));
-  })()`), true)
+  assert.equal(recentIds.includes('scheduled-archived-00'), false)
+  const initialMenu = await menuLayout()
+  assert.deepEqual(initialMenu.map((item) => item.label), ['最近', '最近定时任务'])
+  assert.deepEqual(initialMenu.filter((item) => item.selected).map((item) => item.label), ['最近'])
+  assert.equal(initialMenu[0].right <= initialMenu[1].left && Math.abs(initialMenu[0].top - initialMenu[1].top) < 2, true, JSON.stringify(initialMenu))
   await evaluate(`document.querySelector('.desktop-sidebar .conversation-list').scrollTop = 0`)
-  await screenshot('01-separated-1440')
+  await screenshot('01-recent-tasks-1440')
 
-  await evaluate(`document.querySelector('.scheduled-conversation-group .recent-conversation-toggle').click()`)
-  await waitUi(`document.querySelectorAll('.scheduled-conversation-group [data-conversation-id]').length === 0`, 'scheduled collapsed')
-  assert.equal((await ids(recentSelector)).length, 10)
-  assert.equal(await evaluate(`document.querySelector('.scheduled-conversation-group .recent-conversation-toggle').getAttribute('aria-expanded')`), 'false')
+  await clickRecentMenu('最近定时任务')
+  await waitUi(`document.querySelectorAll('${activitySelector} [data-conversation-id]').length === 10 && document.querySelector('${activitySelector} [data-conversation-id]')?.dataset.conversationId.startsWith('scheduled-')`, 'scheduled menu selected')
+  const scheduledIds = await ids(activitySelector)
+  assert(scheduledIds.every((id) => id.startsWith('scheduled-')))
+  assert.deepEqual(scheduledIds.filter((id) => id.startsWith('ordinary-')), [])
+  assert.deepEqual((await menuLayout()).filter((item) => item.selected).map((item) => item.label), ['最近定时任务'])
+  await screenshot('02-recent-scheduled-1440')
 
-  await evaluate(`document.querySelector('.recent-conversation-group .recent-conversation-toggle').click()`)
-  await waitUi(`document.querySelectorAll('.recent-conversation-group [data-conversation-id]').length === 0`, 'recent collapsed')
-  assert.equal((await ids(scheduledSelector)).length, 0)
-  await evaluate(`document.querySelector('.scheduled-conversation-group .recent-conversation-toggle').click()`)
-  await waitUi(`document.querySelectorAll('.scheduled-conversation-group [data-conversation-id]').length === 10`, 'scheduled expanded independently')
-  assert.equal((await ids(recentSelector)).length, 0)
-  await screenshot('02-independent-collapse-1440')
-
-  await evaluate(`document.querySelector('.scheduled-conversation-group .recent-conversation-toggle').focus()`)
+  await evaluate(`document.querySelector('${activitySelector} .ant-segmented-item-selected-text input')?.focus()`)
   await key('Shift', 'ShiftLeft', 16)
-  assert.equal(await evaluate(`document.querySelector('.scheduled-conversation-group .recent-conversation-toggle').matches(':focus-visible')`), true)
-  await key(' ', 'Space', 32)
-  await waitUi(`document.querySelector('.scheduled-conversation-group .recent-conversation-toggle').getAttribute('aria-expanded') === 'false'`, 'keyboard collapse')
-  await key(' ', 'Space', 32)
-  await waitUi(`document.querySelector('.scheduled-conversation-group .recent-conversation-toggle').getAttribute('aria-expanded') === 'true'`, 'keyboard expand')
-  await evaluate(`document.querySelector('.recent-conversation-group .recent-conversation-toggle').click()`)
-  await waitUi(`document.querySelectorAll('.recent-conversation-group [data-conversation-id]').length === 10`, 'recent expanded independently')
+  assert.equal(await evaluate(`document.querySelector('${activitySelector} .ant-segmented-item-selected-text input').matches(':focus-visible')`), true)
+  await key('ArrowLeft', 'ArrowLeft', 37)
+  await waitUi(`document.querySelectorAll('${activitySelector} [data-conversation-id]').length === 10 && document.querySelector('${activitySelector} [data-conversation-id]')?.dataset.conversationId.startsWith('ordinary-')`, 'keyboard recent menu')
+  await key('ArrowRight', 'ArrowRight', 39)
+  await waitUi(`document.querySelectorAll('${activitySelector} [data-conversation-id]').length === 10 && document.querySelector('${activitySelector} [data-conversation-id]')?.dataset.conversationId.startsWith('scheduled-')`, 'keyboard scheduled menu')
 
-  await evaluate(`(() => {
-    const list = document.querySelector('.desktop-sidebar .conversation-list');
-    list.scrollTop = list.scrollHeight;
-  })()`)
-  await waitUi(`document.querySelectorAll('.recent-conversation-group [data-conversation-id]').length === 12 && document.querySelectorAll('.scheduled-conversation-group [data-conversation-id]').length === 12`, 'both groups incrementally loaded')
-  assert.equal(new Set(await ids(scheduledSelector)).size, 12)
+  await evaluate(`document.querySelector('${activitySelector} .workspace-show-more').click()`)
+  await waitUi(`document.querySelectorAll('${activitySelector} [data-conversation-id]').length === 12`, 'scheduled incrementally loaded')
+  assert.equal(new Set(await ids(activitySelector)).size, 12)
+  await clickRecentMenu('最近')
+  await waitUi(`document.querySelectorAll('${activitySelector} [data-conversation-id]').length === 10 && document.querySelector('${activitySelector} [data-conversation-id]')?.dataset.conversationId.startsWith('ordinary-')`, 'recent menu restored')
+  await evaluate(`document.querySelector('${activitySelector} .workspace-show-more').click()`)
+  await waitUi(`document.querySelectorAll('${activitySelector} [data-conversation-id]').length === 12`, 'recent incrementally loaded')
 
   const openedScheduled = scheduled[0].chat.id
-  await evaluate(`document.querySelector('.scheduled-conversation-group [data-conversation-id=${JSON.stringify(openedScheduled)}] .conversation-select').click()`)
+  await clickRecentMenu('最近定时任务')
+  await waitUi(`document.querySelectorAll('${activitySelector} [data-conversation-id]').length === 12`, 'scheduled list restored')
+  await evaluate(`document.querySelector('${activitySelector} [data-conversation-id=${JSON.stringify(openedScheduled)}] .conversation-select').click()`)
   await waitUi(`window.astraDesktop.getSnapshot().then((snapshot) => snapshot.settings.activeConversationId === ${JSON.stringify(openedScheduled)})`, 'scheduled conversation opened')
   const openedRecent = ordinary[0].chat.id
-  await evaluate(`document.querySelector('.recent-conversation-group [data-conversation-id=${JSON.stringify(openedRecent)}] .conversation-select').click()`)
+  await clickRecentMenu('最近')
+  await waitUi(`document.querySelectorAll('${activitySelector} [data-conversation-id]').length === 12`, 'recent list restored')
+  await evaluate(`document.querySelector('${activitySelector} [data-conversation-id=${JSON.stringify(openedRecent)}] .conversation-select').click()`)
   await waitUi(`window.astraDesktop.getSnapshot().then((snapshot) => snapshot.settings.activeConversationId === ${JSON.stringify(openedRecent)})`, 'ordinary conversation opened')
 
   viewport = { width: 390, height: 844, dpr: 1 }
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: false })
   await evaluate(`document.querySelector('button[aria-label="打开导航"]').click()`)
-  await waitUi(`Boolean(document.querySelector('.ant-drawer-open .recent-conversation-group') && document.querySelector('.ant-drawer-open .scheduled-conversation-group'))`, 'narrow navigation groups')
+  await waitUi(`Boolean(document.querySelector('.ant-drawer-open .recent-conversation-group .ant-segmented'))`, 'narrow recent task menus')
   assert((await ids('.ant-drawer-open .recent-conversation-group')).every((id) => id.startsWith('ordinary-')))
-  assert((await ids('.ant-drawer-open .scheduled-conversation-group')).every((id) => id.startsWith('scheduled-')))
   await delay(300)
-  const narrowMetrics = await evaluate(`(() => ({
-    bodyWidth: document.body.scrollWidth,
-    viewportWidth: window.innerWidth,
-    groups: [...document.querySelectorAll('.ant-drawer-open .recent-conversation-heading')].map((group) => {
-      const rect = group.getBoundingClientRect();
-      return { left: rect.left, right: rect.right, width: rect.width };
-    }),
-  }))()`)
-  await evaluate(`document.querySelector('.ant-drawer-open .conversation-list').scrollTop = 0`)
-  await screenshot('03-separated-390')
+  const narrowMenu = await menuLayout('.ant-drawer-open')
+  assert.deepEqual(narrowMenu.map((item) => item.label), ['最近', '最近定时任务'])
+  const narrowMetrics = {
+    bodyWidth: await evaluate('document.body.scrollWidth'),
+    viewportWidth: await evaluate('window.innerWidth'),
+    menu: narrowMenu,
+  }
   assert.equal(
-    narrowMetrics.bodyWidth <= narrowMetrics.viewportWidth && narrowMetrics.groups.every((rect) => rect.left >= 0 && rect.right <= narrowMetrics.viewportWidth && rect.width > 0),
+    narrowMetrics.bodyWidth <= narrowMetrics.viewportWidth
+      && narrowMenu[0].right <= narrowMenu[1].left + 0.01
+      && narrowMenu.every((rect) => rect.left >= 0 && rect.right <= narrowMetrics.viewportWidth && rect.right > rect.left),
     true,
     JSON.stringify(narrowMetrics),
   )
+  await clickRecentMenu('最近定时任务', '.ant-drawer-open')
+  await waitUi(`document.querySelectorAll('.ant-drawer-open .recent-conversation-group [data-conversation-id]').length === 10 && document.querySelector('.ant-drawer-open .recent-conversation-group [data-conversation-id]')?.dataset.conversationId.startsWith('scheduled-')`, 'narrow scheduled menu selected')
+  assert((await ids('.ant-drawer-open .recent-conversation-group')).every((id) => id.startsWith('scheduled-')))
+  assert.deepEqual((await menuLayout('.ant-drawer-open')).filter((item) => item.selected).map((item) => item.label), ['最近定时任务'])
+  await evaluate(`document.querySelector('.ant-drawer-open .recent-conversation-group .workspace-show-more').click()`)
+  await waitUi(`document.querySelectorAll('.ant-drawer-open .recent-conversation-group [data-conversation-id]').length === 12`, 'narrow scheduled incrementally loaded')
+  await evaluate(`document.querySelector('.ant-drawer-open .conversation-list').scrollTop = 0`)
+  await screenshot('03-recent-scheduled-390')
   assert.deepEqual(errors, [])
-  pass('adjacent independent groups preserve filtering, collapse, keyboard, pagination, opening and narrow layout')
+  pass('side-by-side recent task menus switch ordinary and scheduled lists with keyboard, pagination and narrow layout')
   await writeResult(true)
 } catch (error) {
   const debug = debugEvaluate ? await debugEvaluate(`(async () => {
@@ -298,6 +310,16 @@ try {
       conversationCount: snapshot?.conversations?.length,
       scheduledCount: snapshot?.conversations?.filter((item) => item.scheduledTaskId).length,
       conversationIds: snapshot?.conversations?.slice(0, 5).map((item) => item.id),
+      activeElement: document.activeElement?.outerHTML.slice(0, 500),
+      menus: [...document.querySelectorAll('.recent-conversation-group .ant-segmented')].map((menu) => ({
+        text: menu.textContent,
+        items: [...menu.querySelectorAll('.ant-segmented-item')].map((item) => ({
+          text: item.textContent,
+          className: item.className,
+          checked: item.querySelector('input')?.checked,
+          focused: item.querySelector('input') === document.activeElement,
+        })),
+      })),
     };
   })()`).catch((debugError) => String(debugError)) : 'renderer unavailable'
   if (captureFailure) await captureFailure('failure').catch(() => {})

@@ -1,6 +1,6 @@
 import { ui } from '@shared/ui-language'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode, type TouchEvent, type WheelEvent } from 'react'
-import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Grid, Image, Input, Listy, Modal, Progress, Select, Skeleton, Switch, Tabs, Tag, Tooltip, type MenuProps } from 'antd'
+import { App as AntApp, Alert, Button, Checkbox, ConfigProvider, Drawer, Dropdown, Empty, Grid, Image, Input, Listy, Modal, Progress, Segmented, Select, Skeleton, Switch, Tabs, Tag, Tooltip, type MenuProps } from 'antd'
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -211,13 +211,14 @@ type WorkspaceAction = 'pin' | 'rename' | 'appearance' | 'open' | 'archive' | 'r
 const WORKSPACE_CONVERSATION_PREVIEW_COUNT = 15
 const RECENT_CONVERSATION_PAGE_SIZE = 10
 
+type RecentSidebarView = 'recent' | 'scheduled'
+
 type SidebarDisplayGroup = {
   key: string
   label: string
   items: Conversation[]
   workspace?: Workspace
   recent?: boolean
-  scheduled?: boolean
   totalItems?: number
   collapsed?: boolean
   showAll?: boolean
@@ -324,9 +325,8 @@ const Sidebar = memo(function Sidebar({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [openWorkspaceMenuId, setOpenWorkspaceMenuId] = useState<string | null>(null)
   const [workspacePageSizes, setWorkspacePageSizes] = useState<Record<string, number>>({})
-  const [recentCollapsed, setRecentCollapsed] = useState(false)
+  const [recentView, setRecentView] = useState<RecentSidebarView>('recent')
   const [recentVisibleCount, setRecentVisibleCount] = useState(RECENT_CONVERSATION_PAGE_SIZE)
-  const [scheduledCollapsed, setScheduledCollapsed] = useState(false)
   const [scheduledVisibleCount, setScheduledVisibleCount] = useState(RECENT_CONVERSATION_PAGE_SIZE)
   const [searchResult, setSearchResult] = useState<{ query: string; authRevision: number; results: ConversationSearchResult[] } | null>(null)
   const searchById = useMemo(() => new Map(
@@ -367,21 +367,14 @@ const Sidebar = memo(function Sidebar({
   const workspaceItems = useMemo(() => new Map<string, Conversation[]>(
     snapshot.workspaces.map((workspace) => [workspace.id, buildWorkspaceConversationItems(conversations, workspace.id)] as const),
   ), [conversations, snapshot.workspaces])
+  const activityItems = recentView === 'recent' ? recentItems : scheduledItems
+  const activityVisibleCount = recentView === 'recent' ? recentVisibleCount : scheduledVisibleCount
   const recentGroup: SidebarDisplayGroup = {
-    key: 'recent',
+    key: 'recent-activity',
     label: ui("最近"),
     recent: true,
-    totalItems: recentItems.length,
-    collapsed: !batchMode && recentCollapsed,
-    items: batchMode ? recentItems : recentCollapsed ? [] : recentItems.slice(0, recentVisibleCount),
-  }
-  const scheduledGroup: SidebarDisplayGroup = {
-    key: 'scheduled',
-    label: ui("定时任务"),
-    scheduled: true,
-    totalItems: scheduledItems.length,
-    collapsed: !batchMode && scheduledCollapsed,
-    items: batchMode ? scheduledItems : scheduledCollapsed ? [] : scheduledItems.slice(0, scheduledVisibleCount),
+    totalItems: activityItems.length,
+    items: batchMode ? activityItems : activityItems.slice(0, activityVisibleCount),
   }
   const displayGroups: SidebarDisplayGroup[] = groupedView
     ? [
@@ -400,8 +393,7 @@ const Sidebar = memo(function Sidebar({
           items: collapsed ? [] : showAll ? allItems : allItems.slice(0, visibleCount),
         }
       }),
-      ...(recentItems.length > 0 ? [recentGroup] : []),
-      ...(scheduledItems.length > 0 ? [scheduledGroup] : []),
+      ...(recentItems.length + scheduledItems.length > 0 ? [recentGroup] : []),
     ]
     : groups
   const displayedIds = displayGroups.flatMap((group) => group.items.map((conversation) => conversation.id))
@@ -575,31 +567,28 @@ const Sidebar = memo(function Sidebar({
           const element = event.currentTarget
           if (!groupedView || batchMode) return
           if (element.scrollHeight - element.scrollTop - element.clientHeight > 80) return
-          if (!recentCollapsed && recentVisibleCount < recentItems.length) {
+          if (recentView === 'recent' && recentVisibleCount < recentItems.length) {
             setRecentVisibleCount((count) => Math.min(count + RECENT_CONVERSATION_PAGE_SIZE, recentItems.length))
           }
-          if (!scheduledCollapsed && scheduledVisibleCount < scheduledItems.length) {
+          if (recentView === 'scheduled' && scheduledVisibleCount < scheduledItems.length) {
             setScheduledVisibleCount((count) => Math.min(count + RECENT_CONVERSATION_PAGE_SIZE, scheduledItems.length))
           }
         }}
       >
-        {displayGroups.filter((group) => group.workspace || group.recent || group.scheduled || group.items.length > 0).map((group) => (
-          <section className={group.workspace ? `workspace-group ${group.collapsed ? 'is-collapsed' : ''}` : `conversation-group ${group.recent ? 'recent-conversation-group' : group.scheduled ? 'scheduled-conversation-group' : ''}`} key={group.key} aria-label={group.label}>
-            {group.workspace ? renderWorkspaceHeader(group.workspace, Boolean(group.collapsed)) : group.recent || group.scheduled ? (
+        {displayGroups.filter((group) => group.workspace || group.recent || group.items.length > 0).map((group) => (
+          <section className={group.workspace ? `workspace-group ${group.collapsed ? 'is-collapsed' : ''}` : `conversation-group ${group.recent ? 'recent-conversation-group' : ''}`} key={group.key} aria-label={group.label}>
+            {group.workspace ? renderWorkspaceHeader(group.workspace, Boolean(group.collapsed)) : group.recent ? (
               <h2 className="recent-conversation-heading">
-                <span>{group.label}</span>
-                <Button
-                  type="text"
+                <Segmented
+                  block
                   size="small"
-                  icon={group.collapsed ? <RightOutlined /> : <DownOutlined />}
-                  aria-label={group.recent
-                    ? ui`${group.collapsed ? ui("展开") : ui("收起")}最近会话`
-                    : ui`${group.collapsed ? ui("展开") : ui("收起")}定时任务`}
-                  aria-expanded={!group.collapsed}
-                  className="recent-conversation-toggle"
-                  onClick={() => group.recent
-                    ? setRecentCollapsed((value) => !value)
-                    : setScheduledCollapsed((value) => !value)}
+                  value={recentView}
+                  onChange={(value) => setRecentView(value as RecentSidebarView)}
+                  options={[
+                    { value: 'recent', label: ui("最近") },
+                    { value: 'scheduled', label: ui("最近定时任务") },
+                  ]}
+                  aria-label={ui("最近")}
                 />
               </h2>
             ) : <h2>{group.label}</h2>}
@@ -608,7 +597,7 @@ const Sidebar = memo(function Sidebar({
               const parent = conversation.parentId ? conversationById.get(conversation.parentId) : undefined
               const menuId = `${group.key}:${conversation.id}`
               const isRunning = snapshot.runningConversationIds.includes(conversation.id)
-              const activityDate = group.recent || group.scheduled ? recentConversationDate(conversation) : conversation.updatedAt
+              const activityDate = group.recent ? recentConversationDate(conversation) : conversation.updatedAt
               const rowClassName = `conversation-item branch-depth-${branchDepth} ${(pendingConversationId ?? snapshot.settings.activeConversationId) === conversation.id ? 'active' : ''} ${isRunning ? 'is-running' : ''} ${openMenuId === menuId ? 'menu-open' : ''} ${selected.has(conversation.id) ? 'is-selected' : ''} ${conversation.unread ? 'is-unread' : ''}`
               const menuItems: MenuProps['items'] = [
                 { key: 'rename', label: ui("重命名"), icon: <EditOutlined /> },
@@ -707,7 +696,7 @@ const Sidebar = memo(function Sidebar({
               )
             })}
             {group.recent && !group.collapsed && !batchMode && group.items.length < (group.totalItems || 0) && (
-              <Button type="text" className="workspace-show-more" onClick={() => setRecentVisibleCount((count) => Math.min(count + RECENT_CONVERSATION_PAGE_SIZE, group.totalItems || 0))}>{ui`展示更早的会话（还有 ${(group.totalItems || 0) - group.items.length} 条）`}</Button>
+              <Button type="text" className="workspace-show-more" onClick={() => (recentView === 'recent' ? setRecentVisibleCount : setScheduledVisibleCount)((count) => Math.min(count + RECENT_CONVERSATION_PAGE_SIZE, group.totalItems || 0))}>{ui`展示更早的会话（还有 ${(group.totalItems || 0) - group.items.length} 条）`}</Button>
             )}
             {group.workspace && !group.collapsed && group.totalItems === 0 && (
               <div className="workspace-conversation-empty">{ui("暂无会话")}</div>
