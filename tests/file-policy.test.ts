@@ -28,6 +28,30 @@ describe('file policy', () => {
     expect(() => parseFileDataUrl({ name: 'notes.txt', mimeType: 'text/plain', size: text.length + 1, dataUrl: `data:text/plain;base64,${text.toString('base64')}` })).toThrow('大小校验失败')
   })
 
+  it('accepts ZIP, TAR and compressed TAR signatures', () => {
+    const zip = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0])
+    const zipFile = parseFileDataUrl({ name: 'archive.zip', mimeType: 'application/zip', size: zip.length, dataUrl: `data:application/zip;base64,${zip.toString('base64')}` })
+    expect(zipFile).toMatchObject({ kind: 'archive', extension: 'zip' })
+    const tar = Buffer.alloc(512)
+    tar.write('ustar', 257, 'ascii')
+    const tarFile = parseFileDataUrl({ name: 'archive.tar', mimeType: 'application/x-tar', size: tar.length, dataUrl: `data:application/x-tar;base64,${tar.toString('base64')}` })
+    expect(tarFile).toMatchObject({ kind: 'archive', extension: 'tar' })
+    const gzip = Buffer.from([0x1f, 0x8b, 0, 0])
+    const tgzFile = parseFileDataUrl({ name: 'archive.tar.gz', mimeType: 'application/gzip', size: gzip.length, dataUrl: `data:application/gzip;base64,${gzip.toString('base64')}` })
+    expect(tgzFile).toMatchObject({ kind: 'archive', extension: 'tar.gz' })
+    expect(() => parseFileDataUrl({ name: 'bad.zip', mimeType: 'application/zip', size: 3, dataUrl: `data:application/zip;base64,${Buffer.from('bad').toString('base64')}` })).toThrow('压缩包内容与格式不匹配')
+  })
+
+  it('adds archive extraction paths and binary-read guidance to the model prompt', () => {
+    const prompt = withFilePrompt('分析压缩包', [{
+      id: '1', name: 'source.zip', mimeType: 'application/zip', size: 100, path: '/app/attachments/source.zip', kind: 'archive', extractedText: '目录清单：\nsrc/index.ts',
+      archive: { extractionRoot: '/app/attachments/source.files', fileCount: 1, totalBytes: 20 },
+    }])
+    expect(prompt).toContain('/app/attachments/source.files')
+    expect(prompt).toContain('不要读取压缩包二进制')
+    expect(prompt).toContain('src/index.ts')
+  })
+
   it('keeps protocol URLs inside the image host and strips path components', () => {
     expect(attachmentProtocolUrl('abc.png')).toBe('astra-attachment://image/abc.png')
     expect(sanitizeAttachmentName('../../private/photo.png')).toBe('photo.png')

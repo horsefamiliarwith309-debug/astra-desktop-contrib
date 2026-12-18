@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import JSZip from 'jszip'
 
 const state = vi.hoisted(() => ({
   userData: '',
@@ -23,7 +24,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../src/main/image-ocr', () => ({ analyzeImage: vi.fn().mockResolvedValue({ extractedText: '' }) }))
 
-import { publishFileAttachment, registerAttachmentProtocol } from '../src/main/attachments'
+import { publishFileAttachment, registerAttachmentProtocol, saveFileAttachments } from '../src/main/attachments'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
 const roots: string[] = []
@@ -57,6 +58,57 @@ describe('attachment protocol', () => {
       expect(response.status).toBe(200)
       expect(response.headers.get('content-type')).toBe('image/jpeg')
     }
+  })
+})
+
+describe('saveFileAttachments', () => {
+  const input = (name: string, content: string) => ({
+    name,
+    mimeType: 'text/plain',
+    size: Buffer.byteLength(content),
+    dataUrl: `data:text/plain;base64,${Buffer.from(content).toString('base64')}`,
+  })
+
+  it('persists five attachments in one message', async () => {
+    state.userData = await temporaryRoot()
+    const files = Array.from({ length: 5 }, (_, index) => input(`note-${index + 1}.txt`, `ATTACHMENT_${index + 1}`))
+    const attachments = await saveFileAttachments(files)
+    expect(attachments).toHaveLength(5)
+    expect(attachments.map((attachment) => attachment.name)).toEqual(files.map((file) => file.name))
+    for (const [index, attachment] of attachments.entries()) {
+      expect(await readFile(attachment.path, 'utf8')).toBe(`ATTACHMENT_${index + 1}`)
+    }
+  })
+
+  it('rejects more than the configured count with a dynamic message', async () => {
+    state.userData = await temporaryRoot()
+    const files = Array.from({ length: 21 }, (_, index) => input(`note-${index}.txt`, 'x'))
+    await expect(saveFileAttachments(files)).rejects.toThrow('每条消息最多添加 20 个文件')
+  })
+
+  it('rejects an excessive declared aggregate size before decoding', async () => {
+    state.userData = await temporaryRoot()
+    const files = [
+      { ...input('a.txt', 'a'), size: 30 * 1024 * 1024 },
+      { ...input('b.txt', 'b'), size: 30 * 1024 * 1024 },
+    ]
+    await expect(saveFileAttachments(files)).rejects.toThrow('总大小不能超过 50 MB')
+  })
+
+  it('persists a ZIP with its manifest and isolated extraction directory', async () => {
+    state.userData = await temporaryRoot()
+    const zip = new JSZip()
+    zip.file('docs/readme.txt', 'ZIP_ATTACHMENT_OK')
+    zip.file('data/value.json', '{"ok":true}')
+    const buffer = await zip.generateAsync({ type: 'nodebuffer' })
+    const [attachment] = await saveFileAttachments([{
+      name: 'source.zip', mimeType: 'application/zip', size: buffer.length,
+      dataUrl: `data:application/zip;base64,${buffer.toString('base64')}`,
+    }])
+    expect(attachment).toMatchObject({ kind: 'archive', archive: { fileCount: 2 } })
+    expect(await readFile(`${attachment.path}.contents.txt`, 'utf8')).toContain('docs/readme.txt')
+    expect(await readFile(path.join(attachment.archive!.extractionRoot, 'docs', 'readme.txt'), 'utf8')).toBe('ZIP_ATTACHMENT_OK')
+    expect(attachment.extractedText).toContain('ZIP_ATTACHMENT_OK')
   })
 })
 

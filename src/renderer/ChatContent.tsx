@@ -557,7 +557,7 @@ export const MessageView = memo(function MessageView({
               {message.attachments.map((attachment) => attachment.url && (attachment.kind === 'image' || !attachment.kind) ? (
                 <AttachmentImage key={attachment.id} attachment={attachment} onOpenDocument={onOpenDocument} />
               ) : (
-                <AttachmentFileRow key={attachment.id} attachment={attachment} description={attachment.extractedText ? ui("已提取内容") : ui("原文件")} onOpenDocument={onOpenDocument} externalOpen />
+                <AttachmentFileRow key={attachment.id} attachment={attachment} description={attachment.archive ? ui`${attachment.archive.fileCount} 个文件 · 已安全解压` : attachment.extractedText ? ui("已提取内容") : ui("原文件")} onOpenDocument={onOpenDocument} externalOpen />
               ))}
             </div>
           )}

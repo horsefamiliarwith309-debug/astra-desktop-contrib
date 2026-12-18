@@ -31,7 +31,9 @@
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
-    "remark-gfm": "4.0.1"
+    "remark-gfm": "4.0.1",
+    "tar-stream": "^3.3.0",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "@ant-design/cli": "6.7.2",
@@ -40,6 +42,8 @@
     "@types/node": "24.10.0",
     "@types/react": "19.2.13",
     "@types/react-dom": "19.2.3",
+    "@types/tar-stream": "^3.1.5",
+    "@types/yauzl": "^3.4.0",
     "@vitejs/plugin-react": "5.1.2",
     "electron": "45.5.0",
     "electron-builder": "26.18.0",

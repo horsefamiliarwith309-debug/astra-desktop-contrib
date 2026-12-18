@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { classifyFile } from '@shared/files'
@@ -38,6 +39,7 @@ function previewKind(file: string): DocumentPreview['kind'] | null {
   const extension = path.extname(file).toLowerCase()
   const definition = classifyFile(file)
   if (!definition) return null
+  if (definition.kind === 'archive') return 'text'
   if (extension === '.tex') return 'latex'
   if (definition.kind !== 'text' || SPREADSHEET_EXTENSIONS.has(extension)) return 'viewer'
   if (MARKDOWN_EXTENSIONS.has(extension)) return 'markdown'
@@ -46,8 +48,22 @@ function previewKind(file: string): DocumentPreview['kind'] | null {
 }
 
 export function supportsDocumentPreview(file: string, size: number): boolean {
+  if (classifyFile(file)?.kind === 'archive') return size <= MAX_VIEWER_BYTES && existsSync(`${file}.contents.txt`)
   const kind = previewKind(file)
   return kind !== null && size <= (kind === 'viewer' ? MAX_VIEWER_BYTES : MAX_TEXT_BYTES)
+}
+
+async function readArchiveManifest(workspacePath: string, archivePath: string): Promise<string> {
+  let manifestPath: string
+  try {
+    manifestPath = await resolveDocumentFile(workspacePath, `${archivePath}.contents.txt`)
+  } catch (error) {
+    if (error instanceof Error && error.message === '文档不存在。') throw new Error('压缩包目录清单不存在，请重新上传后再预览。')
+    throw error
+  }
+  const info = await stat(manifestPath)
+  if (info.size > MAX_TEXT_BYTES) throw new Error('压缩包目录清单超过 2 MB，暂不支持内嵌预览。')
+  return readFile(manifestPath, 'utf8')
 }
 
 export async function readDocumentPreview(workspacePath: string, value: string, options: DocumentPreviewOptions = {}): Promise<DocumentPreview> {
@@ -55,12 +71,17 @@ export async function readDocumentPreview(workspacePath: string, value: string, 
   const info = await stat(resolved)
   const kind = previewKind(resolved)
   if (!kind) throw new Error('该文件类型暂不支持内嵌预览。')
+  const definition = classifyFile(resolved)!
+  if (definition.kind === 'archive') {
+    if (info.size > MAX_VIEWER_BYTES) throw new Error('压缩包超过 20 MB，暂不支持内嵌预览。')
+    const content = await readArchiveManifest(workspacePath, resolved)
+    return { name: path.basename(resolved), path: resolved, content, kind: 'text', truncated: false, mimeType: 'text/plain' }
+  }
   const maxBytes = kind === 'viewer' ? MAX_VIEWER_BYTES : MAX_TEXT_BYTES
   if (info.size > maxBytes) {
     const limit = kind === 'viewer' ? '20 MB' : '2 MB'
     throw new Error(`文档超过 ${limit}，暂不支持内嵌预览。`)
   }
-  const definition = classifyFile(resolved)!
   if (kind === 'viewer') {
     const buffer = await readFile(resolved)
     return {

@@ -87,10 +87,51 @@ describe('document preview', () => {
     await expect(readDocumentPreview(root, 'docs/missing.md')).rejects.toThrow('文档不存在')
   })
 
-  it('rejects unsupported file types', async () => {
+  it('reads an archive manifest instead of treating binary content as text', async () => {
     const root = await workspace()
     const file = path.join(root, 'archive.zip')
-    await writeFile(file, 'zip')
+    await writeFile(file, Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+    expect(supportsDocumentPreview(file, 4)).toBe(false)
+    await writeFile(`${file}.contents.txt`, '目录清单：\ndocs/readme.txt')
+    expect(supportsDocumentPreview(file, 4)).toBe(true)
+    await expect(readDocumentPreview(root, file)).resolves.toMatchObject({
+      kind: 'text',
+      mimeType: 'text/plain',
+      content: '目录清单：\ndocs/readme.txt',
+    })
+  })
+
+  it('accepts an archive above the text limit but within the archive limit', async () => {
+    const root = await workspace()
+    const file = path.join(root, 'large.zip')
+    await writeFile(file, Buffer.alloc(2_000_001))
+    await writeFile(`${file}.contents.txt`, '目录清单：\nlarge.txt')
+    await expect(readDocumentPreview(root, file)).resolves.toMatchObject({ kind: 'text', content: '目录清单：\nlarge.txt' })
+  })
+
+  it('rejects a manifest symlink that escapes the workspace', async () => {
+    const root = await workspace()
+    const outside = await workspace()
+    const secret = path.join(outside, 'secret.txt')
+    const file = path.join(root, 'linked.zip')
+    await writeFile(secret, 'OUTSIDE_MANIFEST_SECRET')
+    await writeFile(file, Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+    await symlink(secret, `${file}.contents.txt`)
+    await expect(readDocumentPreview(root, file)).rejects.toThrow('只能预览当前工作区内的文档')
+  })
+
+  it('rejects an oversized manifest before reading it', async () => {
+    const root = await workspace()
+    const file = path.join(root, 'oversized.zip')
+    await writeFile(file, Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+    await writeFile(`${file}.contents.txt`, 'x'.repeat(2_000_001))
+    await expect(readDocumentPreview(root, file)).rejects.toThrow('目录清单超过 2 MB')
+  })
+
+  it('rejects unsupported file types', async () => {
+    const root = await workspace()
+    const file = path.join(root, 'archive.rar')
+    await writeFile(file, 'rar')
     await expect(readDocumentPreview(root, file)).rejects.toThrow('暂不支持内嵌预览')
   })
 
