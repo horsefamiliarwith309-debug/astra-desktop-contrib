@@ -222,6 +222,12 @@ export type FileAttachmentInput = {
   dataUrl: string
 }
 
+export type ArchiveAttachment = {
+  extractionRoot: string
+  fileCount: number
+  totalBytes: number
+}
+
 /** An app-owned file attachment displayed in a persisted chat message. */
 export type FileAttachment = {
   id: string
@@ -234,6 +240,7 @@ export type FileAttachment = {
   extractedText?: string
   imageLabels?: string[]
   pageCount?: number
+  archive?: ArchiveAttachment
 }
 
 // --------------------------- Embedded browser ------------

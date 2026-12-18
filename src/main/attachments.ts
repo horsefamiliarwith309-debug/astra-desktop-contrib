@@ -1,9 +1,10 @@
 import { app, protocol, WebContentsView } from 'electron'
-import { mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { MAX_FILE_ATTACHMENTS, MAX_FILE_BYTES, MAX_IMAGE_BYTES } from '@shared/constants'
+import { MAX_ATTACHMENT_TOTAL_BYTES, MAX_FILE_ATTACHMENTS, MAX_FILE_BYTES, MAX_IMAGE_BYTES } from '@shared/constants'
 import { classifyFile } from '@shared/files'
 import type { FileAttachment, FileAttachmentInput } from '@shared/types'
+import { analyzeArchive } from './archive-analysis'
 import { analyzeDocument } from './document-analysis'
 import { attachmentProtocolUrl, parseFileDataUrl, parseImageDataUrl, sanitizeAttachmentName } from './file-policy'
 import { analyzeImage } from './image-ocr'
@@ -56,8 +57,15 @@ export function registerAttachmentProtocol(): void {
 
 export async function saveFileAttachments(files: FileAttachmentInput[]): Promise<FileAttachment[]> {
   if (!Array.isArray(files)) throw new Error('文件附件格式无效。')
-  if (files.length > MAX_FILE_ATTACHMENTS) throw new Error('每条消息最多添加 4 个文件。')
+  if (files.length > MAX_FILE_ATTACHMENTS) throw new Error(`每条消息最多添加 ${MAX_FILE_ATTACHMENTS} 个文件。`)
+  const declaredTotal = files.reduce((total, file) => total + Math.max(0, Number(file?.size) || 0), 0)
+  if (declaredTotal > MAX_ATTACHMENT_TOTAL_BYTES) {
+    throw new Error(`每条消息附件总大小不能超过 ${MAX_ATTACHMENT_TOTAL_BYTES / 1024 / 1024} MB。`)
+  }
   const prepared = files.map((file) => ({ ...parseFileDataUrl(file), name: sanitizeAttachmentName(String(file.name || 'file')) }))
+  if (prepared.reduce((total, file) => total + file.buffer.length, 0) > MAX_ATTACHMENT_TOTAL_BYTES) {
+    throw new Error(`每条消息附件总大小不能超过 ${MAX_ATTACHMENT_TOTAL_BYTES / 1024 / 1024} MB。`)
+  }
   if (prepared.length === 0) return []
   const root = attachmentRoot()
   await mkdir(root, { recursive: true })
@@ -68,11 +76,16 @@ export async function saveFileAttachments(files: FileAttachmentInput[]): Promise
       const id = crypto.randomUUID()
       const fileName = `${id}.${file.extension}`
       const filePath = path.join(root, fileName)
+      const extractionRoot = path.join(root, `${id}.files`)
+      const manifestPath = `${filePath}.contents.txt`
       await writeFile(filePath, file.buffer, { flag: 'wx' })
       created.push(filePath)
       const analysis = file.kind === 'image'
         ? await analyzeImage(filePath)
-        : await analyzeDocument(filePath, file.extension)
+        : file.kind === 'archive'
+          ? await analyzeArchive(filePath, file.extension, extractionRoot, manifestPath)
+          : await analyzeDocument(filePath, file.extension)
+      if (file.kind === 'archive') created.push(extractionRoot, manifestPath)
       attachments.push({
         id,
         name: file.name,
@@ -84,11 +97,12 @@ export async function saveFileAttachments(files: FileAttachmentInput[]): Promise
         extractedText: analysis.extractedText,
         ...('imageLabels' in analysis ? { imageLabels: analysis.imageLabels } : {}),
         ...('pageCount' in analysis ? { pageCount: analysis.pageCount } : {}),
+        ...('archive' in analysis ? { archive: analysis.archive } : {}),
       })
     }
     return attachments
   } catch (error) {
-    await Promise.all(created.map((filePath) => unlink(filePath).catch(() => undefined)))
+    await Promise.all(created.map((filePath) => rm(filePath, { recursive: true, force: true }).catch(() => undefined)))
     throw error
   }
 }
