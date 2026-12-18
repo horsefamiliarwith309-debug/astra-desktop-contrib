@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { annotatedFileName, hasRectangleArea, normalizedImagePoint, rectangleFromPoints, rectanglePixels } from '../src/renderer/image-annotation'
+import { annotatedFileName, hasRectangleArea, normalizedImagePoint, rectangleFromPoints, rectanglePixels, regionFileName } from '../src/renderer/image-annotation'
 
 describe('image annotation coordinates', () => {
   it.each([
@@ -54,5 +54,12 @@ describe('annotatedFileName', () => {
     expect(annotatedFileName('screen shot.jpg')).toBe('screen shot-annotated.png')
     expect(annotatedFileName('screen-annotated.png')).toBe('screen-annotated.png')
     expect(annotatedFileName('README')).toBe('README-annotated.png')
+  })
+})
+
+describe('regionFileName', () => {
+  it('creates a non-destructive PNG name for a quoted image region', () => {
+    expect(regionFileName('screen shot.jpg')).toBe('screen shot-region.png')
+    expect(regionFileName('screen-region.png')).toBe('screen-region.png')
   })
 })

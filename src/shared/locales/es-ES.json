@@ -2225,5 +2225,17 @@
   "正在加载图片": "Cargando imagen",
   "无法加载图片，请重试。": "No se pudo cargar la imagen. Inténtalo de nuevo.",
   "生成标注图片失败，请重试。": "No se pudo crear la imagen anotada. Inténtalo de nuevo.",
-  "拖拽以矩形框选": "Arrastra para dibujar un rectángulo"
+  "拖拽以矩形框选": "Arrastra para dibujar un rectángulo",
+  "每条消息最多引用 8 个附件选区。": "Puedes citar hasta 8 selecciones de adjuntos por mensaje.",
+  "已打开来源附件，但未找到原选区。": "Se abrió el adjunto de origen, pero no se encontró la selección original.",
+  "图片选区也会占用附件数量，每条消息最多添加 4 个文件。": "Las selecciones de imagen cuentan como adjuntos. Puedes añadir hasta 4 archivos por mensaje.",
+  "附件选区引用": "Referencias de selecciones de adjuntos",
+  "定位附件引用 {0}": "Localizar referencia de adjunto {0}",
+  "移除附件引用 {0}": "Eliminar referencia de adjunto {0}",
+  "生成图片选区失败，请重试。": "No se pudo crear la selección de imagen. Inténtalo de nuevo.",
+  "框选追问": "Seleccionar área para preguntar",
+  "引用选区": "Citar selección",
+  "拖拽框选要追问的图片区域": "Arrastra para seleccionar el área de la imagen sobre la que quieres preguntar",
+  "问问 Astra": "Preguntar a Astra",
+  "图片预览操作": "Acciones de vista previa de imagen"
 }

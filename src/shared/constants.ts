@@ -10,3 +10,6 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024
 export const MAX_FILE_ATTACHMENTS = 4
 
 export const MAX_CONVERSATION_REFERENCES = 5
+
+/** Maximum number of text or image selections quoted from document previews. */
+export const MAX_PREVIEW_REFERENCES = 8

@@ -3799,12 +3799,15 @@ async function recallQueuedMessage(revision: number, conversationId: string, mes
   if (saved?.attempt || saved?.unavailableFiles.length) throw new Error(ui("请先处理输入框中的草稿，再撤回排队消息。"))
   const references = [...new Map([...(saved?.draft.references ?? []), ...(message.conversationReferences ?? [])]
     .map(({ conversationId, title, workspaceName }) => [conversationId, { conversationId, title, workspaceName }])).values()]
+  const previewReferences = saved?.draft.previewReferences ?? []
   const draft = {
     text: [saved?.draft.text, message.text].filter(Boolean).join('\n\n'),
     files: [...(saved?.draft.files ?? []), ...files],
     references,
+    previewReferences,
   }
-  if (draft.files.length > MAX_FILE_ATTACHMENTS || draft.references.length > MAX_CONVERSATION_REFERENCES) {
+  const attachmentCount = draft.files.length + previewReferences.filter((reference) => reference.kind === 'image').length
+  if (attachmentCount > MAX_FILE_ATTACHMENTS || draft.references.length > MAX_CONVERSATION_REFERENCES) {
     throw new Error(ui("撤回会超过草稿的附件或引用数量限制，请先处理现有草稿。"))
   }
   // The draft and queue exclusion are durable before changing the history.

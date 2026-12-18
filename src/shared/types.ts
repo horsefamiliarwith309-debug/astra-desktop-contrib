@@ -27,10 +27,17 @@ export type InterjectionReceipt =
   | { action: 'stop' }
   | { action: 'queued' | 'guidance' | 'switch'; messageId: string }
 
+export type ComposerPreviewRegion = { x: number; y: number; width: number; height: number }
+
+export type ComposerPreviewReference =
+  | { id: string; kind: 'text'; path: string; name: string; text: string; viewMode?: 'rendered' | 'source' }
+  | { id: string; kind: 'image'; path: string; name: string; file: FileAttachmentInput; region: ComposerPreviewRegion }
+
 export type ComposerDraft = {
   text: string
   files: FileAttachmentInput[]
   references: Array<Pick<ConversationSearchResult, 'conversationId' | 'title' | 'workspaceName'>>
+  previewReferences: ComposerPreviewReference[]
 }
 export type ComposerDraftPatch = Partial<ComposerDraft>
 export type RecoveredComposerDraft = { key: string; draft: ComposerDraft; unavailableFiles: string[] }

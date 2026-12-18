@@ -2225,5 +2225,17 @@
   "正在加载图片": "Loading image",
   "无法加载图片，请重试。": "Unable to load the image. Please try again.",
   "生成标注图片失败，请重试。": "Failed to create the annotated image. Please try again.",
-  "拖拽以矩形框选": "Drag to draw a rectangle"
+  "拖拽以矩形框选": "Drag to draw a rectangle",
+  "每条消息最多引用 8 个附件选区。": "You can reference up to 8 attachment selections per message.",
+  "已打开来源附件，但未找到原选区。": "The source attachment is open, but the original selection could not be found.",
+  "图片选区也会占用附件数量，每条消息最多添加 4 个文件。": "Image selections count as attachments. You can add up to 4 files per message.",
+  "附件选区引用": "Attachment selection references",
+  "定位附件引用 {0}": "Locate attachment reference {0}",
+  "移除附件引用 {0}": "Remove attachment reference {0}",
+  "生成图片选区失败，请重试。": "Failed to create the image selection. Please try again.",
+  "框选追问": "Select area to ask",
+  "引用选区": "Quote selection",
+  "拖拽框选要追问的图片区域": "Drag to select the image area you want to ask about",
+  "问问 Astra": "Ask Astra",
+  "图片预览操作": "Image preview actions"
 }

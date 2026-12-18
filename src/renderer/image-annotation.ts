@@ -35,8 +35,15 @@ export function hasRectangleArea(rectangle: NormalizedRectangle): boolean {
   return rectangle.width >= 0.005 && rectangle.height >= 0.005
 }
 
-export function annotatedFileName(name: string): string {
+function imageBaseName(name: string, suffix: RegExp): string {
   const extension = name.lastIndexOf('.') > 0 ? name.slice(name.lastIndexOf('.')) : ''
-  const base = (extension ? name.slice(0, -extension.length) : name).replace(/(?:-annotated)+$/, '')
-  return `${base || 'image'}-annotated.png`
+  return (extension ? name.slice(0, -extension.length) : name).replace(suffix, '')
+}
+
+export function annotatedFileName(name: string): string {
+  return `${imageBaseName(name, /(?:-annotated)+$/) || 'image'}-annotated.png`
+}
+
+export function regionFileName(name: string): string {
+  return `${imageBaseName(name, /(?:-region)+$/) || 'image'}-region.png`
 }

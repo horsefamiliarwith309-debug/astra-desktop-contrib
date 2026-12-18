@@ -3,6 +3,7 @@
   "checks": [
     { "id": "desktop-inbox", "entry": "tests/cdp-verify-inbox.mjs", "args": [] },
     { "id": "desktop-agent-relay-removal", "entry": "tests/cdp-agent-relay.mjs", "args": [] },
-    { "id": "desktop-attachment-preview", "entry": "tests/cdp-attachment-preview.mjs", "args": [] }
+    { "id": "desktop-attachment-preview", "entry": "tests/cdp-attachment-preview.mjs", "args": [] },
+    { "id": "desktop-preview-references", "entry": "tests/cdp-preview-references.mjs", "args": [] }
   ]
 }
