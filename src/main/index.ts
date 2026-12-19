@@ -46,6 +46,7 @@ import { AutomationBridge } from './automation-bridge'
 import { automationInstructions } from './automation-instructions'
 import { automationRoot, automationWrapperPath } from './automation-paths'
 import { AutomationService } from './automation-service'
+import { MainWindowLifecycle } from './main-window-lifecycle'
 import { verifyLocalUi } from './local-ui-verification'
 import { DesktopAutomationDriver } from './desktop-driver'
 import { readDocumentPreview, resolveDocumentFile, supportsDocumentPreview } from './document-preview'
@@ -167,6 +168,10 @@ const singleInstanceLock = app.requestSingleInstanceLock()
 let window: BrowserWindow | null = null
 let displayedConversationId: string | null = null
 const desktopIpc = new DesktopIpc(() => window)
+const mainWindowLifecycle = new MainWindowLifecycle(
+  () => Boolean(window && !window.isDestroyed()),
+  createWindow,
+)
 let conversationBrowsers: ConversationBrowsers | null = null
 let desktopDriver: DesktopAutomationDriver | null = null
 let automationService: AutomationService | null = null
@@ -4288,7 +4293,7 @@ async function getCapabilityCenter(): Promise<CapabilityCenterSnapshot> {
 }
 
 async function activateMainWindow(): Promise<void> {
-  if (!window || window.isDestroyed()) await createWindow()
+  await mainWindowLifecycle.activate()
   if (!window) return
   if (window.isMinimized()) window.restore()
   window.show()
@@ -5570,7 +5575,8 @@ if (!singleInstanceLock) {
     await startCollaborationServer().catch(() => undefined)
     desktopIpc.register(desktopCommands())
     await setupFeatureServices()
-    await createWindow()
+    mainWindowLifecycle.markReady()
+    await mainWindowLifecycle.createWindow()
     checkForUpdatesInBackground()
     updateCheckTimer = setInterval(checkForUpdatesInBackground, 60_000)
     const updateFailurePath = path.join(app.getPath('userData'), 'update-install-error.log')
@@ -5638,6 +5644,9 @@ if (!singleInstanceLock) {
     notificationCenter.destroy()
   })
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) void createWindow()
+    if (BrowserWindow.getAllWindows().length !== 0) return
+    void mainWindowLifecycle.activate().catch((error) => {
+      console.error('Astra Desktop failed to activate main window:', error)
+    })
   })
 }
