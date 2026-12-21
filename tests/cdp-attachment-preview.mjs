@@ -253,6 +253,7 @@ const waitFor = async (read, description, timeout = 30_000) => {
   throw new Error(`Timed out waiting for ${description}\n${output}`)
 }
 const deepText = `(() => { const walk = (node) => { let value = node.textContent || ''; for (const element of node.querySelectorAll('*')) if (element.shadowRoot) value += ' ' + walk(element.shadowRoot); return value }; return walk(document.querySelector('.document-panel')) })()`
+const deepAll = (selector) => `(() => { const roots = [document]; for (let index = 0; index < roots.length; index += 1) { for (const element of roots[index].querySelectorAll('*')) if (element.shadowRoot) roots.push(element.shadowRoot) } return roots.flatMap((root) => Array.from(root.querySelectorAll(${JSON.stringify(selector)}))) })()`
 const openPreview = async (name, timeout = 30_000) => {
   const selector = `button[aria-label=${JSON.stringify(`预览附件 ${name}`)}]`
   await waitFor(`Boolean(document.querySelector(${JSON.stringify(selector)}))`, `attachment ${name}`)
@@ -379,8 +380,48 @@ try {
   await waitFor(`(${deepText}).includes('Attachment Preview PPT')`, 'PPT slide text', 45_000)
   await waitFor(`(${deepText}).includes('Second slide acceptance.')`, 'PPT second slide', 45_000)
   pass('uploaded PPTX opens in the side panel and renders both slides')
-  const desktopScreenshot = await screenshot('desktop-pptx.png')
   assert.match(byName['slides.pptx'].path, /550e8400-e29b-41d4-a716-446655440000\.pptx$/)
+
+  const secondSlideClicked = await evaluate(`(() => {
+    const slide = ${deepAll('.flyfish-pptx-slide-slot')}.find((item) => item.dataset.slideNumber === '2')
+    if (!slide) return false
+    slide.click()
+    return true
+  })()`)
+  assert.equal(secondSlideClicked, true)
+  assert.deepEqual(await evaluate(`${deepAll('.flyfish-pptx-slide-slot.is-selected-slide')}.map((slide) => slide.dataset.slideNumber)`), ['2'])
+  const playFromSecond = await evaluate(`(() => {
+    const button = ${deepAll('.pptx-slideshow-button')}[0]
+    if (!button) return false
+    button.click()
+    return true
+  })()`)
+  assert.equal(playFromSecond, true)
+  await waitFor(`${deepAll('.flyfish-pptx-presentation .flyfish-pptx-slide-slot.is-active-slide')}[0]?.dataset.slideNumber === '2'`, 'PPTX playback starts from the second selected slide')
+  assert.deepEqual(await evaluate(`${deepAll('.flyfish-pptx-slide-slot.is-selected-slide')}.map((slide) => slide.dataset.slideNumber)`), ['2'])
+  await screenshot('desktop-pptx.png')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 })
+  await waitFor(`${deepAll('.flyfish-pptx-presentation')}.length === 0`, 'PPTX slideshow closes with Escape')
+
+  const firstSlideFocused = await evaluate(`(() => {
+    const slide = ${deepAll('.flyfish-pptx-slide-slot')}.find((item) => item.dataset.slideNumber === '1')
+    if (!slide) return false
+    slide.focus()
+    return slide.getRootNode().activeElement === slide
+  })()`)
+  assert.equal(firstSlideFocused, true)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await waitFor(async () => {
+    const selected = await evaluate(`${deepAll('.flyfish-pptx-slide-slot.is-selected-slide')}.map((slide) => slide.dataset.slideNumber)`)
+    return selected.length === 1 && selected[0] === '1'
+  }, 'PPTX keyboard selection changes to the first slide')
+  await evaluate(`${deepAll('.pptx-slideshow-button')}[0].click()`)
+  await waitFor(`${deepAll('.flyfish-pptx-presentation .flyfish-pptx-slide-slot.is-active-slide')}[0]?.dataset.slideNumber === '1'`, 'PPTX playback follows the changed selection')
+  await evaluate(`${deepAll('.pptx-slideshow-button')}[0].click()`)
+  await waitFor(`${deepAll('.flyfish-pptx-presentation')}.length === 0`, 'PPTX slideshow closes after selection change')
+  pass('PPTX playback starts from the selected slide and follows selection changes')
 
   const initialPanelWidth = await evaluate(`document.querySelector('.document-panel').getBoundingClientRect().width`)
   await resizePreviewBy(140)

@@ -23,3 +23,5 @@ minimumReleaseAgeExclude:
   - '@file-viewer/renderer-word@3.4.1'
   - '@file-viewer/renderer-wordperfect@3.4.1'
   - '@file-viewer/vite-plugin@3.4.1'
+patchedDependencies:
+  '@file-viewer/renderer-pptx@3.4.1': patches/@file-viewer__renderer-pptx@3.4.1.patch

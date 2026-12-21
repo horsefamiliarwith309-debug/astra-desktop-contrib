@@ -1,0 +1,115 @@
+diff --git a/dist/index.js b/dist/index.js
+index 84fdf7a582b7f18f83ab0e0739418142325f8e83..72780177dd6379a144f5989cbdea49dc8bf8b75f 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -3,6 +3,10 @@ import { DEFAULT_RENDERER_DEFINITIONS, attachFileViewerErrorMessage, buildPrintP
+ const pptxStyle = `
+ .pptx-viewer-shell{position:relative;box-sizing:border-box;min-height:100%;padding:24px 20px;background:var(--file-viewer-render-surface-background,#eef3f8);color:#1f2d3b;font-family:Aptos,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif}
+ .pptx-render-surface{min-height:240px}
++.pptx-render-surface .flyfish-pptx-slide-slot{cursor:pointer}
++.pptx-render-surface .flyfish-pptx-slide-slot.is-selected-slide{outline:2px solid #2a5e90;outline-offset:4px}
++.pptx-render-surface .flyfish-pptx-slide-slot:focus-visible{outline:2px solid #2a5e90;outline-offset:4px}
++[data-viewer-theme='dark'] .pptx-render-surface .flyfish-pptx-slide-slot.is-selected-slide,[data-viewer-theme='dark'] .pptx-render-surface .flyfish-pptx-slide-slot:focus-visible{outline-color:#cbd5e1}
+ .pptx-render-surface.is-loading{opacity:.72}
+ .pptx-loading{position:sticky;top:12px;z-index:3;box-sizing:border-box;display:inline-flex;align-items:center;gap:10px;margin:0 0 16px 50%;padding:10px 14px;border:1px solid rgba(42,94,144,.14);border-radius:999px;background:rgba(255,255,255,.92);color:#41556b;box-shadow:0 12px 32px rgba(24,44,64,.12);transform:translateX(-50%)}
+ .pptx-loading[hidden],.pptx-error[hidden]{display:none!important}
+@@ -236,6 +240,7 @@ export default async function renderPptx(buffer, target, _type, context) {
+     const targetWindow = documentRef.defaultView || (typeof window !== 'undefined' ? window : null);
+     const zoomEmitter = createFileViewerZoomChangeEmitter();
+     let viewer = null;
++    let selectedSlideNumber = 1;
+     let state = 'loading';
+     let errorMessage = '';
+     let errorCopy;
+@@ -260,9 +265,53 @@ export default async function renderPptx(buffer, target, _type, context) {
+     const slideshowKey = createElement(documentRef, 'span', 'pptx-slideshow-button-key', SLIDESHOW_HOTKEY_LABEL);
+     slideshowButton.append(slideshowGlyph, slideshowText, slideshowKey);
+     slideshowButton.addEventListener('click', () => {
+-        void (viewer === null || viewer === void 0 ? void 0 : viewer.togglePresentation());
++        void (viewer === null || viewer === void 0 ? void 0 : viewer.togglePresentation(selectedSlideNumber));
+     });
+     const surface = createElement(documentRef, 'div', 'pptx-render-surface');
++    const syncSlideSelection = () => {
++        for (const slide of surface.querySelectorAll('.flyfish-pptx-slide-slot')) {
++            const selected = Number(slide.dataset.slideNumber) === selectedSlideNumber;
++            slide.classList.toggle('is-selected-slide', selected);
++            slide.setAttribute('role', 'button');
++            slide.setAttribute('tabindex', '0');
++            slide.setAttribute('aria-pressed', String(selected));
++        }
++    };
++    const selectSlide = (slide) => {
++        const slideNumber = Number(slide.dataset.slideNumber);
++        if (!Number.isInteger(slideNumber) || slideNumber < 1) {
++            return;
++        }
++        selectedSlideNumber = slideNumber;
++        syncSlideSelection();
++    };
++    const findEventSlide = (event) => {
++        const targetElement = event.target;
++        if (!targetElement || typeof targetElement.closest !== 'function') {
++            return null;
++        }
++        const slide = targetElement.closest('.flyfish-pptx-slide-slot');
++        return slide && surface.contains(slide) ? slide : null;
++    };
++    const handleSlideClick = (event) => {
++        const slide = findEventSlide(event);
++        if (slide) {
++            selectSlide(slide);
++        }
++    };
++    const handleSlideKeydown = (event) => {
++        if (event.key !== 'Enter' && event.key !== ' ') {
++            return;
++        }
++        const slide = findEventSlide(event);
++        if (!slide) {
++            return;
++        }
++        event.preventDefault();
++        selectSlide(slide);
++    };
++    surface.addEventListener('click', handleSlideClick);
++    surface.addEventListener('keydown', handleSlideKeydown);
+     shell.append(loading, error, slideshowButton, surface);
+     target.replaceChildren(style, shell);
+     const activateShell = () => {
+@@ -314,7 +363,7 @@ export default async function renderPptx(buffer, target, _type, context) {
+             }
+         }
+         event.preventDefault();
+-        void viewer.togglePresentation();
++        void viewer.togglePresentation(selectedSlideNumber);
+     };
+     documentRef.addEventListener('keydown', handleShortcut);
+     (_a = context === null || context === void 0 ? void 0 : context.registerThumbnailAdapter) === null || _a === void 0 ? void 0 : _a.call(context, {
+@@ -477,13 +526,17 @@ export default async function renderPptx(buffer, target, _type, context) {
+                         syncUi();
+                     }
+                 },
+-                onSlideRendered: () => notifyProgressiveReady(),
++                onSlideRendered: () => {
++                    syncSlideSelection();
++                    notifyProgressiveReady();
++                },
+                 onRenderComplete: () => {
+                     var _a;
+                     if (disposed || ((_a = context === null || context === void 0 ? void 0 : context.signal) === null || _a === void 0 ? void 0 : _a.aborted)) {
+                         return;
+                     }
+                     state = 'ready';
++                    syncSlideSelection();
+                     notifyProgressiveReady();
+                     zoomPercent = getCurrentZoomPercent();
+                     syncUi();
+@@ -533,6 +586,8 @@ export default async function renderPptx(buffer, target, _type, context) {
+             return;
+         }
+         disposed = true;
++        surface.removeEventListener('click', handleSlideClick);
++        surface.removeEventListener('keydown', handleSlideKeydown);
+         documentRef.removeEventListener('keydown', handleShortcut);
+         documentRef.removeEventListener('pointerdown', deactivateShell);
+         documentRef.removeEventListener('focusin', deactivateShell);
