@@ -27,7 +27,7 @@ export class AstraProcess {
   private readonly model: string
   private readonly launcher: Launcher
   private readonly additionalDirectories: readonly string[]
-  private readonly options: { instructionsEnabled?: boolean; moiSession?: MoiSession; environment?: Record<string, string>; sandboxProfile?: string }
+  private readonly options: { instructionsEnabled?: boolean; moiSession?: MoiSession; environment?: Record<string, string>; sandboxProfile?: string; allowedTools?: readonly string[]; disallowedTools?: readonly string[] }
   private readonly environment: Record<string, string>
 
   constructor(
@@ -36,7 +36,7 @@ export class AstraProcess {
     model: string,
     launcher: Launcher = spawn,
     additionalDirectories: readonly string[] = [],
-    options: { instructionsEnabled?: boolean; moiSession?: MoiSession; environment?: Record<string, string>; sandboxProfile?: string } = {},
+    options: { instructionsEnabled?: boolean; moiSession?: MoiSession; environment?: Record<string, string>; sandboxProfile?: string; allowedTools?: readonly string[]; disallowedTools?: readonly string[] } = {},
     environment: Record<string, string> = {},
   ) {
     this.executable = executable
@@ -225,13 +225,16 @@ export interface TurnOptions {
 export function serveArgs(
   model: string,
   additionalDirectories: readonly string[] = [],
-  options: { instructionsEnabled?: boolean; moiSession?: MoiSession } = {},
+  options: { instructionsEnabled?: boolean; moiSession?: MoiSession; allowedTools?: readonly string[]; disallowedTools?: readonly string[] } = {},
 ): string[] {
+  const allowedTools = options.allowedTools?.length === 0 ? ['__astra_internal_no_tools__'] : options.allowedTools
   return [
     ...moiCliArgs(options.moiSession),
     '--model', model,
     ...additionalDirectories.flatMap((directory) => [`--add-dir=${directory}`]),
     ...(options.instructionsEnabled === false ? ['--no-instructions'] : []),
+    ...(allowedTools?.map((tool) => `--allowed-tools=${tool}`) ?? []),
+    ...(options.disallowedTools?.map((tool) => `--disallowed-tools=${tool}`) ?? []),
     'serve', 'stdio',
   ]
 }

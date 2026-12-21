@@ -94,13 +94,16 @@ This comparison covers Astra Desktop `0.1.14` (commit `f34183e`), Astra CLI `0.2
       "mode": "read-only",
       "enabled": true,
       "allowDelegation": false,
-      "maxMinutes": 15
+      "allowedTools": ["read_file", "grep"],
+      "remoteAccess": "deny",
+      "maxMinutes": 15,
+      "maxSteps": 20
     }
   ]
 }
 ```
 
-Optional `model` and `reasoningEffort` use identifiers shown by the connected Astra CLI. The desktop enforces local write scope and a wall-clock limit per turn. Per-tool allowlists and remote execution limits require support from the CLI or service.
+Optional `model` and `reasoningEffort` use identifiers shown by the connected Astra CLI. `maxSteps` is an optional positive execution-round budget (up to 1000). `allowedTools` contains exact CLI tool names and is passed as repeated `--allowed-tools` arguments; an empty array disables all tools. `remoteAccess: "deny"` adds CLI denials for the built-in `web_fetch` and `web_search` tools and rejects a conflicting allowlist. This is a tool policy, not a general network sandbox: model traffic and any separately allowed Shell or MCP tools retain their own permissions, so use a narrow allowlist for least privilege. The desktop passes `maxMinutes` and `maxSteps` to the CLI as runtime-enforced time and round limits and retains the desktop deadline as a fallback. Existing task conversations keep the complete policy captured at dispatch. Tool policy arguments require CLI support; if the CLI rejects an argument, process startup fails rather than silently dropping the restriction. Round budgets require CLI support for `ASTRA_MAX_TURNS` and `ASTRA_PLAN_SUBTASK_MAX_TURNS` and were verified with Astra CLI 0.2.18. The desktop also enforces local write scope, and unsupported definition fields are rejected rather than silently discarded.
 
 During a turn, text follow-ups and questions go to the same active run when the Astra CLI advertises active-run guidance. The conversation shows whether the Server accepted the input and whether the run applied it. Explicit stop, redirect, and new-task actions can interrupt the turn. With older CLIs such as 0.2.16, ordinary follow-ups are queued. Attachments and conversation references can also be queued for the next turn.
 

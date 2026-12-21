@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChatMessage, Conversation, LiveGuidanceStatus } from '../src/shared/types'
 import { AstraProcess } from '../src/main/astra-process'
 import { readAuth, runCli, supportsMoiCliGeneration } from '../src/main/cli'
-import { parseDelegatedAgents, readDelegatedAgents, saveDelegatedAgents } from '../src/main/delegated-agents'
+import { delegatedAgentEnvironment, delegatedAgentToolPolicy, parseDelegatedAgents, readDelegatedAgents, saveDelegatedAgents } from '../src/main/delegated-agents'
 import { interjectionIntent, isAdmittedConversationMessage, reconcileGuidance, releaseReturnedGuidance, releaseSettledGuidance, settleGuidance, submitGuidance, updateGuidance } from '../src/main/interjection'
 import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, seatbeltExecutable, taskSandbox } from '../src/main/task-workspace'
 
@@ -232,6 +232,46 @@ describe('scoped delegated Agent definitions', () => {
     await symlink(other, path.join(project, '.astra', 'agents.json'))
     await expect(saveDelegatedAgents(root, project, 'project', document(userDefinition))).rejects.toThrow()
     expect(await readFile(other, 'utf8')).toBe('canary')
+  })
+
+  it('maps declarative time and round budgets to isolated CLI runtime limits', () => {
+    const agent = { ...userDefinition, scope: 'user' as const, maxSteps: 7 }
+    expect(delegatedAgentEnvironment(agent)).toEqual({
+      ASTRA_TURN_TIMEOUT_S: '300',
+      ASTRA_MAX_TURNS: '7',
+      ASTRA_PLAN_SUBTASK_MAX_TURNS: '7',
+    })
+    expect(delegatedAgentEnvironment({ ...agent, maxSteps: undefined })).toEqual({ ASTRA_TURN_TIMEOUT_S: '300' })
+    expect(delegatedAgentEnvironment(undefined)).toEqual({})
+  })
+
+  it('rejects invalid budgets and tool policies instead of silently dropping them', () => {
+    for (const maxSteps of [0, -1, 1.5, 1001, '7']) {
+      expect(() => parseDelegatedAgents(document({ ...userDefinition, maxSteps }))).toThrow()
+    }
+    expect(parseDelegatedAgents(document({ ...userDefinition, maxSteps: 7 }))[0].maxSteps).toBe(7)
+    for (const allowedTools of ['read_file', ['read file'], ['read_file', 'READ_FILE'], Array(65).fill('read_file')]) {
+      expect(() => parseDelegatedAgents(document({ ...userDefinition, allowedTools }))).toThrow()
+    }
+    expect(() => parseDelegatedAgents(document({ ...userDefinition, remoteAccess: 'sometimes' }))).toThrow(/远端访问策略/)
+    expect(() => parseDelegatedAgents(document({ ...userDefinition, allowedTools: ['Web_Fetch'], remoteAccess: 'deny' })))
+      .toThrow(/web_fetch/)
+    expect(() => parseDelegatedAgents(document({ ...userDefinition, unsupportedPolicy: true }))).toThrow(/unsupportedPolicy/)
+  })
+
+  it('preserves exact tool allowlists and maps remote denial to CLI policy', () => {
+    const agent = {
+      ...userDefinition, scope: 'user' as const, allowedTools: ['read_file', 'grep'], remoteAccess: 'deny' as const,
+    }
+    expect(parseDelegatedAgents(document({
+      ...userDefinition, allowedTools: agent.allowedTools, remoteAccess: agent.remoteAccess,
+    }))[0]).toMatchObject({ allowedTools: ['read_file', 'grep'], remoteAccess: 'deny' })
+    expect(delegatedAgentToolPolicy(agent)).toEqual({
+      allowedTools: ['read_file', 'grep'], disallowedTools: ['web_fetch', 'web_search'],
+    })
+    expect(delegatedAgentToolPolicy({ ...agent, allowedTools: [] })).toMatchObject({ allowedTools: [] })
+    expect(delegatedAgentToolPolicy({ ...agent, allowedTools: undefined, remoteAccess: 'allow' })).toEqual({})
+    expect(delegatedAgentToolPolicy(undefined)).toEqual({})
   })
 })
 

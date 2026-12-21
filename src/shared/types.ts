@@ -320,6 +320,9 @@ export interface DelegatedAgent {
   allowDelegation: boolean
   mode: DelegatedTaskWorkspace['mode']
   maxMinutes: number
+  maxSteps?: number
+  allowedTools?: string[]
+  remoteAccess?: 'allow' | 'deny'
   model?: string
   reasoningEffort?: string
 }

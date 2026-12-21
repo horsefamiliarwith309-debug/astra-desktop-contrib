@@ -218,6 +218,11 @@ async function launch() {
       ...process.env,
       ASTRA_DESKTOP_BIN: fakeAstra,
       ASTRA_LOCAL_STATE_ROOT: stateRoot,
+      ASTRA_DESKTOP_AUTOMATION_CONVERSATION: '',
+      ASTRA_DESKTOP_AUTOMATION_TOKEN: '',
+      ASTRA_DESKTOP_CONVERSATION_ID: '',
+      ASTRA_DESKTOP_COLLABORATION_SOCKET: '',
+      ASTRA_DESKTOP_COLLABORATION_TOKEN: '',
       ASTRA_CLI_CREDENTIALS_DIR: path.join(evidence, 'credentials'),
       CODEX_HOME: path.join(evidence, 'codex'),
       MOI_AUTH_DIR: moiDir,
@@ -653,16 +658,39 @@ async function verifyCollaboration() {
   await evaluate('document.querySelector(".collaboration-result-drawer .ant-drawer-close").click()')
   await screenshot('collaboration-release-worktree-done-1440')
 
-  const reviewer = { id: 'reviewer', name: 'QA Reviewer', mode: 'read-only', enabled: true, allowDelegation: false, maxMinutes: 1,
-    model: 'scheduled-model', reasoningEffort: 'high', prompt: 'QA 确认 Agent 使用定义里的提示词' }
+  const reviewer = { id: 'reviewer', name: 'QA Reviewer', mode: 'read-only', enabled: true, allowDelegation: false, maxMinutes: 1, maxSteps: 7,
+    allowedTools: ['read_file', 'grep'], remoteAccess: 'deny', model: 'scheduled-model', reasoningEffort: 'high', prompt: 'QA 确认 Agent 使用定义里的提示词' }
   await evaluate(`window.astraDesktop.saveDelegatedAgents('workspace', 'user', ${JSON.stringify(JSON.stringify({ version: 1, agents: [reviewer] }))})`)
   const reviewed = await dispatch('origin-a', null, '检查测试项目', randomUUID(), 'worktree', 'reviewer')
   await waitTask(reviewed.id, 'completed')
   const reviewTurn = JSON.parse((await readFile(path.join(userData, 'delegated-tasks', reviewed.targetConversationId, 'scratch', 'qa-turns.jsonl'), 'utf8')).trim())
   assert.equal(reviewed.executionWorkspace.mode, 'read-only')
+  assert.equal(reviewed.agent.maxSteps, 7)
+  assert.deepEqual(reviewed.agent.allowedTools, ['read_file', 'grep'])
+  assert.equal(reviewed.agent.remoteAccess, 'deny')
   assert.equal(reviewTurn.permissionMode, 'plan')
   assert.equal(reviewTurn.model, 'scheduled-model(thinking:high)')
+  assert.equal(reviewTurn.maxTurns, '7')
+  assert.equal(reviewTurn.planSubtaskMaxTurns, '7')
+  assert.equal(reviewTurn.turnTimeoutSeconds, '60')
+  assert.equal(reviewTurn.automationToken, '')
+  assert.equal(reviewTurn.collaborationSocket, '')
+  assert.equal(reviewTurn.collaborationToken, '')
+  for (const arg of ['--allowed-tools=read_file', '--allowed-tools=grep', '--disallowed-tools=web_fetch', '--disallowed-tools=web_search']) {
+    assert(reviewTurn.args.includes(arg), `Missing delegated tool policy argument: ${arg}`)
+  }
   assert(reviewTurn.developerInstructions.includes(reviewer.prompt))
+  await openAppNavigation(evaluate, waitFor, '协作中心')
+  await evaluate(`[...document.querySelectorAll('.collaboration-view button')].find((button) => button.textContent.trim() === '自定义 Agent').click()`)
+  await waitFor(`document.querySelector('.ant-modal')?.textContent.includes('2 项工具') && document.querySelector('.ant-modal')?.textContent.includes('禁用网页工具')`)
+  await screenshot('delegated-agent-policy-1440')
+  await screenshot('delegated-agent-policy-390', 390, 844)
+  assert.equal(await evaluate(`(() => {
+    const modal = document.querySelector('.ant-modal').getBoundingClientRect();
+    return document.documentElement.scrollWidth > innerWidth || modal.left < 0 || modal.right > innerWidth;
+  })()`), false)
+  await evaluate(`document.querySelector('.ant-modal .ant-modal-close').click()`)
+  await waitFor(`!document.querySelector('.ant-modal')`)
 
   const runningBeforeRestart = await dispatch('origin-a', 'target-c', '[hold] 重启前运行')
   const queuedBeforeRestart = await dispatch('origin-b', 'target-c', '重启后排队')
