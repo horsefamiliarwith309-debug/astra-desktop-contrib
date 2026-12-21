@@ -364,9 +364,14 @@ export async function launchAstraWorkStart(
 ): Promise<WorkLaunchResult> {
   const goal = input.goal.trim()
   if (!goal) throw new Error('请输入目标。')
+  if (!input.permissionMode) throw new Error('缺少 Work 权限上下文，请重新选择权限模式后再创建。')
+  if (input.permissionMode === 'prompt') {
+    throw new Error('后台 Work 无法等待不可见的人工审批。请先将权限模式切换为“自动”，或使用普通会话逐条审批。')
+  }
   const doneWhen = input.doneWhen.map((item) => item.trim()).filter(Boolean)
-  const args = ['work', 'start', goal]
+  const args = ['work', 'start', '--workspace', workspacePath, '--permission-mode', input.permissionMode]
   for (const criterion of doneWhen) args.push('--done-when', criterion)
+  args.push(goal)
   const now = new Date().toISOString()
   const localAttemptId = randomUUID()
   const initial: WorkRecord = {

@@ -99,7 +99,19 @@ if (args[0] === 'work') {
     }
   }
   if (args[1] === 'start') {
-    const state = { workId: 'work-test-1', branchId: 'branch-test-1', goal: args[2], doneWhen, continued: false }
+    const goal = []
+    let workspace = ''
+    let permissionMode = ''
+    for (let index = 2; index < args.length; index += 1) {
+      if (['--workspace', '--permission-mode', '--done-when'].includes(args[index]) && args[index + 1]) {
+        if (args[index] === '--workspace') workspace = args[index + 1]
+        if (args[index] === '--permission-mode') permissionMode = args[index + 1]
+        index += 1
+      } else {
+        goal.push(args[index])
+      }
+    }
+    const state = { workId: 'work-test-1', branchId: 'branch-test-1', goal: goal.join(' '), doneWhen, workspace, permissionMode, continued: false }
     const behavior = process.env.ASTRA_FAKE_WORK_BEHAVIOR || ''
     writeFileSync(statePath, JSON.stringify(state))
     const writeIdentity = () => process.stderr.write(`Work ${state.workId} · branch ${state.branchId}\n`)

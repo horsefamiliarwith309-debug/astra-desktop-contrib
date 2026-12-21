@@ -44,6 +44,7 @@ describe('Astra Work adapter', () => {
     const started = await launchAstraWorkStart(fixture, root, {
       goal: '完成登录改造',
       doneWhen: ['所有测试通过', '完成窄屏验收'],
+      permissionMode: 'auto',
     }, 'workspace-1')
     expect(started.record).toMatchObject({
       id: 'work-test-1',
@@ -56,6 +57,12 @@ describe('Astra Work adapter', () => {
       recoveryRequired: false,
     })
     expect(started.record.localAttemptId).toBeTruthy()
+    expect(JSON.parse(await readFile(statePath, 'utf8'))).toMatchObject({
+      goal: '完成登录改造',
+      doneWhen: ['所有测试通过', '完成窄屏验收'],
+      workspace: root,
+      permissionMode: 'auto',
+    })
     await once(started.process, 'exit')
 
     const observed = await showAstraWork(fixture, root, started.record.id, 'workspace-1', { ...started.record, activity: 'idle' })
@@ -139,10 +146,17 @@ describe('Astra Work adapter', () => {
     expect(normalizeWorkRecord({}, { ...context, activity: 'working' }).status).toBe('unknown')
   })
 
+  it('rejects invisible interactive approval before spawning or recording a Work', async () => {
+    await expect(launchAstraWorkStart(fixture, root, {
+      goal: '需要人工审批', doneWhen: [], permissionMode: 'prompt',
+    }, 'workspace-1')).rejects.toThrow(/无法等待不可见的人工审批/)
+    await expect(readFile(statePath, 'utf8')).rejects.toThrow()
+  })
+
   it('preserves fast-close outcomes and removes terminal control sequences from diagnostics', async () => {
     process.env.ASTRA_FAKE_WORK_BEHAVIOR = 'fast-fail'
     const started = await launchAstraWorkStart(fixture, root, {
-      goal: '快速失败', doneWhen: [],
+      goal: '快速失败', doneWhen: [], permissionMode: 'auto',
     }, 'workspace-1')
     if (!started.outcome) await once(started.process, 'close')
     expect(started.outcome).toMatchObject({ code: 3 })
@@ -156,7 +170,7 @@ describe('Astra Work adapter', () => {
     process.env.ASTRA_FAKE_WORK_BEHAVIOR = 'late-id'
     process.env.ASTRA_DESKTOP_WORK_LAUNCH_TIMEOUT_MS = '100'
     const started = await launchAstraWorkStart(fixture, root, {
-      goal: '迟到标识', doneWhen: [],
+      goal: '迟到标识', doneWhen: [], permissionMode: 'auto',
     }, 'workspace-1')
     expect(started.record).toMatchObject({ id: 'work-test-1', status: 'unknown', recoveryRequired: true })
     expect(isUnresolvedWorkStart(started.record)).toBe(false)
@@ -168,7 +182,7 @@ describe('Astra Work adapter', () => {
     process.env.ASTRA_FAKE_WORK_BEHAVIOR = 'no-id'
     process.env.ASTRA_DESKTOP_WORK_LAUNCH_TIMEOUT_MS = '100'
     const started = await launchAstraWorkStart(fixture, root, {
-      goal: '未知创建结果', doneWhen: [],
+      goal: '未知创建结果', doneWhen: [], permissionMode: 'auto',
     }, 'workspace-1')
     expect(started.record).toMatchObject({ status: 'unknown', activity: 'idle', recoveryRequired: true })
     expect(started.record.localAttemptId).toBeTruthy()

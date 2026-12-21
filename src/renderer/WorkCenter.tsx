@@ -87,6 +87,7 @@ export function WorkCenter({
         workspaceId: createWorkspaceId,
         goal: normalizedGoal,
         doneWhen: doneWhen.map((item) => item.trim()).filter(Boolean),
+        permissionMode: snapshot.settings.permissionMode,
       }, snapshot.authRevision)
       setWorkspaceFilter(work.workspaceId)
       setSelectedId(work.id)
