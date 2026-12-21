@@ -423,6 +423,26 @@ try {
   await waitFor(`${deepAll('.flyfish-pptx-presentation')}.length === 0`, 'PPTX slideshow closes after selection change')
   pass('PPTX playback starts from the selected slide and follows selection changes')
 
+  const embeddedControlFocused = await evaluate(`(() => {
+    const slide = ${deepAll('.flyfish-pptx-slide-slot')}.find((item) => item.dataset.slideNumber === '1')
+    if (!slide) return false
+    const button = slide.ownerDocument.createElement('button')
+    button.type = 'button'
+    button.dataset.testEmbeddedControl = 'true'
+    button.textContent = 'Embedded PPTX control'
+    window.__pptEmbeddedControlClicks = 0
+    button.addEventListener('click', () => { window.__pptEmbeddedControlClicks += 1 })
+    slide.append(button)
+    button.focus()
+    return button.getRootNode().activeElement === button
+  })()`)
+  assert.equal(embeddedControlFocused, true)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, text: '\r', unmodifiedText: '\r' })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 })
+  await waitFor(`window.__pptEmbeddedControlClicks === 1`, 'PPTX embedded control keeps Enter activation', 3000)
+  await evaluate(`(() => { ${deepAll('[data-test-embedded-control]')}.forEach((button) => button.remove()); delete window.__pptEmbeddedControlClicks })()`)
+  pass('PPTX embedded controls keep keyboard activation')
+
   const initialPanelWidth = await evaluate(`document.querySelector('.document-panel').getBoundingClientRect().width`)
   await resizePreviewBy(140)
   await waitFor(`Math.abs(document.querySelector('.document-panel').getBoundingClientRect().width - ${initialPanelWidth + 140}) < 2`, 'expanded preview width')

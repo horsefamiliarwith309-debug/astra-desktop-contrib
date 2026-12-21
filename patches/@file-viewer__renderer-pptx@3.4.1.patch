@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index 84fdf7a582b7f18f83ab0e0739418142325f8e83..72780177dd6379a144f5989cbdea49dc8bf8b75f 100644
+index 84fdf7a582b7f18f83ab0e0739418142325f8e83..854892a2c95d814e6d5b50fb78413490a73bebcc 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -3,6 +3,10 @@ import { DEFAULT_RENDERER_DEFINITIONS, attachFileViewerErrorMessage, buildPrintP
@@ -65,7 +65,7 @@ index 84fdf7a582b7f18f83ab0e0739418142325f8e83..72780177dd6379a144f5989cbdea49dc
 +            return;
 +        }
 +        const slide = findEventSlide(event);
-+        if (!slide) {
++        if (!slide || event.target !== slide) {
 +            return;
 +        }
 +        event.preventDefault();
