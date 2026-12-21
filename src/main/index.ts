@@ -13,7 +13,7 @@ import path from 'node:path'
 import { UpdateService } from './update-service'
 import { desktopUserDataPath, updateLaunchArgs } from './user-data'
 import { AstraProcess, turnParams } from './astra-process'
-import { readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
+import { delegatedAgentEnvironment, delegatedAgentToolPolicy, readDelegatedAgents, saveDelegatedAgents } from './delegated-agents'
 import { confirmedRoleSources, legacyRoleSources, RoleMemoryStore, roleMemoryInstructions, validateRoleMemoryInput } from './role-memory'
 import { createTaskWorkspace, nativeMoiLock, releaseTaskWorktree, taskSandbox } from './task-workspace'
 import { receiveTaskDelivery, taskCheckoutHead, taskDelivery, taskDeliveryDiff } from './task-delivery'
@@ -795,7 +795,8 @@ async function startProcess(
   if (!executable) throw new Error(auth.summary)
   const data = await store.load()
   await requireRuntimeAuth(revision)
-  const delegated = data.conversations.find((item) => item.id === conversationId)?.delegatedWorkspace
+  const conversation = data.conversations.find((item) => item.id === conversationId)
+  const delegated = conversation?.delegatedWorkspace
   const sandbox = delegated ? await taskSandbox(delegatedTaskRoot(), conversationId, delegated, executable, Boolean(session)) : undefined
   const scheduled = Boolean(execution?.scheduledRunId)
   const scoped = scheduled || Boolean(sandbox)
@@ -805,11 +806,13 @@ async function startProcess(
   await Promise.all(extraDirectories.map((directory) => mkdir(directory, { recursive: true })))
   const binDirectory = path.dirname(automationWrapperPath())
   const current = new AstraProcess(sandbox?.executable ?? executable, workspace.path, model, undefined, extraDirectories, {
+    ...delegatedAgentToolPolicy(conversation?.delegatedAgent),
     instructionsEnabled: workspace.instructionsEnabled !== false,
     moiSession: session,
     sandboxProfile: sandbox?.profile,
     environment: {
       ...sandbox?.environment,
+      ...delegatedAgentEnvironment(conversation?.delegatedAgent),
       ...(session ? { ASTRA_API_URL: session.astraUrl } : {}),
       ...(!scoped && conversationId ? {
         ASTRA_DESKTOP_CONVERSATION_ID: conversationId,
@@ -2976,7 +2979,7 @@ async function handleCollaborationRequest(request: CollaborationRequest): Promis
   if (request.command === 'agents') {
     const { effective } = await readDelegatedAgents(app.getPath('userData'), workspaceForConversation(origin).path)
     return effective.filter((agent) => agent.enabled && agent.allowDelegation)
-      .map(({ id, name, mode, scope, maxMinutes }) => ({ id, name, mode, scope, maxMinutes }))
+      .map(({ id, name, mode, scope, maxMinutes, maxSteps, allowedTools, remoteAccess }) => ({ id, name, mode, scope, maxMinutes, maxSteps, allowedTools, remoteAccess }))
   }
   if (request.command === 'dispatch-agent') {
     const [agentId, ...instruction] = request.args

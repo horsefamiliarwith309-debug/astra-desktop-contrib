@@ -304,6 +304,18 @@ describe('serveArgs', () => {
       '--model', 'glm-5.3', '--no-instructions', 'serve', 'stdio',
     ])
   })
+
+  it('passes exact tool allowlists and remote denials, including an empty allowlist', () => {
+    expect(serveArgs('glm-5.3', [], {
+      allowedTools: ['read_file', 'grep'], disallowedTools: ['web_fetch', 'web_search'],
+    })).toEqual([
+      '--model', 'glm-5.3', '--allowed-tools=read_file', '--allowed-tools=grep',
+      '--disallowed-tools=web_fetch', '--disallowed-tools=web_search', 'serve', 'stdio',
+    ])
+    expect(serveArgs('glm-5.3', [], { allowedTools: [] })).toEqual([
+      '--model', 'glm-5.3', '--allowed-tools=__astra_internal_no_tools__', 'serve', 'stdio',
+    ])
+  })
 })
 
 describe('turnParams', () => {

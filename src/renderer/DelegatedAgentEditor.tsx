@@ -58,7 +58,7 @@ export function DelegatedAgentEditor({ workspaceId, onClose }: {
         <Input.TextArea aria-label={ui("Agent 定义 JSON")} rows={12} value={draft} readOnly={!ready || saving}
           onChange={(event) => setDraft(event.target.value)} />
         {catalog.effective.length > 0 && <ul>{catalog.effective.map((agent) => (
-          <li key={agent.id}>{agent.name} ({agent.id}) · {agent.scope === 'project' ? ui("项目级") : ui("用户级")}{!agent.enabled ? ' · ' + ui("已停用") : ''}</li>
+          <li key={agent.id}>{agent.name} ({agent.id}) · {agent.scope === 'project' ? ui("项目级") : ui("用户级")} · {agent.maxMinutes} {ui("分钟")}{agent.maxSteps ? ` · ${agent.maxSteps} ${ui("轮")}` : ''}{agent.allowedTools !== undefined ? ` · ${agent.allowedTools.length} ${ui("项工具")}` : ''}{agent.remoteAccess === 'deny' ? ' · ' + ui("禁用网页工具") : ''}{!agent.enabled ? ' · ' + ui("已停用") : ''}</li>
         ))}</ul>}
       </Space>
     </Modal>

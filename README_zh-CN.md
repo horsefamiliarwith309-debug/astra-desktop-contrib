@@ -83,7 +83,7 @@ export ASTRA_DESKTOP_BIN=/absolute/path/to/astra
 - 本地写入限制由 macOS Seatbelt 执行，覆盖 Astra CLI 及它启动的本地命令、MCP 和 Hook 子进程。允许写入任务临时目录以及可写任务的 worktree。CLI 可打开安装和凭据协调所需的现有锁文件。网络、只读访问、远端执行、已在运行的服务以及桌面文件和浏览器操作各自沿用原有权限。协作任务的审批模式单独显示。
 - 在协作中心打开「自定义 Agent」，可编辑项目级或用户级 JSON 定义。项目定义保存在 `.astra/agents.json`。同 ID 的项目级定义优先，停用后也不会回退到用户级同名定义。已创建的子任务沿用派发时的定义。只有 `allowDelegation` 为 `true` 的 Agent 允许被协作命令调用。
 
-[查看 Agent 定义示例](README.md#independent-collaboration-tasks)。可选配置 `model` 和 `reasoningEffort` 使用已连接的 Astra CLI 提供的标识。桌面版按轮次执行时间预算，并限制本地写入。按工具设置名单及约束远端运行需要上游支持。
+[查看 Agent 定义示例](README.md#independent-collaboration-tasks)。可选配置 `model` 和 `reasoningEffort` 使用已连接的 Astra CLI 提供的标识。`maxSteps` 是可选的正整数执行轮次预算，最大 1000。`allowedTools` 使用准确的 CLI 工具名并转换为重复的 `--allowed-tools` 参数；空数组表示禁用全部工具。`remoteAccess: "deny"` 通过 CLI 禁止内置 `web_fetch` 和 `web_search`，并拒绝与之冲突的白名单。这是工具策略，不是通用网络沙箱：模型流量以及另行允许的 Shell 或 MCP 工具仍遵循各自权限，应按最小权限收窄白名单。桌面版把 `maxMinutes` 和 `maxSteps` 分别传给 CLI 的运行时时间与轮次限制，并保留桌面超时作为后备；已创建的子任务沿用派发时的完整策略。工具参数需要 CLI 支持；CLI 拒绝参数时进程启动失败，不会静默放弃工具限制。轮次预算需要 CLI 支持 `ASTRA_MAX_TURNS` 和 `ASTRA_PLAN_SUBTASK_MAX_TURNS`，本次以 Astra CLI 0.2.18 验证。本地写入限制保持不变，不支持的定义字段仍会明确报错。
 
 当 Astra CLI 支持运行中投递时，普通文字补充和提问会进入当前任务。对话会显示服务端是否接收，以及任务是否采纳。明确停止、改向或开始新任务可以中断当前轮次。使用 0.2.16 等旧版 CLI 时，普通补充会排队。带附件或会话引用的消息可在下一轮发送。
 
