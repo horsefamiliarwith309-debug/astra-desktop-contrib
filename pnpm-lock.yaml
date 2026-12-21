@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  '@file-viewer/renderer-pptx@3.4.1': 2ab030aa54da0aa6c856e4ced7735b75e7f5191a76d8d89a7b89a35c7df30480
+
 importers:
 
   .:
@@ -3719,7 +3722,7 @@ snapshots:
       '@file-viewer/core': 3.4.1
       '@file-viewer/ppt': 1.0.2
 
-  '@file-viewer/renderer-pptx@3.4.1':
+  '@file-viewer/renderer-pptx@3.4.1(patch_hash=2ab030aa54da0aa6c856e4ced7735b75e7f5191a76d8d89a7b89a35c7df30480)':
     dependencies:
       '@file-viewer/core': 3.4.1
       '@file-viewer/pptx': 3.4.1
@@ -3728,7 +3731,7 @@ snapshots:
     dependencies:
       '@file-viewer/core': 3.4.1
       '@file-viewer/renderer-ppt': 3.4.1
-      '@file-viewer/renderer-pptx': 3.4.1
+      '@file-viewer/renderer-pptx': 3.4.1(patch_hash=2ab030aa54da0aa6c856e4ced7735b75e7f5191a76d8d89a7b89a35c7df30480)
 
   '@file-viewer/renderer-spreadsheet@3.4.1':
     dependencies:
