@@ -118,6 +118,7 @@ import { createCompletionSoundPlayer } from './completion-sound-player'
 import { messageCompletionKey, observeMessageCompletions, type MessageCompletionState } from './message-completion'
 import { observeTaskCompletions, type TaskCompletionState } from './task-completion'
 import { WorkCenter } from './WorkCenter'
+import { AgentReviewCenter } from './AgentReviewCenter'
 import { ScheduledTasksCenter } from './ScheduledTasksCenter'
 import { VoiceInput } from './VoiceInput'
 import { VoicePermissionModal } from './VoicePermissionModal'
@@ -1061,7 +1062,7 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   const [imageAnnotationTarget, setImageAnnotationTarget] = useState<{ key: string; index: number; file: FileAttachmentInput } | null>(null)
   const [documentLoading, setDocumentLoading] = useState(false)
   const [documentError, setDocumentError] = useState('')
-  const [view, setView] = useState<'chat' | 'imports' | 'capabilities' | 'collaboration' | 'usage' | 'memory' | 'work' | 'scheduled'>('chat')
+  const [view, setView] = useState<'chat' | 'imports' | 'capabilities' | 'collaboration' | 'usage' | 'memory' | 'work' | 'review' | 'scheduled'>('chat')
   const [referenceOpen, setReferenceOpen] = useState(false)
   const [astraImportOpen, setAstraImportOpen] = useState(false)
   const [dispatchTarget, setDispatchTarget] = useState<Conversation | "new" | null>(null)
@@ -3052,7 +3053,18 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
         {view === 'scheduled' ? (
           <ScheduledTasksCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')} onRefreshSnapshot={refresh} />
         ) : view === 'work' ? (
-          <WorkCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')} onRefreshSnapshot={refresh} />
+          <WorkCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')} onRefreshSnapshot={refresh} onOpenReview={() => setView('review')} />
+        ) : view === 'review' ? (
+          <AgentReviewCenter
+            key={snapshot.authRevision}
+            snapshot={snapshot}
+            onBack={() => setView('chat')}
+            onRefreshSnapshot={refresh}
+            onOpenConversation={(id) => {
+              setView('chat')
+              void execute(() => requestConversationSelection(id))
+            }}
+          />
         ) : view === 'memory' ? (
           <MemoryCenter key={snapshot.authRevision} snapshot={snapshot} onBack={() => setView('chat')}
             onOpenConversation={(id) => {

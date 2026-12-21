@@ -498,6 +498,81 @@ export interface WorkspaceReviewPage {
   pageSize: number
 }
 
+export type AgentReviewScope = { kind: 'head' | 'working' } | { kind: 'revision'; target: string }
+export type AgentReviewStatus = 'running' | 'completed' | 'failed' | 'cancelled'
+export type AgentReviewOutcome = 'pending' | 'findings' | 'no_findings' | 'unstructured' | 'failed' | 'cancelled'
+export type AgentReviewSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info' | 'unrated'
+
+export interface AgentReviewFinding {
+  id: string
+  severity: AgentReviewSeverity
+  reason: string
+  raw: string
+  filePath?: string
+  line?: number
+  state: 'open' | 'dispatched' | 'rechecked'
+  dispatch?: {
+    conversationId: string
+    prompt: string
+    dispatchedAt: string
+  }
+  verification?: {
+    reviewId: string
+    outcome: AgentReviewOutcome
+    completedAt: string
+  }
+}
+
+export interface AgentReviewCheckpoint {
+  id: string
+  capturedAt: string
+  resolvedRevision?: string
+  patchPath: string
+  sha256: string
+}
+
+export interface AgentReviewRecord {
+  id: string
+  workspaceId: string
+  workId?: string
+  owner?: string
+  parentReviewId?: string
+  findingId?: string
+  kind: 'initial' | 'reverification'
+  cliVersion: string
+  command: string[]
+  scope: AgentReviewScope
+  status: AgentReviewStatus
+  outcome: AgentReviewOutcome
+  verdict?: 'lgtm' | 'needs_changes' | 'unavailable'
+  findings: AgentReviewFinding[]
+  rawOutput: string
+  error?: string
+  startedAt: string
+  completedAt?: string
+  acceptedAt?: string
+  cancelRequested?: boolean
+  before: AgentReviewCheckpoint
+  after?: AgentReviewCheckpoint
+}
+
+export interface AgentReviewStartInput {
+  workspaceId: string
+  workId?: string
+  scope: AgentReviewScope
+  parentReviewId?: string
+  findingId?: string
+}
+
+export interface AgentReviewDiffExcerpt {
+  patch: string
+  filePath?: string
+  line?: number
+  lineFound: boolean
+  targetIndex?: number
+  truncated: boolean
+}
+
 export type TaskCheckpointKind = 'turn_started' | 'step_completed' | 'turn_completed' | 'turn_failed' | 'turn_interrupted' | 'manual'
 export type TaskCheckpointStatus = 'running' | 'completed' | 'failed' | 'interrupted'
 
@@ -1172,6 +1247,7 @@ export interface DesktopSnapshot {
   subagentRetryTargets?: Record<string, string>
   controllableSubagentIds?: string[]
   works?: WorkRecord[]
+  reviews?: AgentReviewRecord[]
   scheduledTasks?: ScheduledTask[]
   scheduledRuns?: ScheduledTaskRun[]
   voice?: VoiceInputState
@@ -1257,6 +1333,11 @@ export type DesktopApi = {
   startWork(input: WorkStartInput, revision: number): Promise<WorkRecord>
   refreshWork(id: string): Promise<WorkRecord>
   continueWork(input: WorkContinueInput, revision: number): Promise<WorkRecord>
+  startAgentReview(input: AgentReviewStartInput, revision: number): Promise<AgentReviewRecord>
+  cancelAgentReview(id: string): Promise<AgentReviewRecord>
+  acceptAgentReview(id: string): Promise<AgentReviewRecord>
+  markAgentReviewFindingDispatched(id: string, findingId: string, dispatch: { conversationId: string; prompt: string }): Promise<AgentReviewRecord>
+  readAgentReviewDiff(id: string, findingId?: string, phase?: 'before' | 'after'): Promise<AgentReviewDiffExcerpt>
   createScheduledTask(input: ScheduledTaskInput): Promise<ScheduledTask>
   updateScheduledTask(id: string, patch: ScheduledTaskPatch): Promise<ScheduledTask>
   setScheduledTaskEnabled(id: string, enabled: boolean): Promise<ScheduledTask>

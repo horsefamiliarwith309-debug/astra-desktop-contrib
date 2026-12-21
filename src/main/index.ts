@@ -88,6 +88,7 @@ import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
 import { buildTaskInbox } from './task-inbox'
 import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from './change-set'
+import { AgentReviewService } from './agent-review'
 import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, repairTaskCheckpointAnchors, saveTaskCheckpointMessage } from './task-checkpoints'
 import { isUnresolvedWorkStart, launchAstraWorkContinue, launchAstraWorkStart, markWorkInterrupted, sanitizeWorkDiagnostic, showAstraWork, type WorkProcessOutcome } from './work'
 import { bindConversationThread, markQuietTurns, respondToApproval, resolveTurnExecutionContext, scheduledTaskExecution, TurnNotifications, type TurnExecutionContext } from './turn-execution'
@@ -150,6 +151,12 @@ const userDataPath = desktopUserDataPath(app.getPath('appData'), app.getPath('us
 mkdirSync(userDataPath, { recursive: true, mode: 0o700 })
 app.setPath('userData', userDataPath)
 const store = new DesktopStore()
+const agentReviews = new AgentReviewService(path.join(app.getPath('userData'), 'agent-reviews'), async (reviews) => {
+  const data = await store.load()
+  data.reviews = reviews
+  await store.save()
+  await broadcast()
+})
 let memoryStore: WorkspaceMemoryStore | null = null
 let conversationSearchInitialized = false
 let capabilityEvents: CapabilityEventStore | null = null
@@ -475,6 +482,7 @@ async function snapshot(publish = false): Promise<DesktopSnapshot & { revision: 
     controllableSubagentIds: auth.state === 'signed_in' ? children.filter((child) => canControlSubagent(child)).map((child) => child.id) : [],
     subagentRetryTargets: Object.fromEntries(retryTargets),
     works: data.works.filter((work) => work.moiOwner === moiOwner(auth.session)),
+    reviews: data.reviews.filter((review) => review.owner === moiOwner(auth.session)),
     scheduledTasks,
     scheduledRuns: data.scheduledRuns.filter((run) => scheduledTasks.some((task) => task.id === run.taskId)),
     update: updateService?.snapshot(),
@@ -4937,6 +4945,47 @@ function desktopCommands(): DesktopCommands {
     startWork,
     refreshWork,
     continueWork,
+    startAgentReview: async (input, revision) => {
+      const observed = await requireRuntimeAuth(revision)
+      const data = await store.load()
+      const workspace = data.workspaces.find((item) => item.id === input.workspaceId)
+      if (!workspace || workspace.available === false) throw new Error('评审工作区不存在或目录不可用。')
+      const owner = moiOwner(observed.session)
+      if (input.workId && !data.works.some((work) => work.id === input.workId && work.workspaceId === input.workspaceId && work.moiOwner === owner)) {
+        throw new Error('关联 Work 不存在或不属于该工作区。')
+      }
+      if (input.parentReviewId) {
+        const parent = agentReviews.get(input.parentReviewId)
+        if (parent.owner !== owner || parent.workspaceId !== input.workspaceId) throw new Error('原评审不属于当前账号或工作区。')
+      }
+      return agentReviews.start(input, {
+        workspacePath: workspace.path,
+        executable,
+        cliVersion: version,
+        owner,
+        argsPrefix: moiCliArgs(observed.session),
+        environment: observed.session ? { ASTRA_API_URL: observed.session.astraUrl } : {},
+      })
+    },
+    cancelAgentReview: async (id) => {
+      if (agentReviews.get(id).owner !== moiOwner(auth.session)) throw new Error('评审记录不属于当前账号。')
+      return agentReviews.cancel(id)
+    },
+    acceptAgentReview: async (id) => {
+      if (agentReviews.get(id).owner !== moiOwner(auth.session)) throw new Error('评审记录不属于当前账号。')
+      return agentReviews.accept(id)
+    },
+    markAgentReviewFindingDispatched: async (id, findingId, dispatch) => {
+      const review = agentReviews.get(id)
+      if (review.owner !== moiOwner(auth.session)) throw new Error('评审记录不属于当前账号。')
+      const conversation = store.getCurrent().conversations.find((item) => item.id === dispatch.conversationId && visibleConversation(item))
+      if (!conversation || conversation.workspaceId !== review.workspaceId) throw new Error('修复会话不存在或不属于评审工作区。')
+      return agentReviews.markFindingDispatched(id, findingId, dispatch)
+    },
+    readAgentReviewDiff: async (id, findingId, phase) => {
+      if (agentReviews.get(id).owner !== moiOwner(auth.session)) throw new Error('评审记录不属于当前账号。')
+      return agentReviews.readDiff(id, findingId, phase)
+    },
     createScheduledTask: async (input) => {
       const observed = await requireRuntimeAuth()
       const task = await requireScheduledTaskService().create(input, moiOwner(observed.session))
@@ -5427,6 +5476,7 @@ async function setupAutomation(): Promise<void> {
 
 async function setupFeatureServices(): Promise<void> {
   const data = await store.load()
+  await agentReviews.restore(data.reviews)
   if (data.works.some((work) => work.activity === 'working')) {
     data.works = data.works.map(markWorkInterrupted)
     await store.save()
@@ -5637,6 +5687,7 @@ if (!singleInstanceLock) {
     for (const current of liveProcesses) void stopProcessInstance(current)
     for (const current of workProcesses.values()) current.process.kill()
     workProcesses.clear()
+    agentReviews.dispose()
     void automationBridge?.stop()
     void scheduledTaskService?.stop()
     voiceInputService?.dispose()

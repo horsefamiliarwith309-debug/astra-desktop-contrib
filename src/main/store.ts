@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { CodexImportSummary, CollaborationTask, Conversation, DesktopSnapshot, MessageBookmark, PermissionMode, ScheduledTask, ScheduledTaskRun, WorkRecord, Workspace, WorkspaceTaskTemplate } from '@shared/types'
+import type { AgentReviewRecord, CodexImportSummary, CollaborationTask, Conversation, DesktopSnapshot, MessageBookmark, PermissionMode, ScheduledTask, ScheduledTaskRun, WorkRecord, Workspace, WorkspaceTaskTemplate } from '@shared/types'
 import { VISIBLE_PERMISSION_MODES } from '@shared/types'
 import { DEFAULT_ASTRA_MODEL } from '@shared/conversation-model'
 import { DEFAULT_APPEARANCE, normalizeAppearance } from '@shared/appearance'
@@ -16,6 +16,7 @@ interface Store {
   collaborationTasks: CollaborationTask[]
   subagents: Conversation[]
   works: WorkRecord[]
+  reviews: AgentReviewRecord[]
   scheduledTasks: ScheduledTask[]
   scheduledRuns: ScheduledTaskRun[]
   codexImport: CodexImportSummary | null
@@ -87,6 +88,7 @@ export class DesktopStore {
         subagents: Array.isArray(stored.subagents) ? stored.subagents : [],
         collaborationTasks: Array.isArray(stored.collaborationTasks) ? stored.collaborationTasks : [],
         works: Array.isArray(stored.works) ? stored.works : [],
+        reviews: Array.isArray(stored.reviews) ? stored.reviews : [],
         scheduledTasks: Array.isArray(stored.scheduledTasks) ? stored.scheduledTasks : [],
         scheduledRuns: Array.isArray(stored.scheduledRuns) ? stored.scheduledRuns : [],
         fileAccessGuideCompleted: stored.fileAccessGuideCompleted !== false,
@@ -103,6 +105,7 @@ export class DesktopStore {
         collaborationTasks: [],
         subagents: [],
         works: [],
+        reviews: [],
         scheduledTasks: [],
         scheduledRuns: [],
         codexImport: null,
@@ -151,6 +154,7 @@ export class DesktopStore {
           collaborationTasks: this.data.collaborationTasks.filter(keep).map(remap),
           subagents: this.data.subagents.filter(keep).map(remap),
           works: this.data.works.filter(keep).map(remap),
+          reviews: this.data.reviews.filter(keep).map(remap),
           scheduledTasks: this.data.scheduledTasks.filter(keep).map(remap),
           scheduledRuns: this.data.scheduledRuns.filter(keep).map(remap),
           codexImport: this.data.codexImport,

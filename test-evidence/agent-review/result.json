@@ -1,0 +1,28 @@
+{
+  "ok": false,
+  "cliVersion": "0.2.18",
+  "fixtureUiChecks": [
+    "1440x900 empty and findings states rendered without root horizontal overflow",
+    "390x844 reverification state rendered without root horizontal overflow or off-viewport buttons",
+    "running and cancelled states do not offer manual acceptance",
+    "failed state does not offer manual acceptance",
+    "findings are sorted high then low and auth.js:2 opens the matching highlighted Diff line",
+    "reverification links the original review and finding-1",
+    "no-findings reverification explicitly says it is not manual acceptance and has no accepted-at state",
+    "click-opened Diff closes with Escape"
+  ],
+  "screenshots": [
+    "findings-1440.png",
+    "reverified-390.png"
+  ],
+  "unverified": [
+    "CDP keyboard Enter activation of the Diff button was not confirmed; pointer activation and Escape were verified",
+    "real astra review could not start in the desktop-like non-interactive environment"
+  ],
+  "realReview": {
+    "command": "astra review working",
+    "exitCode": 3,
+    "error": "[invalid_request] prompt permission mode requires an approval channel or an interactive terminal prompt sink",
+    "closureReady": false
+  }
+}

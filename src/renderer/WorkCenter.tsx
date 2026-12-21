@@ -6,6 +6,7 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   CloseOutlined,
+  CodeOutlined,
   FileTextOutlined,
   PlayCircleOutlined,
   PlusOutlined,
@@ -32,10 +33,12 @@ export function WorkCenter({
   snapshot,
   onBack,
   onRefreshSnapshot,
+  onOpenReview,
 }: {
   snapshot: DesktopSnapshot
   onBack: () => void
   onRefreshSnapshot: () => Promise<unknown>
+  onOpenReview: () => void
 }) {
   const { message } = AntApp.useApp()
   const works = snapshot.works || []
@@ -175,6 +178,7 @@ export function WorkCenter({
             options={[{ value: 'all', label: ui("全部工作区") }, ...snapshot.workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))]}
             className="work-workspace-filter"
           />
+          <Button icon={<CodeOutlined />} onClick={onOpenReview}>{ui("Agent Review")}</Button>
           <Button icon={<ReloadOutlined />} loading={refreshing} disabled={!selected} onClick={() => void syncSelected()}>{ui("同步状态")}</Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreator}>{ui("新建目标")}</Button>
         </div>
