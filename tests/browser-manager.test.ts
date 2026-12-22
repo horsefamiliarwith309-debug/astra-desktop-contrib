@@ -34,6 +34,7 @@ const electronMock = vi.hoisted(() => {
     getTitle: vi.fn(() => ''),
     isLoading: vi.fn(() => false),
     loadURL: vi.fn(async () => undefined),
+    reload: vi.fn(),
     stop: vi.fn(),
     close: vi.fn(),
     isDestroyed: vi.fn(() => false),
@@ -107,9 +108,11 @@ function createManager(owner = ownerMock()): BrowserManager {
 beforeEach(() => {
   vi.clearAllMocks()
   electronMock.session.clear()
+  electronMock.contents.clear()
   electronMock.viewInstances = 0
   electronMock.contents.getURL.mockReturnValue('about:blank')
   electronMock.contents.isLoading.mockReturnValue(false)
+  electronMock.contents.loadURL.mockResolvedValue(undefined)
   electronMock.contents.executeJavaScript.mockResolvedValue(null)
 })
 
@@ -263,5 +266,51 @@ describe('BrowserManager automation lifecycle', () => {
     const second = createManager()
     ;(second as unknown as { ensureView: () => void }).ensureView()
     expect(electronMock.session.listenerCount('will-download')).toBe(1)
+  })
+
+  it('keeps a load error visible during one manual check and clears it after success', async () => {
+    const owner = ownerMock()
+    const manager = createManager(owner)
+    ;(manager as unknown as { ensureView: () => void }).ensureView()
+    electronMock.contents.getURL.mockReturnValue('https://example.test/')
+    electronMock.contents.emit('did-fail-load', {}, -105, 'ERR_CONNECTION_CLOSED', 'https://example.test/', true)
+    let finishLoad!: () => void
+    electronMock.contents.loadURL.mockImplementation(() => {
+      electronMock.contents.emit('did-start-loading')
+      return new Promise<void>((resolve) => { finishLoad = resolve })
+    })
+
+    const first = manager.reload()
+    const second = manager.reload()
+
+    expect(electronMock.contents.loadURL).toHaveBeenCalledTimes(1)
+    expect(owner.webContents.send.mock.lastCall?.[1].state).toMatchObject({ checking: true, error: 'ERR_CONNECTION_CLOSED' })
+    finishLoad()
+    await Promise.all([first, second])
+    expect(owner.webContents.send.mock.lastCall?.[1].state).toMatchObject({ checking: false, error: '' })
+  })
+
+  it('keeps a failed manual check retryable and closes the error only after a later success', async () => {
+    const owner = ownerMock()
+    const manager = createManager(owner)
+    ;(manager as unknown as { ensureView: () => void }).ensureView()
+    electronMock.contents.getURL.mockReturnValue('https://example.test/')
+    electronMock.contents.emit('did-fail-load', {}, -105, 'ERR_CONNECTION_CLOSED', 'https://example.test/', true)
+    electronMock.contents.loadURL
+      .mockImplementationOnce(async () => {
+        electronMock.contents.emit('did-start-loading')
+        electronMock.contents.emit('did-fail-load', {}, -105, 'ERR_CONNECTION_CLOSED', 'https://example.test/', true)
+        throw new Error('net::ERR_CONNECTION_CLOSED (-105)')
+      })
+      .mockImplementationOnce(async () => {
+        electronMock.contents.emit('did-start-loading')
+      })
+
+    await manager.reload()
+    expect(owner.webContents.send.mock.lastCall?.[1].state).toMatchObject({ checking: false })
+    expect(owner.webContents.send.mock.lastCall?.[1].state.error).toContain('ERR_CONNECTION_CLOSED')
+    await manager.reload()
+    expect(electronMock.contents.loadURL).toHaveBeenCalledTimes(2)
+    expect(owner.webContents.send.mock.lastCall?.[1].state).toMatchObject({ checking: false, error: '' })
   })
 })

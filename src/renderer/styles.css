@@ -244,7 +244,9 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .browser-caption { flex: 0 0 30px; display: flex; align-items: center; gap: 7px; padding: 0 12px; border-bottom: 1px solid var(--color-border); color: var(--color-muted); font-size: 10px; }
 .browser-caption > span:first-of-type { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .browser-caption > span:last-child { flex: 0 0 auto; color: var(--color-faint); }
-.browser-error { flex: 0 0 auto; padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, var(--color-danger) 25%, var(--color-border)); color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 6%, var(--color-surface)); font-size: 11px; line-height: 1.5; }
+.browser-error { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid color-mix(in srgb, var(--color-danger) 25%, var(--color-border)); color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 6%, var(--color-surface)); font-size: 11px; line-height: 1.5; }
+.browser-error > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.browser-error .ant-btn { flex: 0 0 auto; }
 .browser-viewport { flex: 1; min-height: 0; background: var(--color-surface); }
 .document-panel { width: var(--document-panel-width, min(620px, 68vw)); }
 .document-resize-handle { position: absolute; z-index: 2; top: 0; bottom: 0; left: -5px; width: 11px; cursor: col-resize; touch-action: none; outline: none; }

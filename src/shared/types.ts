@@ -253,6 +253,7 @@ export type BrowserSnapshot = {
   canGoBack: boolean
   canGoForward: boolean
   error: string
+  checking: boolean
 }
 
 /** Browser viewport bounds relative to the desktop window content area. */
