@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { Approval, Conversation, Workspace } from '../src/shared/types'
-import { buildTaskInbox, markTaskInboxResultsRead } from '../src/main/task-inbox'
+import type { Approval, Conversation, DesktopNotificationItem, TaskInboxItem, Workspace } from '../src/shared/types'
+import { buildTaskInbox, markTaskInboxResultsRead, resolveTaskInboxResult } from '../src/main/task-inbox'
+import { taskInboxBadgeCount } from '../src/renderer/TaskInbox'
 
 const now = '2026-12-22T00:00:00.000Z'
 
@@ -25,6 +26,50 @@ function conversation(id: string, status: 'completed' | 'failed' | 'interrupted'
     ...overrides,
   }
 }
+
+describe('taskInboxBadgeCount', () => {
+  it('counts every native item without double-counting a matching task result', () => {
+    const notifications: DesktopNotificationItem[] = Array.from({ length: 21 }, (_, index) => ({
+      id: `native-${index}`,
+      kind: 'completed',
+      conversationId: `conversation-${index}`,
+      messageId: `message-${index}`,
+      title: `Task ${index}`,
+      body: 'done',
+      createdAt: now,
+    }))
+    const duplicateTask: TaskInboxItem = {
+      id: 'result:conversation-0:message-0',
+      kind: 'completed',
+      conversationId: 'conversation-0',
+      messageId: 'message-0',
+      title: 'Task 0',
+      workspaceName: 'Workspace A',
+      createdAt: now,
+    }
+    const snapshot = { taskInbox: [duplicateTask], notifications: { unreadCount: 21, items: notifications } }
+
+    expect(taskInboxBadgeCount(snapshot)).toBe(21)
+    expect(taskInboxBadgeCount({ ...snapshot, taskInbox: [] })).toBe(21)
+  })
+})
+
+describe('resolveTaskInboxResult', () => {
+  it('prefers stored results and falls back to legacy messages only when needed', () => {
+    const storedResult = { status: 'completed' as const, messageId: 'stored-message', createdAt: '2026-12-22T01:00:00.000Z' }
+    const stored = conversation('stored', 'failed', { taskInboxResult: storedResult })
+    const legacy = conversation('legacy')
+    const failed = conversation('legacy-failed', 'failed')
+    const interrupted = conversation('interrupted', 'interrupted')
+    const empty = conversation('empty', 'completed', { messages: [] })
+
+    expect(resolveTaskInboxResult(stored)).toBe(storedResult)
+    expect(resolveTaskInboxResult(legacy)).toEqual({ status: 'completed', messageId: 'message-legacy', createdAt: now })
+    expect(resolveTaskInboxResult(failed)).toEqual({ status: 'failed', messageId: 'message-legacy-failed', createdAt: now })
+    expect(resolveTaskInboxResult(interrupted)?.status).toBe('interrupted')
+    expect(resolveTaskInboxResult(empty)).toBeUndefined()
+  })
+})
 
 describe('markTaskInboxResultsRead', () => {
   it('marks visible result rows read without clearing unrelated unread state or approvals', () => {

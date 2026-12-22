@@ -84,15 +84,17 @@ function input(id: string, conversationId = 'conversation') {
 
 function setup() {
   const onNavigate = vi.fn()
+  const onMarkAllRead = vi.fn()
   const onChange = vi.fn()
   const center = new DesktopNotificationCenter({
     onNavigate,
+    onMarkAllRead,
     onChange,
     onActivate: vi.fn(),
     onToggleDoNotDisturb: vi.fn(),
   })
   center.start()
-  return { center, onNavigate, onChange }
+  return { center, onNavigate, onMarkAllRead, onChange }
 }
 
 describe('DesktopNotificationCenter', () => {
@@ -154,6 +156,28 @@ describe('DesktopNotificationCenter', () => {
     expect(center.snapshot().items.map((item) => item.id)).toEqual(['two'])
     center.dismiss('two')
     expect(center.snapshot().unreadCount).toBe(0)
+  })
+
+  it('returns every retained item beyond twenty while preserving the fifty-item cap', () => {
+    const { center } = setup()
+    const preferences = { notificationsEnabled: true, notificationDoNotDisturb: true }
+    for (let index = 0; index < 51; index += 1) center.notify(input(`turn-${index}`, `conversation-${index}`), preferences)
+
+    const snapshot = center.snapshot()
+    expect(snapshot.unreadCount).toBe(50)
+    expect(snapshot.items).toHaveLength(50)
+    expect(snapshot.items[0].id).toBe('turn-50')
+    expect(snapshot.items.at(-1)?.id).toBe('turn-1')
+  })
+
+  it('routes tray mark-all through the shared owner instead of only clearing native items', () => {
+    const { center, onMarkAllRead } = setup()
+    center.notify(input('turn-1'), { notificationsEnabled: true, notificationDoNotDisturb: true })
+    const menu = state.trays[0].menu as Array<{ label?: string; click?: () => void }>
+    menu.find((item) => item.label === '全部标为已读')?.click?.()
+
+    expect(onMarkAllRead).toHaveBeenCalledOnce()
+    expect(center.snapshot().unreadCount).toBe(1)
   })
 })
 
