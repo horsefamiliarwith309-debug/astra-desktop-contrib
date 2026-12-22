@@ -19,4 +19,14 @@ describe('MarkdownContent links', () => {
     expect(markup).toContain('href="https://example.com/report.html"')
     expect(markup).not.toContain('href="javascript:alert(1)"')
   })
+
+  it('keeps local file image sources behind the default URL filtering', () => {
+    const markup = renderMarkdown([
+      '![Private](file:///tmp/private.png)',
+      '![Public](https://example.com/public.png)',
+    ].join('\n\n'))
+
+    expect(markup).not.toContain('file:///tmp/private.png')
+    expect(markup).toContain('src="https://example.com/public.png"')
+  })
 })

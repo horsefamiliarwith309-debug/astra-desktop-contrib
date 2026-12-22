@@ -7,8 +7,8 @@ import remarkGfm from 'remark-gfm'
 import { canCopyDocumentContent, isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
 import { CodeBlock } from './CodeBlock'
 
-function markdownUrlTransform(url: string): string {
-  return /^file:/i.test(url) ? url : defaultUrlTransform(url)
+function markdownUrlTransform(url: string, key: string): string {
+  return key === 'href' && /^file:/i.test(url) ? url : defaultUrlTransform(url)
 }
 
 function textContent(node: ReactNode): string {
