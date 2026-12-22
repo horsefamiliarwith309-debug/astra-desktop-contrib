@@ -39,7 +39,7 @@ import type { AgentImportProgress, AgentImportSource } from '@shared/types'
 import { ensureImportedResourcesActivated, resetImportedAgentResources, resetImportedCodexResources } from './imported-resources'
 import { canUseImportedWorkspace, isCodexWorkspace } from './codex-workspace'
 import { isAstraConversationPath, saveAstraConversationSnapshot } from './astra-conversations'
-import { codexContinuationPrompt, findEmptyConversation, normalizeEmptyConversations, sideTaskContinuationPrompt } from './conversation-context'
+import { buildSideTaskContinuation, codexContinuationPrompt, findEmptyConversation, normalizeEmptyConversations } from './conversation-context'
 import { ConversationBrowsers } from './browser'
 import { snapshotConversations } from './conversation-snapshot'
 import { AutomationBridge } from './automation-bridge'
@@ -3371,7 +3371,11 @@ async function startTurn(
           const historyPrompt = codexContinuationPrompt(priorConversation, requestText)
           return withReferences(historyPrompt)
         }
-        if (sideTaskParent) return withReferences(sideTaskContinuationPrompt(sideTaskParent, requestText))
+        if (sideTaskParent) {
+          const continuation = buildSideTaskContinuation(sideTaskParent, requestText)
+          conversation.sideTaskContext = continuation.context
+          return withReferences(continuation.prompt)
+        }
         return withReferences(requestText)
       }
       const turnText = withFilePrompt(promptWithHistory(), attachments)
@@ -4055,6 +4059,7 @@ async function startSideTask(id: string): Promise<Conversation> {
     sideTask: true,
     moiOwner: moiOwner(observed.session),
     parentId: parent.id,
+    sideTaskContext: buildSideTaskContinuation(parent, '').context,
     contextSeeded: false,
   }
   data.conversations.unshift(conversation)

@@ -7,6 +7,7 @@ import type { LinkAction, LinkActionContext } from './links'
 import { MessageReferences, MessageView } from './ChatContent'
 import { buildTaskRecaps } from './task-recap'
 import { TaskRecapCard } from './TaskRecapCard'
+import { SideTaskContextCard } from './SideTaskContextCard'
 
 function QueuedMessageView({
   message,
@@ -115,6 +116,7 @@ export const MessageList = memo(function MessageList({
   const visibleMessages = useMemo(() => messages.slice(start, end), [messages, start, end])
   return (
     <>
+      <SideTaskContextCard conversation={conversation} />
       {start > 0 && (
         <div className="message-list-load-earlier">
           <Button

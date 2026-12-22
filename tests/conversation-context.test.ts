@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Conversation } from '@shared/types'
-import { canRestartUnrestorableThread, codexContinuationPrompt, findEmptyConversation, normalizeEmptyConversations, sideTaskContinuationPrompt } from '../src/main/conversation-context'
+import { buildSideTaskContinuation, canRestartUnrestorableThread, codexContinuationPrompt, findEmptyConversation, normalizeEmptyConversations, sideTaskContinuationPrompt } from '../src/main/conversation-context'
 
 function conversation(messages: Conversation['messages']): Conversation {
   return {
@@ -90,6 +90,73 @@ describe('side task context', () => {
     expect(prompt).toContain('Parent constraint: keep the API stable.')
     expect(prompt).toContain('Implement the side task.')
     expect(parent.messages).toHaveLength(2)
+  })
+
+  it('reports the exact complete history range used by the prompt', () => {
+    const parent = conversation([
+      message('1', 'user', 'First parent message.'),
+      message('2', 'assistant', 'Second parent message.'),
+    ])
+    const { prompt, context } = buildSideTaskContinuation(parent, 'Continue.')
+    const history = prompt.split('<conversation_history>\n')[1].split('\n</conversation_history>')[0]
+
+    expect(context).toMatchObject({
+      parentId: parent.id,
+      parentTitle: parent.title,
+      parentMessageCount: 2,
+      eligibleMessageCount: 2,
+      includedMessageCount: 2,
+      firstIncludedMessageId: '1',
+      firstIncludedMessageIndex: 1,
+      lastIncludedMessageId: '2',
+      lastIncludedMessageIndex: 2,
+      omittedMessageCount: 0,
+      firstMessagePartial: false,
+      characterLimit: 48_000,
+    })
+    expect(context.characterCount).toBe(history.length)
+  })
+
+  it('reports omitted messages and a partially inherited first message', () => {
+    const parent = conversation([
+      message('old', 'user', 'OLDEST_CONTEXT'),
+      message('partial', 'assistant', `PARTIAL_START_${'x'.repeat(50_000)}_PARTIAL_END`),
+      message('latest', 'user', 'LATEST_CONTEXT'),
+    ])
+    const { prompt, context } = buildSideTaskContinuation(parent, 'Continue.')
+
+    expect(context).toMatchObject({
+      parentMessageCount: 3,
+      eligibleMessageCount: 3,
+      includedMessageCount: 2,
+      firstIncludedMessageId: 'partial',
+      firstIncludedMessageIndex: 2,
+      lastIncludedMessageId: 'latest',
+      lastIncludedMessageIndex: 3,
+      omittedMessageCount: 1,
+      firstMessagePartial: true,
+      characterCount: 48_000,
+    })
+    expect(prompt).not.toContain('OLDEST_CONTEXT')
+    expect(prompt).not.toContain('PARTIAL_START_')
+    expect(prompt).toContain('PARTIAL_END')
+    expect(prompt).toContain('LATEST_CONTEXT')
+    expect(context.characterCount).toBeLessThanOrEqual(context.characterLimit)
+  })
+
+  it('reports an empty inheritance range without fabricating history', () => {
+    const { prompt, context } = buildSideTaskContinuation(conversation([]), 'No history.')
+    expect(context).toMatchObject({
+      parentMessageCount: 0,
+      eligibleMessageCount: 0,
+      includedMessageCount: 0,
+      omittedMessageCount: 0,
+      firstMessagePartial: false,
+      characterCount: 0,
+    })
+    expect(context.firstIncludedMessageIndex).toBeUndefined()
+    expect(prompt).toContain('No history.')
+    expect(prompt).not.toContain('<conversation_history>')
   })
 })
 

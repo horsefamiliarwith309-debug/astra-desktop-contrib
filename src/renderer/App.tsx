@@ -109,6 +109,7 @@ import { CompletionSoundSettings } from './CompletionSoundSettings'
 import { MessageNavigation } from './MessageNavigation'
 import { captureChatReadingPosition, type ChatReadingPosition } from './chat-reading-position'
 import { MessageList } from './MessageList'
+import { SideTaskContextCard } from './SideTaskContextCard'
 import { TaskCheckpointCard } from './TaskCheckpointCard'
 import { MessageSelectionExport } from './MessageSelectionExport'
 import { formatReplyQuote, replyQuoteSources } from './reply-quote'
@@ -3341,7 +3342,15 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
               }} />}
             </div>
           ) : firstResponseThinking ? (
-            <div className="message-list">{firstResponseThinking}</div>
+            <div className="message-list">
+              {conversation && <SideTaskContextCard conversation={conversation} />}
+              {firstResponseThinking}
+            </div>
+          ) : conversation?.sideTask && !conversation.subagent && !conversation.branchSeed ? (
+            <div className="message-list side-task-context-empty">
+              <SideTaskContextCard conversation={conversation} />
+              <p className="side-task-context-empty-hint">{ui("在下方输入这项侧边任务的目标。")}</p>
+            </div>
           ) : (
             <div className="welcome-state">
               <div className="welcome-mark"><AstraMark size={42} /></div>
