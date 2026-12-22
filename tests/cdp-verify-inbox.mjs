@@ -193,6 +193,15 @@ try {
       await evaluate('document.querySelector(".task-inbox-item").click()')
       await wait(() => evaluate('window.astraDesktop.getSnapshot().then((s) => s.settings.activeConversationId === "qa-inbox")'), '未进入对应任务')
       record('打开收件箱并进入对应任务', true, width, height)
+
+      await evaluate('window.astraDesktop.updateConversationMetadata(["qa-inbox"], {unread:true})')
+      await wait(() => evaluate('window.astraDesktop.getSnapshot().then((s) => s.taskInbox.some((item) => item.conversationId === "qa-inbox"))'), '旧记录自动已读测试数据未恢复')
+      await evaluate(`window.astraDesktop.reportDisplayedConversation("qa-inbox", ${JSON.stringify(snapshot.authRevision)})`)
+      await wait(() => evaluate(`window.astraDesktop.getSnapshot().then((s) =>
+        !s.conversations.find((item) => item.id === 'qa-inbox')?.unread &&
+        !s.taskInbox.some((item) => item.conversationId === 'qa-inbox')
+      )`), '旧记录在当前窗口显示后未自动已读')
+      record('旧记录当前窗口自动已读', true, width, height)
     } catch (error) {
       record('收件箱交互回归', false, width, height, error.message)
     }

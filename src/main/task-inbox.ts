@@ -12,6 +12,10 @@ function previousTaskResult(messages: ChatMessage[]): TaskInboxResult | undefine
   }
 }
 
+export function resolveTaskInboxResult(conversation: Conversation): TaskInboxResult | undefined {
+  return conversation.taskInboxResult ?? previousTaskResult(conversation.messages)
+}
+
 export function buildTaskInbox(conversations: Conversation[], workspaces: Workspace[], approvals: Approval[]): TaskInboxItem[] {
   const byId = new Map(conversations.map((conversation) => [conversation.id, conversation]))
   const names = new Map(workspaces.map(({ id, name }) => [id, name]))
@@ -35,7 +39,7 @@ export function buildTaskInbox(conversations: Conversation[], workspaces: Worksp
   const results: TaskInboxItem[] = []
   for (const conversation of conversations) {
     if (!conversation.unread || conversation.archivedAt || conversation.snapshotReadError) continue
-    const result = conversation.taskInboxResult ?? previousTaskResult(conversation.messages)
+    const result = resolveTaskInboxResult(conversation)
     if (!result || result.status === 'interrupted') continue
     results.push({
       id: 'result:' + conversation.id + ':' + (result.messageId ?? result.createdAt),

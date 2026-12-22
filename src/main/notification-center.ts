@@ -18,6 +18,7 @@ type NotificationInput = NotificationTarget & {
 
 interface NotificationCenterOptions {
   onNavigate: (target: NotificationTarget) => void | Promise<void>
+  onMarkAllRead: () => void | Promise<void>
   onChange: () => void
   onActivate: () => void
   onToggleDoNotDisturb: () => void | Promise<void>
@@ -64,7 +65,7 @@ export class DesktopNotificationCenter {
   }
 
   snapshot(): DesktopNotificationSnapshot {
-    return { unreadCount: this.items.length, items: this.items.slice(0, 20) }
+    return { unreadCount: this.items.length, items: this.items.slice() }
   }
 
   async open(id: string): Promise<void> {
@@ -128,7 +129,7 @@ export class DesktopNotificationCenter {
           checked: this.preferences.notificationDoNotDisturb,
           click: () => void this.options.onToggleDoNotDisturb(),
         },
-        { label: '全部标为已读', enabled: count > 0, click: () => this.clear() },
+        { label: '全部标为已读', enabled: count > 0, click: () => void this.options.onMarkAllRead() },
       ]
       this.tray.setContextMenu(Menu.buildFromTemplate(template))
     }

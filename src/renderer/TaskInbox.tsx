@@ -14,8 +14,12 @@ function extraNotifications(snapshot: InboxSnapshot): DesktopNotificationItem[] 
   }))
 }
 
+export function taskInboxBadgeCount(snapshot: InboxSnapshot): number {
+  return (snapshot.taskInbox?.length ?? 0) + extraNotifications(snapshot).length
+}
+
 export function TaskInboxButton({ snapshot, onClick }: { snapshot: InboxSnapshot; onClick: () => void }) {
-  const count = (snapshot.taskInbox?.length ?? 0) + extraNotifications(snapshot).length
+  const count = taskInboxBadgeCount(snapshot)
   return (
     <Badge count={count} size="small" className="header-task-inbox-badge">
       <Tooltip title={ui("待我处理")}>

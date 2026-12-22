@@ -86,7 +86,7 @@ import { collaborationContinuationPrompt, collaborationInstructionPrompt, collab
 import { COLLABORATION_RESTART_INTERRUPT_REASON, collaborationRecoveryState, interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
-import { buildTaskInbox, markTaskInboxResultsRead } from './task-inbox'
+import { buildTaskInbox, markTaskInboxResultsRead, resolveTaskInboxResult } from './task-inbox'
 import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from './change-set'
 import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, repairTaskCheckpointAnchors, saveTaskCheckpointMessage } from './task-checkpoints'
 import { isUnresolvedWorkStart, launchAstraWorkContinue, launchAstraWorkStart, markWorkInterrupted, sanitizeWorkDiagnostic, showAstraWork, type WorkProcessOutcome } from './work'
@@ -269,6 +269,7 @@ const closeGuard = new AppCloseGuard({
 
 const notificationCenter = new DesktopNotificationCenter({
   onNavigate: revealNotification,
+  onMarkAllRead: () => markAllNotificationsRead().catch(console.error),
   onChange: () => void broadcast(),
   onActivate: () => void activateMainWindow(),
   onToggleDoNotDisturb: toggleNotificationDoNotDisturb,
@@ -4308,12 +4309,23 @@ async function activateMainWindow(): Promise<void> {
   window.focus()
 }
 
+async function markAllNotificationsRead(): Promise<void> {
+  await conversationPersistence.hydrate()
+  const data = store.getCurrent()
+  const visible = data.conversations.filter(visibleConversation)
+  const currentApprovals = [...approvals.values()].map(({ approval }) => approval)
+  if (markTaskInboxResultsRead(visible, data.workspaces, currentApprovals)) await store.save()
+  notificationCenter.clear()
+  await snapshot(true)
+}
+
 async function markDisplayedTaskRead(): Promise<void> {
   if (!displayedConversationId || !window?.isFocused() || !window.isVisible() || window.isMinimized()) return
   const conversation = activeConversation()
   if (conversation?.id !== displayedConversationId) return
   notificationCenter.markConversationRead(conversation.id, 'completed')
-  if (!conversation.unread || !conversation.taskInboxResult || conversation.taskInboxResult.status === 'interrupted') return
+  const result = resolveTaskInboxResult(conversation)
+  if (!conversation.unread || !result || result.status === 'interrupted') return
   conversation.unread = false
   await store.save()
   await broadcast()
@@ -5097,15 +5109,7 @@ function desktopCommands(): DesktopCommands {
       return (await snapshot(true)).revision
     },
     openNotification: (id) => notificationCenter.open(String(id)),
-    markAllNotificationsRead: async () => {
-      await conversationPersistence.hydrate()
-      const data = store.getCurrent()
-      const visible = data.conversations.filter(visibleConversation)
-      const currentApprovals = [...approvals.values()].map(({ approval }) => approval)
-      if (markTaskInboxResultsRead(visible, data.workspaces, currentApprovals)) await store.save()
-      notificationCenter.clear()
-      await snapshot(true)
-    },
+    markAllNotificationsRead,
     openTaskInboxItem: async (revision, id) => {
       await conversationPersistence.hydrate()
       if (revision !== authRevision || authChange) throw new Error('MOI 会话已变更。请在当前账号下重新操作。')
