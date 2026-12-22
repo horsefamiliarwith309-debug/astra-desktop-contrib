@@ -46,6 +46,8 @@ export class BrowserManager {
   private disposed = false
   private visibilityVersion = 0
   private error = ''
+  private checking = false
+  private checkPromise: Promise<void> | null = null
   private queue: Promise<unknown> = Promise.resolve()
   private pendingDownload: PendingDownload | null = null
   private downloadHandler: ((event: Electron.Event, item: Electron.DownloadItem) => void) | null = null
@@ -132,7 +134,34 @@ export class BrowserManager {
   }
 
   async reload(): Promise<void> {
-    this.view?.webContents.reload()
+    const contents = this.activeContents()
+    if (!this.error) {
+      contents.reload()
+      return
+    }
+    if (this.checkPromise) return this.checkPromise
+    const url = contents.getURL()
+    if (!url || url === 'about:blank') {
+      contents.reload()
+      return
+    }
+    this.checking = true
+    this.emitState()
+    const checking = (async () => {
+      try {
+        await contents.loadURL(url)
+        this.error = ''
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error)
+        if (!/ERR_ABORTED.*\(-3\)/i.test(text)) this.error = text
+      } finally {
+        this.checking = false
+        this.checkPromise = null
+        this.emitState()
+      }
+    })()
+    this.checkPromise = checking
+    return checking
   }
 
   async stop(): Promise<void> {
@@ -484,7 +513,7 @@ export class BrowserManager {
       }
     })
     contents.on('did-start-loading', () => {
-      this.error = ''
+      if (!this.checking) this.error = ''
       this.emitState()
     })
     contents.on('did-stop-loading', () => this.emitState())
@@ -588,6 +617,7 @@ export class BrowserManager {
       canGoBack: contents?.navigationHistory.canGoBack() || false,
       canGoForward: contents?.navigationHistory.canGoForward() || false,
       error: this.error,
+      checking: this.checking,
     }
   }
 

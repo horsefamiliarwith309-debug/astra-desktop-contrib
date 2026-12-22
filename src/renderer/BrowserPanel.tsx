@@ -11,6 +11,7 @@ const EMPTY_BROWSER: BrowserSnapshot = {
   canGoBack: false,
   canGoForward: false,
   error: '',
+  checking: false,
 }
 
 /** Used by the chat workspace to show and control the isolated embedded browser. */
@@ -92,7 +93,20 @@ export function BrowserPanel({ target, onClose }: { target: ConversationTarget; 
         <Tooltip title={ui("关闭浏览器")}><Button type="text" size="small" icon={<CloseOutlined />} onClick={onClose} aria-label={ui("关闭浏览器")} /></Tooltip>
       </div>
       <div className="browser-caption"><GlobalOutlined /><span>{browser.title || ui("内置浏览器")}</span><span>{browser.loading ? ui("加载中…") : ui("独立配置")}</span></div>
-      {browser.error && <div className="browser-error" role="alert">{browser.error}</div>}
+      {browser.error && (
+        <div className="browser-error" role="alert">
+          <span>{browser.error}</span>
+          <Button
+            size="small"
+            icon={<ReloadOutlined />}
+            loading={browser.checking}
+            onClick={() => run(() => window.astraDesktop.browser.reload(target))}
+            aria-label={ui("手动检查连接")}
+          >
+            {browser.checking ? ui("检查中…") : ui("手动检查")}
+          </Button>
+        </div>
+      )}
       <div className="browser-viewport" ref={viewportRef} aria-label={ui("浏览器页面")} />
     </section>
   )
