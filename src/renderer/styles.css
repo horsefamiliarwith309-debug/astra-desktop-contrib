@@ -370,6 +370,15 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .notification-focus { border-radius: var(--radius-panel); outline: 2px solid color-mix(in srgb, var(--color-accent) 55%, transparent); outline-offset: 6px; }
 [data-message-id], [data-approval-id] { scroll-margin: 96px; }
 .message-list { width: min(100%, 824px); margin: 0 auto; padding: 32px 24px 40px; }
+.side-task-context-card { margin: 0 0 24px; border-color: color-mix(in srgb, var(--color-accent) 24%, var(--color-border)); background: color-mix(in srgb, var(--color-accent-soft) 48%, var(--color-canvas)); }
+.side-task-context-summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.side-task-context-icon { color: var(--color-accent); font-size: 16px; }
+.side-task-context-copy { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.side-task-context-copy strong { color: var(--color-text); font-size: 12px; font-weight: 600; }
+.side-task-context-copy span { color: var(--color-muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.side-task-context-details-button { white-space: nowrap; }
+.side-task-context-status { margin-bottom: 16px; }
+.side-task-context-empty-hint { margin: 0; color: var(--color-muted); font-size: 12px; text-align: center; }
 .message-list-load-earlier { display: flex; justify-content: center; margin: 0 0 20px; }
 .message-list-load-later { display: flex; justify-content: center; margin: 0 0 40px; }
 .user-message { display: flex; justify-content: flex-end; margin: 0 0 28px 48px; }

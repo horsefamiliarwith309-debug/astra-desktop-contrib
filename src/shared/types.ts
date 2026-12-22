@@ -770,6 +770,25 @@ export type DocumentPreview = {
 
 export type DocumentOpenTarget = 'default' | 'preview' | 'choose'
 
+export type SideTaskContextSummary = {
+  parentId: string
+  parentTitle: string
+  parentUpdatedAt: string
+  parentMessageCount: number
+  eligibleMessageCount: number
+  includedMessageCount: number
+  firstIncludedMessageId?: string
+  firstIncludedMessageIndex?: number
+  firstIncludedAt?: string
+  lastIncludedMessageId?: string
+  lastIncludedMessageIndex?: number
+  lastIncludedAt?: string
+  omittedMessageCount: number
+  firstMessagePartial: boolean
+  characterCount: number
+  characterLimit: number
+}
+
 export interface Conversation {
   taskInboxResult?: TaskInboxResult
   id: string
@@ -803,6 +822,7 @@ export interface Conversation {
   archivedAt?: string
   sideTask?: boolean
   parentId?: string
+  sideTaskContext?: SideTaskContextSummary
   branchSeed?: boolean
   delegatedByConversationId?: string
   delegatedWorkspace?: DelegatedTaskWorkspace
