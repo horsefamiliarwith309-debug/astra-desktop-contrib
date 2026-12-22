@@ -86,7 +86,7 @@ import { collaborationContinuationPrompt, collaborationInstructionPrompt, collab
 import { COLLABORATION_RESTART_INTERRUPT_REASON, collaborationRecoveryState, interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
-import { buildTaskInbox } from './task-inbox'
+import { buildTaskInbox, markTaskInboxResultsRead } from './task-inbox'
 import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from './change-set'
 import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, repairTaskCheckpointAnchors, saveTaskCheckpointMessage } from './task-checkpoints'
 import { isUnresolvedWorkStart, launchAstraWorkContinue, launchAstraWorkStart, markWorkInterrupted, sanitizeWorkDiagnostic, showAstraWork, type WorkProcessOutcome } from './work'
@@ -5097,7 +5097,15 @@ function desktopCommands(): DesktopCommands {
       return (await snapshot(true)).revision
     },
     openNotification: (id) => notificationCenter.open(String(id)),
-    markAllNotificationsRead: async () => notificationCenter.clear(),
+    markAllNotificationsRead: async () => {
+      await conversationPersistence.hydrate()
+      const data = store.getCurrent()
+      const visible = data.conversations.filter(visibleConversation)
+      const currentApprovals = [...approvals.values()].map(({ approval }) => approval)
+      if (markTaskInboxResultsRead(visible, data.workspaces, currentApprovals)) await store.save()
+      notificationCenter.clear()
+      await snapshot(true)
+    },
     openTaskInboxItem: async (revision, id) => {
       await conversationPersistence.hydrate()
       if (revision !== authRevision || authChange) throw new Error('MOI 会话已变更。请在当前账号下重新操作。')

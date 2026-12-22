@@ -42,7 +42,8 @@ export function TaskInbox({ snapshot, onClose, onOpen, onOpenNotification, onCle
   ] as const
   return (
     <Drawer open title={ui("待我处理")} onClose={onClose} size={440} className="task-inbox-drawer"
-      extra={snapshot.notifications.unreadCount > 0 && <Button type="text" onClick={onClear}>{ui("通知全部已读")}</Button>}>
+      extra={(snapshot.notifications.unreadCount > 0 || tasks.some((item) => item.kind !== 'approval')) &&
+        <Button type="text" onClick={onClear}>{ui("通知全部已读")}</Button>}>
       {!tasks.length && !notifications.length && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={ui("没有待处理的任务")} />}
       {sections.map(({ kind, name }) => {
         const matches: (TaskInboxItem | DesktopNotificationItem)[] = [

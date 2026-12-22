@@ -50,6 +50,21 @@ export function buildTaskInbox(conversations: Conversation[], workspaces: Worksp
   return [...items.sort(byLatest), ...results.sort(byLatest)]
 }
 
+export function markTaskInboxResultsRead(conversations: Conversation[], workspaces: Workspace[], approvals: Approval[]): boolean {
+  const resultConversationIds = new Set(
+    buildTaskInbox(conversations, workspaces, approvals)
+      .filter((item) => item.kind !== 'approval')
+      .map((item) => item.conversationId),
+  )
+  let changed = false
+  for (const conversation of conversations) {
+    if (!conversation.unread || !resultConversationIds.has(conversation.id)) continue
+    conversation.unread = false
+    changed = true
+  }
+  return changed
+}
+
 function byLatest(a: TaskInboxItem, b: TaskInboxItem): number {
   return b.createdAt.localeCompare(a.createdAt)
 }
