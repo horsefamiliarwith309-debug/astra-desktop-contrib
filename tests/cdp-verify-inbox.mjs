@@ -21,14 +21,26 @@ const now = new Date().toISOString()
 const rows = [
   { id: 'qa-current', title: '日常会话', unread: false },
   { id: 'qa-inbox', title: '完成界面验收', unread: true },
+  { id: 'qa-inbox-failed', title: '失败结果也应已读', unread: true },
+  { id: 'qa-other-inbox', title: '跨工作区完成结果', workspaceId: 'qa-other', unread: true },
 ].map((item) => ({
   workspaceId: 'qa', source: 'astra', model: 'test-model', createdAt: now, updatedAt: now,
   ...item, sourcePath: path.join(conversations, item.id + '.json'),
-  messages: [{ id: item.id + '-message', role: 'assistant', status: 'completed', text: '任务结果已保存。', tools: [], createdAt: now }],
+  messages: [{
+    id: item.id + '-message',
+    role: item.id === 'qa-inbox-failed' ? 'system' : 'assistant',
+    status: item.id === 'qa-inbox-failed' ? 'failed' : 'completed',
+    text: '任务结果已保存。', tools: [], createdAt: now,
+  }],
 }))
 for (const row of rows) await writeFile(row.sourcePath, JSON.stringify({ ...row, version: 1 }))
+const otherWorkspace = path.join(temporary, 'other-project')
+await mkdir(otherWorkspace)
 await writeFile(path.join(userData, 'workspace.json'), JSON.stringify({
-  workspaces: [{ id: 'qa', name: '界面验收项目', path: process.argv.includes('--bridge') ? root : workspace }],
+  workspaces: [
+    { id: 'qa', name: '界面验收项目', path: process.argv.includes('--bridge') ? root : workspace },
+    { id: 'qa-other', name: '跨工作区验收项目', path: otherWorkspace },
+  ],
   conversations: rows, fileAccessGuideCompleted: true,
   settings: { activeWorkspaceId: 'qa', activeConversationId: rows[0].id, model: 'test-model',
     permissionMode: 'prompt', completionSound: 'off', notificationsEnabled: false, themeMode: 'light' },
@@ -126,7 +138,7 @@ try {
   }
 
   for (const [width, height] of bridge ? [] : [[390, 844], [1440, 900]]) {
-    await evaluate('window.astraDesktop.updateConversationMetadata(["qa-inbox"], {unread:true})')
+    await evaluate('window.astraDesktop.updateConversationMetadata(["qa-inbox", "qa-inbox-failed", "qa-other-inbox"], {unread:true})')
     await evaluate('window.astraDesktop.selectConversation("qa-current")')
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
     await wait(() => evaluate('innerWidth === ' + width + ' && Boolean(document.querySelector(".header-task-inbox-badge button"))'), 'viewport did not settle')
@@ -136,14 +148,53 @@ try {
     await capture('header-' + width + '.png')
     try {
       await evaluate('document.querySelector(".header-task-inbox-badge button").click()')
-      await wait(() => evaluate('Boolean(document.querySelector(".task-inbox-item"))'), '收件箱未显示任务')
+      await wait(() => evaluate('document.querySelectorAll(".task-inbox-item").length === 3'), '收件箱未显示全部未读任务')
       await new Promise((resolve) => setTimeout(resolve, 300))
       await capture('inbox-' + width + '.png')
+
+      const closeRect = await evaluate(`(() => {
+        const button = document.querySelector('.task-inbox-drawer .ant-drawer-close')
+        if (!button) return null
+        const rect = button.getBoundingClientRect()
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      })()`)
+      if (!closeRect) throw new Error('未找到收件箱左上角关闭按钮')
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...closeRect, button: 'left', clickCount: 1 })
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...closeRect, button: 'left', clickCount: 1 })
+      await wait(() => evaluate('!document.querySelector(".ant-drawer-open")'), '左上角关闭按钮未关闭收件箱')
+      record('真实点击左上角关闭按钮', true, width, height)
+
+      await evaluate('document.querySelector(".header-task-inbox-badge button").click()')
+      await wait(() => evaluate('document.querySelectorAll(".task-inbox-item").length === 3'), '重开收件箱后未显示全部未读任务')
+      const markAllRead = await evaluate(`(() => {
+        const button = [...document.querySelectorAll('.task-inbox-drawer button')]
+          .find((item) => item.textContent.includes('通知全部已读'))
+        if (!button) return false
+        button.click()
+        return true
+      })()`)
+      record('多条未读任务存在时显示批量已读', markAllRead, width, height)
+      if (!markAllRead) throw new Error('有多条未读任务时未显示“通知全部已读”')
+      await wait(() => evaluate(`window.astraDesktop.getSnapshot().then((snapshot) =>
+        snapshot.taskInbox.length === 0 &&
+        snapshot.conversations.filter((item) => item.id !== 'qa-current').every((item) => !item.unread)
+      )`), '批量已读后仍有未读任务')
+      record('多条及跨工作区结果全部已读', true, width, height)
+      await capture('inbox-' + width + '-all-read.png')
+
+      await evaluate('document.querySelector(".task-inbox-drawer .ant-drawer-close").click()')
+      await wait(() => evaluate('!document.querySelector(".ant-drawer-open")'), '批量已读后无法关闭收件箱')
+      await evaluate('document.querySelector(".header-task-inbox-badge button").click()')
+      await wait(() => evaluate('document.querySelector(".task-inbox-drawer")?.textContent.includes("没有待处理的任务")'), '重开面板后未读任务复现')
+      record('重开面板保持全部已读', true, width, height)
+
+      await evaluate('window.astraDesktop.updateConversationMetadata(["qa-inbox"], {unread:true})')
+      await wait(() => evaluate('document.querySelectorAll(".task-inbox-item").length === 1'), '单项导航测试数据未恢复')
       await evaluate('document.querySelector(".task-inbox-item").click()')
       await wait(() => evaluate('window.astraDesktop.getSnapshot().then((s) => s.settings.activeConversationId === "qa-inbox")'), '未进入对应任务')
       record('打开收件箱并进入对应任务', true, width, height)
     } catch (error) {
-      record('打开收件箱并进入对应任务', false, width, height, error.message)
+      record('收件箱交互回归', false, width, height, error.message)
     }
   }
 } catch (error) {
