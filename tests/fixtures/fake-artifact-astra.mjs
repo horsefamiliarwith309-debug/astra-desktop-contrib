@@ -3,6 +3,7 @@ import { appendFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import readline from 'node:readline'
 
 const args = process.argv.slice(2)
@@ -42,6 +43,12 @@ input.on('line', (line) => {
     const turnId = `artifact-turn-${++sequence}`
     const prompt = (frame.params?.input || []).map((item) => item.text || '').join('\n')
     send({ jsonrpc: '2.0', id: frame.id, result: { turn: { id: turnId } } })
+    const fileLinks = prompt.trimStart().match(/^\[file-link-preview\]\s+([^\n]+)/)
+    if (fileLinks) {
+      const files = JSON.parse(fileLinks[1])
+      complete(turnId, files.map((file) => `[${path.basename(file)}](${pathToFileURL(file).href})`).join('\n\n'))
+      return
+    }
     const publish = prompt.trimStart().match(/^\[publish-artifact\]\s+([^\n]+)/)
     if (publish) {
       const sourcePath = publish[1].trim()

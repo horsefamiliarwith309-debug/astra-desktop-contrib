@@ -109,7 +109,7 @@ export const AUTOMATION_TOOLS: AutomationToolDefinition[] = [
   },
   {
     name: 'publish_artifact',
-    description: '将当前工作区或 Astra Desktop 自动化目录中的现有图片发布为当前会话附件，可直接预览和下载；这是 CLI 内置 publish_artifact 的 Desktop 降级路径。',
+    description: '将当前工作区或 Astra Desktop 自动化目录中的现有文件发布为当前会话附件，可直接预览和下载；这是 CLI 内置 publish_artifact 的 Desktop 降级路径。',
     inputSchema: {
       type: 'object',
       properties: { path: { type: 'string' } },

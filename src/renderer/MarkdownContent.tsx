@@ -2,10 +2,14 @@ import { ui } from '@shared/ui-language'
 import { Children, isValidElement, memo, useEffect, useState, type ReactNode } from 'react'
 import { Dropdown, Image, type MenuProps } from 'antd'
 import { CopyOutlined, DownloadOutlined, FileTextOutlined, FolderOpenOutlined, GlobalOutlined, LinkOutlined } from '@ant-design/icons'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { canCopyDocumentContent, isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
 import { CodeBlock } from './CodeBlock'
+
+function markdownUrlTransform(url: string, key: string): string {
+  return key === 'href' && /^file:/i.test(url) ? url : defaultUrlTransform(url)
+}
 
 function textContent(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
@@ -50,6 +54,7 @@ export const MarkdownContent = memo(function MarkdownContent({
     <div className="markdown-body">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        urlTransform={markdownUrlTransform}
         components={{
           pre: ({ children }) => {
             const child = Children.toArray(children)[0]
