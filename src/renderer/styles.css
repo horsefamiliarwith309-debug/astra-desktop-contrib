@@ -882,15 +882,22 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 .codex-selection-workspace-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .codex-selection-workspace-tools .ant-input-group-wrapper { flex: 1; min-width: 0; }
 .codex-selection-workspace-list { max-height: 300px; overflow-y: auto; border-block: 1px solid var(--color-border); }
+.codex-selection-workspace-entry + .codex-selection-workspace-entry { border-top: 1px solid var(--color-border); }
+.codex-selection-workspace-summary { display: flex; align-items: flex-start; gap: 8px; }
+.codex-selection-workspace-summary > .codex-selection-workspace-item { flex: 1; min-width: 0; }
 .codex-selection-workspace-item { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 12px 0; }
-.codex-selection-workspace-item + .codex-selection-workspace-item { border-top: 1px solid var(--color-border); }
 .codex-selection-workspace-item .ant-checkbox { margin-top: 3px; }
 .codex-selection-workspace-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 4px; }
 .codex-selection-workspace-copy > span { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .codex-selection-workspace-copy strong { font-size: 12px; font-weight: 550; overflow-wrap: anywhere; }
-.codex-selection-workspace-copy small { color: var(--color-muted); font-size: 10px; white-space: nowrap; }
+.codex-selection-workspace-copy small { overflow: hidden; color: var(--color-muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .codex-selection-workspace-copy code { color: var(--color-muted); font-size: 10px; overflow-wrap: anywhere; }
+.codex-selection-workspace-conversation-toggle { flex: 0 0 auto; margin-top: 8px; white-space: nowrap; }
+.codex-selection-workspace-conversations { margin: 0 0 12px 32px; padding-inline-start: 12px; border-inline-start: 1px solid var(--color-border); }
+.codex-selection-conversation-item { padding: 8px 0; }
+.codex-selection-conversation-item + .codex-selection-conversation-item { border-top: 1px solid var(--color-border); }
 .codex-selection-hint { padding-top: 10px; color: var(--color-accent); font-size: 11px; }
+.codex-selection-warning { font-weight: 550; }
 .codex-import-progress { padding: 16px 20px 16px 76px; border-top: 1px solid var(--color-border); }
 .codex-import-progress-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
 .codex-import-progress-heading strong { color: var(--color-text); font-size: 12px; font-weight: 600; }
