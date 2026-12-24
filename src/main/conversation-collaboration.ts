@@ -37,7 +37,7 @@ export function collaborationInstructions(): string {
     '查询：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule list',
     '新建：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule create \'{"name":"每小时检查","prompt":"检查并汇报","schedule":{"kind":"interval","everyMinutes":60}}\'',
     '更新（先查询 ID）：node "$ASTRA_DESKTOP_COLLABORATION_CLI" schedule update <taskId> \'{"enabled":true,"schedule":{"kind":"interval","everyMinutes":60}}\'',
-    '权限（仅在用户明确要求时修改）：新建或更新支持 {"permissionMode":"auto"}（自动审批）或 {"permissionMode":"prompt"}（逐次审批），也支持 plan 和 deny。新建默认 prompt。设置 auto、重新启用或修改现有 auto 任务的内容或排程，需要用户先为当前对话手动开启自动审批或完全访问。服务端审批规则仍然适用。',
+    '权限（仅在用户明确要求时修改）：定时任务统一自动审批，新建默认 {"permissionMode":"auto"}；兼容输入 prompt，保存时也会规范化为 auto。plan 和 deny 仍分别用于只读规划和禁止工具。设置 auto、重新启用或修改现有 auto 任务的内容或排程，需要用户先为当前对话手动开启自动审批或完全访问。',
     '也支持每天 {"kind":"daily","time":"09:00"} 和每周 {"kind":"weekly","dayOfWeek":1,"time":"09:00"}（周日为 0）。新任务默认启用，间隔任务可指定带时区的 anchorAt。只在成功返回后报告设置结果，说明 taskId、启用状态和 nextRunAt。超时后先查询，确认未提交再重试。',
     '仅在用户要求配置当前工作区时，使用以下命令。无需编辑私有文件、重启应用或操作桌面。写命令必须基于用户确认的内容，保存后再次 list 核对；失败不得报告成功。',
     '模板查询：node "$ASTRA_DESKTOP_COLLABORATION_CLI" template list',
@@ -100,7 +100,7 @@ export function parseScheduleCommand(args: string[], now = new Date()): Schedule
   if (schedule !== undefined) assertValidSchedule(schedule)
   if (action === 'create') {
     if (!name || !prompt || !schedule) throw new Error('新建定时任务需要 name、prompt 和 schedule。')
-    return { action, input: { name, prompt, enabled, permissionMode: permissionMode ?? 'prompt', schedule } }
+    return { action, input: { name, prompt, enabled, permissionMode: permissionMode ?? 'auto', schedule } }
   }
   return { action: 'update', id: first, input: {
     ...(name === undefined ? {} : { name }),

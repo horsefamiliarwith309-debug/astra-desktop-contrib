@@ -594,6 +594,10 @@ export interface WorkContinueInput {
 
 export type ScheduledTaskPermissionMode = 'plan' | 'deny' | 'prompt' | 'auto'
 
+export function normalizeScheduledTaskPermissionMode(mode: ScheduledTaskPermissionMode): ScheduledTaskPermissionMode {
+  return mode === 'prompt' ? 'auto' : mode
+}
+
 export type ScheduledTaskSchedule =
   | { kind: 'daily'; time: string }
   | { kind: 'weekly'; dayOfWeek: number; time: string }

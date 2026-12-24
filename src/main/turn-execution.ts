@@ -1,5 +1,5 @@
 import type { Conversation, ConversationModelSelection, DesktopSnapshot, PermissionMode, ScheduledTask } from '@shared/types'
-import { isImportedConversationSource } from '@shared/types'
+import { isImportedConversationSource, normalizeScheduledTaskPermissionMode } from '@shared/types'
 import type { AstraProcess } from './astra-process'
 import { canRestartUnrestorableThread } from './conversation-context'
 
@@ -48,6 +48,17 @@ export async function respondToApproval(
   return 'accepted'
 }
 
+export async function autoRespondToApproval(
+  process: Pick<AstraProcess, 'request'>,
+  approvalId: string,
+  execution: Pick<TurnExecutionContext, 'permissionMode' | 'scheduledRunId'>,
+): Promise<'accepted' | 'closed' | 'manual'> {
+  const automatic = execution.permissionMode === 'bypass'
+    || (execution.permissionMode === 'auto' && Boolean(execution.scheduledRunId))
+  if (!automatic) return 'manual'
+  return respondToApproval(process, approvalId, 'allow_once')
+}
+
 export function resolveTurnExecutionContext(
   settings: DesktopSnapshot['settings'],
   execution?: TurnExecutionContext,
@@ -60,10 +71,18 @@ export function resolveTurnExecutionContext(
   }
 }
 
+export function applyDelegatedWorkspacePermission(
+  execution: TurnExecutionContext,
+  workspace: Pick<NonNullable<Conversation['delegatedWorkspace']>, 'mode'> | undefined,
+): void {
+  if (workspace?.mode === 'read-only') execution.permissionMode = 'plan'
+  if (workspace?.mode === 'worktree' && execution.permissionMode !== 'bypass') execution.permissionMode = 'prompt'
+}
+
 export function scheduledTaskExecution(task: ScheduledTask, runId: string): TurnExecutionContext {
   return {
     model: task.model,
-    permissionMode: task.permissionMode,
+    permissionMode: normalizeScheduledTaskPermissionMode(task.permissionMode),
     reasoningEffort: task.reasoningEffort,
     scheduledTaskId: task.id,
     scheduledRunId: runId,

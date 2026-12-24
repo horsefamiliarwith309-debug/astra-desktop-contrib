@@ -42,6 +42,7 @@ import type {
   ScheduledTaskRunTrigger,
   ScheduledTaskSchedule,
 } from '@shared/types'
+import { normalizeScheduledTaskPermissionMode } from '@shared/types'
 
 const ACTIVE_RUN_STATUSES: ReadonlySet<ScheduledTaskRunStatus> = new Set([
   'queued',
@@ -77,14 +78,14 @@ const PERMISSION_LABELS: Record<ScheduledTaskPermissionMode, string> = {
   get plan() { return ui("只读规划（plan）") },
   get deny() { return ui("禁止工具（deny）") },
   get prompt() { return ui("每次询问（prompt）") },
-  get auto() { return ui("风险时询问（auto）") },
+  get auto() { return ui("自动审批（auto）") },
 }
 
 const PERMISSION_DESCRIPTIONS: Record<ScheduledTaskPermissionMode, string> = {
   get plan() { return ui("只允许读取和调查，不修改文件。") },
   get deny() { return ui("仅对话，不允许调用任何工具；运行会被跳过。") },
   get prompt() { return ui("工具执行前请求批准；无人处理时审批可能超时。") },
-  get auto() { return ui("仅对潜在风险操作请求批准，其余操作自动允许。") },
+  get auto() { return ui("工具审批由 Desktop 自动响应；安全硬限制仍然适用。") },
 }
 
 const TIME_PATTERN = /^(?:[01]\d|2[0-3]):[0-5]\d$/
@@ -109,10 +110,11 @@ function isActiveRun(run: ScheduledTaskRun): boolean {
   return ACTIVE_RUN_STATUSES.has(run.status)
 }
 
-function isScheduledPermissionMode(value: string): value is ScheduledTaskPermissionMode {
-  return value === 'plan' || value === 'deny' || value === 'prompt' || value === 'auto'
+function permissionOptions() {
+  return Object.entries(PERMISSION_LABELS)
+    .filter(([value]) => value !== 'prompt')
+    .map(([value, label]) => ({ value, label }))
 }
-
 function formatTime(value?: string): string {
   if (!value) return '—'
   const date = new Date(value)
@@ -198,16 +200,13 @@ function ScheduledTaskEditor({
     ? snapshot.settings.model
     : snapshot.models[0]?.name || ''
   const initialModel = task?.model || defaultModel
-  const defaultPermission = isScheduledPermissionMode(snapshot.settings.permissionMode)
-    ? snapshot.settings.permissionMode
-    : 'prompt'
   const initialValues: ScheduledTaskFormValues = {
     name: task?.name || '',
     prompt: task?.prompt || '',
     workspaceId: task?.workspaceId || defaultWorkspaceId,
     model: initialModel,
     reasoningEffort: task?.reasoningEffort,
-    permissionMode: task?.permissionMode || defaultPermission,
+    permissionMode: normalizeScheduledTaskPermissionMode(task?.permissionMode ?? 'auto'),
     scheduleKind: task?.schedule.kind || 'daily',
     dailyTime: task?.schedule.kind === 'daily' ? task.schedule.time : '09:00',
     weeklyDay: task?.schedule.kind === 'weekly' ? task.schedule.dayOfWeek : 1,
@@ -409,7 +408,7 @@ function ScheduledTaskEditor({
               <Select
                 id="scheduled-task-permission"
                 aria-label={ui("任务工具权限")}
-                options={Object.entries(PERMISSION_LABELS).map(([value, label]) => ({ value, label }))}
+                options={permissionOptions()}
               />
             </Form.Item>
             <Form.Item noStyle shouldUpdate={(previous, current) => previous.permissionMode !== current.permissionMode}>

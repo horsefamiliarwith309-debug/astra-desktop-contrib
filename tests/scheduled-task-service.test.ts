@@ -188,6 +188,21 @@ describe('ScheduledTaskService CRUD and validation', () => {
     expect(store.saves).toHaveLength(1)
   })
 
+  it('normalizes legacy prompt permissions without rewriting run history', async () => {
+    const historicalRun = run({ permissionMode: 'prompt' })
+    const { service, store } = setup({
+      data: { scheduledTasks: [task({ permissionMode: 'prompt' })], scheduledRuns: [historicalRun] },
+    })
+    expect(service.listTasks()[0].permissionMode).toBe('auto')
+    expect(service.listRuns()[0].permissionMode).toBe('prompt')
+
+    const created = await service.create(input({ permissionMode: 'prompt' }))
+    expect(created.permissionMode).toBe('auto')
+    const updated = await service.update(created.id, { permissionMode: 'prompt' })
+    expect(updated.permissionMode).toBe('auto')
+    expect(store.data.scheduledRuns?.[0].permissionMode).toBe('prompt')
+  })
+
   it('updates execution fields and re-anchors changed schedules', async () => {
     const { service } = setup()
     const created = await service.create(input())
