@@ -83,6 +83,14 @@ export interface AuthInfo {
   operationError?: string
 }
 
+export type WorkspaceConversationContextMode = 'off' | 'digest'
+
+export type WorkspaceDigestSource = {
+  conversationId: string
+  title: string
+  sourceUpdatedAt: string
+}
+
 export interface Workspace {
   id: string
   path: string
@@ -93,6 +101,7 @@ export interface Workspace {
   codexWorkspaceMode?: 'local' | 'worktree' | 'legacy' | 'history'
   retainEmpty?: boolean
   instructionsEnabled?: boolean
+  conversationContextMode?: WorkspaceConversationContextMode
   nameCustomized?: boolean
   pinned?: boolean
   emoji?: string
@@ -116,6 +125,7 @@ export type WorkspaceMetadataPatch = {
   name?: string
   pinned?: boolean
   instructionsEnabled?: boolean
+  conversationContextMode?: WorkspaceConversationContextMode
   emoji?: string | null
   color?: WorkspaceColor
   shape?: WorkspaceShape
@@ -189,6 +199,7 @@ export type ChatMessage = {
   changes?: WorkspaceChangeSet
   checkpointIds?: string[]
   conversationReferences?: ConversationReference[]
+  workspaceDigestSources?: WorkspaceDigestSource[]
   attachments?: FileAttachment[]
 }
 

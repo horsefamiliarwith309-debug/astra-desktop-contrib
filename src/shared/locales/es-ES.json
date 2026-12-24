@@ -2311,5 +2311,11 @@
   "消息时间范围": "Intervalo de tiempo de los mensajes",
   "字符用量": "Uso de caracteres",
   "{0} / {1} 字符": "{0} / {1} caracteres",
-  "父会话更新时间": "Actualización de la conversación principal"
+  "父会话更新时间": "Actualización de la conversación principal",
+  "本轮工作区摘要来源": "Fuentes del resumen del espacio de trabajo de este turno",
+  "其他对话摘要设置已保存，下一次新轮次生效": "Configuración de resúmenes de otras conversaciones guardada. Se aplicará al siguiente turno nuevo.",
+  "其他对话摘要": "Resúmenes de otras conversaciones",
+  "摘要": "Resumen",
+  "启用其他对话摘要索引": "Activar el índice de resúmenes de otras conversaciones",
+  "仅包含当前工作区的普通对话，不包含归档、定时或委派对话；下一次新轮次生效。": "Solo incluye conversaciones ordinarias del espacio de trabajo actual; excluye las archivadas, programadas y delegadas. Se aplica al siguiente turno nuevo."
 }

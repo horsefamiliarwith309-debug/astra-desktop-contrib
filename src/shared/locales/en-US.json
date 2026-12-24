@@ -2311,5 +2311,11 @@
   "消息时间范围": "Message time range",
   "字符用量": "Character usage",
   "{0} / {1} 字符": "{0} / {1} characters",
-  "父会话更新时间": "Parent conversation updated at"
+  "父会话更新时间": "Parent conversation updated at",
+  "本轮工作区摘要来源": "Workspace digest sources for this turn",
+  "其他对话摘要设置已保存，下一次新轮次生效": "Other conversation digest settings saved. They will apply to the next new turn.",
+  "其他对话摘要": "Other conversation digests",
+  "摘要": "Digest",
+  "启用其他对话摘要索引": "Enable other conversation digest index",
+  "仅包含当前工作区的普通对话，不包含归档、定时或委派对话；下一次新轮次生效。": "Includes only ordinary conversations in the current workspace. Archived, scheduled, and delegated conversations are excluded. Applies to the next new turn."
 }

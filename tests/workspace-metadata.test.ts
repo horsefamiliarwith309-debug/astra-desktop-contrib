@@ -37,6 +37,13 @@ describe('workspace metadata', () => {
     })
   })
 
+  it('defaults other-conversation context to off and validates digest mode', () => {
+    expect(workspace.conversationContextMode).toBeUndefined()
+    expect(applyWorkspaceMetadata(workspace, { conversationContextMode: 'digest' }).conversationContextMode).toBe('digest')
+    expect(applyWorkspaceMetadata({ ...workspace, conversationContextMode: 'digest' }, { conversationContextMode: 'off' }).conversationContextMode).toBe('off')
+    expect(() => applyWorkspaceMetadata(workspace, { conversationContextMode: 'full' as 'digest' })).toThrow('其他对话摘要模式无效')
+  })
+
   it('accepts compound emoji and clears appearance emoji', () => {
     expect(normalizeWorkspaceEmoji('👨‍👩‍👧‍👦')).toBe('👨‍👩‍👧‍👦')
     expect(normalizeWorkspaceEmoji('  🚀  ')).toBe('🚀')
