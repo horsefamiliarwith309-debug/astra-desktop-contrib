@@ -1302,14 +1302,23 @@ function subagentRetryRequestId(childId: string): string {
 }
 
 function canControlSubagent(child: Conversation): boolean {
-  const run = child.parentId ? activeTurns.get(child.parentId) : undefined
   const metadata = child.subagent
-  return Boolean(run?.runId && !run.scheduledRunId && !interruptedTurns.has(run.conversationId)
-    && !recoveryOperations.has(run) && metadata?.status === 'running' && metadata.runId && metadata.parentRunId === run.runId)
+  if (!child.parentId || !metadata?.runId || !metadata.parentRunId) return false
+  const parent = store.getCurrent().conversations.find((item) => item.id === child.parentId && visibleConversation(item))
+  if (!parent || parent.scheduledRunId) return false
+  const run = activeTurns.get(child.parentId)
+  const runAvailable = Boolean(run?.runId && !run.scheduledRunId && !interruptedTurns.has(run.conversationId)
+    && !recoveryOperations.has(run))
+  if (metadata.status === 'paused') {
+    if (run && (!runAvailable || run.runId !== metadata.parentRunId)) return false
+    return Boolean(run?.threadId || parent.runtimeId)
+  }
+  return Boolean(runAvailable && metadata.status === 'running' && metadata.parentRunId === run?.runId)
 }
 
 const actOnSubagent: DesktopCommands['actOnSubagent'] = async (parentId, childId, action) => {
-  if (!action || (action.action !== 'guide' && action.action !== 'stop' && action.action !== 'retry')) {
+  if (!action || (action.action !== 'guide' && action.action !== 'stop' && action.action !== 'resume'
+    && action.action !== 'terminate' && action.action !== 'retry')) {
     throw new Error('子智能体操作无效。')
   }
   if (pendingSubagentActions.has(childId)) throw new Error('这个子智能体已有操作正在处理。')
@@ -1325,7 +1334,7 @@ const actOnSubagent: DesktopCommands['actOnSubagent'] = async (parentId, childId
     const metadata = child?.subagent
     if (!parent || !child || !metadata || parent.scheduledRunId) throw new Error('找不到所选会话的子智能体。')
     if (action.action === 'retry') {
-      if (metadata.status !== 'failed' && metadata.status !== 'stopped') throw new Error('这项任务尚未失败或停止。')
+      if (metadata.status !== 'failed' && metadata.status !== 'stopped') throw new Error('只有失败或彻底终止后才能单独重跑。')
       if (action.scope !== 'read-only' && action.scope !== 'worktree') throw new Error('任务工作区模式无效。')
       const instruction = child.messages.find((item) => item.role === 'user' && item.text.trim())?.text.trim()
       if (!instruction) throw new Error('原任务指令不可用，无法重跑。')
@@ -1336,19 +1345,30 @@ const actOnSubagent: DesktopCommands['actOnSubagent'] = async (parentId, childId
       return { status: 'retried', conversationId: task.targetConversationId }
     }
     const turn = activeTurns.get(parent.id)
-    if (!session || !turn?.runId || !metadata.runId || !canControlSubagent(child)) {
+    const runId = metadata.runId
+    const parentRunId = metadata.parentRunId
+    const sessionId = turn?.threadId || (metadata.status === 'paused' ? parent.runtimeId : undefined)
+    if (!session || !sessionId || !runId || !parentRunId || !canControlSubagent(child)) {
       throw new Error('当前 Astra 运行时无法操作这个子智能体。')
+    }
+    if ((action.action === 'guide' || action.action === 'stop') && metadata.status !== 'running') {
+      throw new Error('只有运行中的子智能体可以接收补充指令或停止。')
+    }
+    if (action.action === 'resume' && metadata.status !== 'paused') throw new Error('只有已暂停的子智能体可以继续工作。')
+    if (action.action === 'terminate' && metadata.status !== 'running' && metadata.status !== 'paused') {
+      throw new Error('这个子智能体已经结束。')
     }
     if (action.action === 'guide' && (typeof action.intentId !== 'string' || !/^[0-9a-f-]{36}$/i.test(action.intentId)
       || typeof action.text !== 'string' || !action.text.trim() || action.text.length > 8000)) {
       throw new Error('补充指令内容无效。')
     }
     const status = await controlSubagent({
-      executable, session, sessionId: turn.threadId, parentRunId: turn.runId, runId: metadata.runId, command: action,
+      executable, session, sessionId, parentRunId, runId, command: action,
       isCurrent: () => !authChange && revision === authRevision && activeTurns.get(parent.id) === turn && canControlSubagent(child),
     })
     if (revision === authRevision && status !== 'accepted' && data.subagents.includes(child)) {
       await syncConversationSubagents(parent.id).catch(() => undefined)
+      if (status === 'resumed') ensureSubagentPolling(parent.id)
     }
     return { status }
   } finally {

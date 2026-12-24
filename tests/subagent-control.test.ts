@@ -42,28 +42,41 @@ const json = (response: ServerResponse, body: object) => response.writeHead(200,
 const selected = { run_id: 'child-a', parent_run_id: 'parent', session_id: 'session-a', status: 'running' }
 
 describe('exact subagent run control', () => {
-  it('sends guidance and stops only the selected verified child', async () => {
+  it('guides, pauses and resumes only the selected verified child without creating a new run', async () => {
     const calls: string[] = []
     const intents: unknown[] = []
+    let status = 'running'
     const input = await fixture(async (request, response) => {
       calls.push(`${request.method} ${request.url}`)
       expect(request.headers.authorization).toBe('Bearer fixture-token')
       if (request.method === 'GET') {
-        json(response, selected)
-      } else if (request.method === 'POST') {
+        json(response, { ...selected, status })
+      } else if (request.url?.endsWith('/intents')) {
         const buffers: Buffer[] = []
         for await (const chunk of request) buffers.push(chunk)
         const intent = JSON.parse(Buffer.concat(buffers).toString())
         intents.push(intent)
         json(response, { run_id: 'child-a', intent_id: intent.intent_id, status: 'accepted_remote', event_index: 7 })
+      } else if (request.url?.endsWith('/pause')) {
+        json(response, { run_id: 'child-a', status: 'paused', previous_status: status, disposition: 'applied' })
+        status = 'paused'
+      } else if (request.url?.endsWith('/resume')) {
+        json(response, { run_id: 'child-a', status: 'running', previous_status: 'paused', disposition: 'applied' })
+        status = 'running'
       } else {
-        json(response, { run_id: 'child-a', execution_settled: true, status: 'cancelled' })
+        throw new Error(`unexpected mutation: ${request.method} ${request.url}`)
       }
     })
     await expect(controlSubagent({ ...input, command: { action: 'guide', intentId: 'test-intent', text: '只补这个检查' } })).resolves.toBe('accepted')
-    await expect(controlSubagent({ ...input, command: { action: 'stop' } })).resolves.toBe('stopped')
-    expect(calls).toEqual(['GET /astra/chat/runs/child-a', 'POST /astra/chat/runs/child-a/intents',
-      'GET /astra/chat/runs/child-a', 'DELETE /astra/chat/runs/child-a'])
+    await expect(controlSubagent({ ...input, command: { action: 'stop' } })).resolves.toBe('paused')
+    await expect(controlSubagent({ ...input, command: { action: 'resume' } })).resolves.toBe('resumed')
+    await expect(controlSubagent({ ...input, command: { action: 'resume' } })).rejects.toThrow('原会话中暂停')
+    expect(calls).toEqual([
+      'GET /astra/chat/runs/child-a', 'POST /astra/chat/runs/child-a/intents',
+      'GET /astra/chat/runs/child-a', 'POST /astra/chat/runs/child-a/pause',
+      'GET /astra/chat/runs/child-a', 'POST /astra/chat/runs/child-a/resume',
+      'GET /astra/chat/runs/child-a',
+    ])
     expect(intents).toEqual([{ intent_id: 'test-intent', delivery: 'guide_current_run', input: { content: '只补这个检查' } }])
   })
 
@@ -80,13 +93,28 @@ describe('exact subagent run control', () => {
     expect(calls).toEqual(['GET'])
   })
 
-  it('surfaces a pending stop and rejects an uncorrelated acknowledgement', async () => {
+  it('terminates a paused child and surfaces a pending termination', async () => {
+    const calls: string[] = []
+    let settled = true
+    const input = await fixture(async (request, response) => {
+      calls.push(`${request.method} ${request.url}`)
+      if (request.method === 'GET') json(response, { ...selected, status: 'paused' })
+      else json(response, { run_id: 'child-a', status: settled ? 'cancelled' : 'cancelling', execution_settled: settled })
+    })
+    await expect(controlSubagent({ ...input, command: { action: 'terminate' } })).resolves.toBe('stopped')
+    settled = false
+    await expect(controlSubagent({ ...input, command: { action: 'terminate' } })).resolves.toBe('stopping')
+    expect(calls).toEqual([
+      'GET /astra/chat/runs/child-a', 'DELETE /astra/chat/runs/child-a',
+      'GET /astra/chat/runs/child-a', 'DELETE /astra/chat/runs/child-a',
+    ])
+  })
+
+  it('rejects an uncorrelated acknowledgement', async () => {
     const input = await fixture(async (request, response) => {
       if (request.method === 'GET') json(response, selected)
-      else if (request.method === 'DELETE') json(response, { run_id: 'child-a', status: 'cancelling', execution_settled: false })
-      else json(response, { run_id: 'child-b', intent_id: 'test-intent', status: 'accepted_remote', event_index: 7 })
+      else json(response, { run_id: 'child-b', status: 'paused', previous_status: 'running', disposition: 'applied' })
     })
-    await expect(controlSubagent({ ...input, command: { action: 'stop' } })).resolves.toBe('stopping')
-    await expect(controlSubagent({ ...input, command: { action: 'guide', intentId: 'test-intent', text: 'continue' } })).rejects.toThrow('回执')
+    await expect(controlSubagent({ ...input, command: { action: 'stop' } })).rejects.toThrow('回执')
   })
 })
