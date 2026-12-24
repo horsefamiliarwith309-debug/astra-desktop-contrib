@@ -7,6 +7,7 @@ import type {
   ScheduledTaskRunStatus,
   ScheduledTaskRunTrigger,
 } from '@shared/types'
+import { normalizeScheduledTaskPermissionMode } from '@shared/types'
 import {
   SCHEDULE_APPROVAL_TIMEOUT_MS,
   SCHEDULE_POLL_INTERVAL_MS,
@@ -264,6 +265,7 @@ export class ScheduledTaskService {
         task.lastError = error
         task.updatedAt = this.nowIso()
       }
+      task.permissionMode = normalizeScheduledTaskPermissionMode(task.permissionMode)
       // Preserve array identity: DesktopStore owns persistence and replacements.
       this.tasks[index] = task
     }
@@ -316,7 +318,8 @@ export class ScheduledTaskService {
     return this.enqueue(async () => {
       if (scope) this.checkScope(scope)
       this.validateInput(input)
-      if (scope && !scope.allowAuto && input.permissionMode === 'auto') throw new Error(scheduleAutoAuthorization)
+      const permissionMode = normalizeScheduledTaskPermissionMode(input.permissionMode)
+      if (scope && !scope.allowAuto && permissionMode === 'auto') throw new Error(scheduleAutoAuthorization)
       const now = this.nowIso()
       const task: ScheduledTask = {
         id: this.newId('task'),
@@ -325,7 +328,7 @@ export class ScheduledTaskService {
         workspaceId: input.workspaceId,
         model: input.model,
         ...(input.reasoningEffort === undefined ? {} : { reasoningEffort: input.reasoningEffort }),
-        permissionMode: input.permissionMode,
+        permissionMode,
         schedule: structuredClone(input.schedule),
         enabled: input.enabled ?? true,
         nextRunAt: nextRunAfter(input.schedule, now),
@@ -346,8 +349,9 @@ export class ScheduledTaskService {
         throw new Error('该定时任务不属于当前工作区或账号。')
       }
       if (!isRecord(patch)) throw new Error('Scheduled task patch must be an object.')
-      if (scope && !scope.allowAuto && (patch.permissionMode ?? task.permissionMode) === 'auto'
-        && (patch.permissionMode === 'auto' || patch.prompt !== undefined || patch.schedule !== undefined || patch.enabled === true)) {
+      const permissionMode = normalizeScheduledTaskPermissionMode(patch.permissionMode ?? task.permissionMode)
+      if (scope && !scope.allowAuto && permissionMode === 'auto'
+        && (patch.permissionMode !== undefined || patch.prompt !== undefined || patch.schedule !== undefined || patch.enabled === true)) {
         throw new Error(scheduleAutoAuthorization)
       }
       if (this.runs.some((run) => run.taskId === id && ACTIVE_STATUSES.has(run.status))) {
@@ -363,7 +367,7 @@ export class ScheduledTaskService {
         ...(patch.reasoningEffort === undefined && task.reasoningEffort === undefined
           ? {}
           : { reasoningEffort: patch.reasoningEffort ?? task.reasoningEffort }),
-        permissionMode: patch.permissionMode ?? task.permissionMode,
+        permissionMode,
         schedule: patch.schedule ?? task.schedule,
         enabled: patch.enabled ?? task.enabled,
       }

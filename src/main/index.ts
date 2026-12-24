@@ -90,7 +90,7 @@ import { buildTaskInbox, markTaskInboxResultsRead, resolveTaskInboxResult } from
 import { captureWorkspaceTree, createWorkspaceChangeSet, disposeWorkspaceTree, listWorkspaceReviewFiles, readWorkspaceChangeSetPatch, readWorkspaceReviewChunk, type WorkspaceTreeSnapshot } from './change-set'
 import { appendConversationCheckpoint, checkpointContinuationPrompt, checkpointHistory, readTaskCheckpointMessage, removeTaskCheckpointData, repairTaskCheckpointAnchors, saveTaskCheckpointMessage } from './task-checkpoints'
 import { isUnresolvedWorkStart, launchAstraWorkContinue, launchAstraWorkStart, markWorkInterrupted, sanitizeWorkDiagnostic, showAstraWork, type WorkProcessOutcome } from './work'
-import { bindConversationThread, markQuietTurns, respondToApproval, resolveTurnExecutionContext, scheduledTaskExecution, TurnNotifications, type TurnExecutionContext } from './turn-execution'
+import { applyDelegatedWorkspacePermission, autoRespondToApproval, bindConversationThread, markQuietTurns, respondToApproval, resolveTurnExecutionContext, scheduledTaskExecution, TurnNotifications, type TurnExecutionContext } from './turn-execution'
 import { ScheduledTaskService } from './scheduled-task-service'
 import { findScheduledConversation } from './scheduled-conversation'
 import { VoiceInputService, openVoicePrivacySettings } from './speech-recognition'
@@ -1637,6 +1637,14 @@ async function handleNotification(conversationId: string, current: AstraProcess,
   } else if (method === 'approval/requested') {
     const request = params.approval as Omit<Approval, 'conversationId'> | undefined
     if (!request?.id) return
+    if (active) {
+      try {
+        const outcome = await autoRespondToApproval(current, request.id, active)
+        if (outcome !== 'manual') return
+      } catch {
+        // Keep the request pending and retain the manual fallback below.
+      }
+    }
     const approval: Approval = {
       ...request,
       conversationId,
@@ -3217,8 +3225,7 @@ async function startTurn(
       effectiveExecution.model = delegatedAgent.model
       effectiveExecution.reasoningEffort = delegatedAgent.reasoningEffort
     }
-    if (conversation.delegatedWorkspace?.mode === 'read-only') effectiveExecution.permissionMode = 'plan'
-    if (conversation.delegatedWorkspace?.mode === 'worktree') effectiveExecution.permissionMode = 'prompt'
+    applyDelegatedWorkspacePermission(effectiveExecution, conversation.delegatedWorkspace)
     if (effectiveExecution.scheduledRunId) assertScheduledRunActive(effectiveExecution.scheduledRunId)
     const collaborationTaskId = queuedMessage?.collaborationTaskId
     const continuationTaskId = queuedMessage?.continuationOfTaskId

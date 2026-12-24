@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { bindConversationThread, markQuietTurns, resolveTurnExecutionContext, respondToApproval, scheduledTaskExecution, TurnNotifications } from '../src/main/turn-execution'
+import { applyDelegatedWorkspacePermission, autoRespondToApproval, bindConversationThread, markQuietTurns, resolveTurnExecutionContext, respondToApproval, scheduledTaskExecution, TurnNotifications } from '../src/main/turn-execution'
 import type { DesktopSnapshot, ScheduledTask } from '../src/shared/types'
 
 const settings: DesktopSnapshot['settings'] = {
@@ -45,6 +45,42 @@ describe('turn execution context', () => {
     })
     expect(settings.model).toBe('global-model')
     expect(settings.permissionMode).toBe('bypass')
+  })
+})
+
+describe('automatic permission handling', () => {
+  it('preserves bypass for writable worktrees and keeps read-only delegation restricted', () => {
+    const writable = resolveTurnExecutionContext(settings)
+    applyDelegatedWorkspacePermission(writable, { mode: 'worktree' })
+    expect(writable.permissionMode).toBe('bypass')
+
+    const automatic = { ...writable, permissionMode: 'auto' as const }
+    applyDelegatedWorkspacePermission(automatic, { mode: 'worktree' })
+    expect(automatic.permissionMode).toBe('prompt')
+
+    const readOnly = resolveTurnExecutionContext(settings)
+    applyDelegatedWorkspacePermission(readOnly, { mode: 'read-only' })
+    expect(readOnly.permissionMode).toBe('plan')
+  })
+
+  it('normalizes legacy scheduled prompt execution to auto', () => {
+    expect(scheduledTaskExecution({ ...task, permissionMode: 'prompt' }, 'run-legacy').permissionMode).toBe('auto')
+  })
+
+  it('automatically allows approvals for bypass turns and scheduled auto runs', async () => {
+    const process = { request: vi.fn().mockResolvedValue({}) }
+    await expect(autoRespondToApproval(process, 'approval-main', { permissionMode: 'bypass' })).resolves.toBe('accepted')
+    await expect(autoRespondToApproval(process, 'approval-scheduled', { permissionMode: 'auto', scheduledRunId: 'run-1' })).resolves.toBe('accepted')
+    expect(process.request).toHaveBeenNthCalledWith(1, 'approval/respond', { approvalId: 'approval-main', decision: 'allow_once' })
+    expect(process.request).toHaveBeenNthCalledWith(2, 'approval/respond', { approvalId: 'approval-scheduled', decision: 'allow_once' })
+  })
+
+  it('keeps interactive auto and restricted scheduled runs manual', async () => {
+    const process = { request: vi.fn() }
+    await expect(autoRespondToApproval(process, 'approval-auto', { permissionMode: 'auto' })).resolves.toBe('manual')
+    await expect(autoRespondToApproval(process, 'approval-plan', { permissionMode: 'plan', scheduledRunId: 'run-1' })).resolves.toBe('manual')
+    await expect(autoRespondToApproval(process, 'approval-deny', { permissionMode: 'deny', scheduledRunId: 'run-1' })).resolves.toBe('manual')
+    expect(process.request).not.toHaveBeenCalled()
   })
 })
 
