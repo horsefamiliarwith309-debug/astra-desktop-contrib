@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
@@ -13,6 +13,7 @@ import {
   conversationReadout,
   ConversationCollaborationServer,
   ensureCollaborationCli,
+  writeCollaborationSession,
   parseScheduleCommand,
   referencedConversationsPrompt,
   validateCollaborationDispatch,
@@ -157,7 +158,7 @@ describe('conversation collaboration', () => {
     expect(compact.latest?.text.startsWith('START_')).toBe(true)
   })
 
-  it('round-trips commands and structured responses through the CLI', async () => {
+  it('round-trips through the self-contained launcher and private session file without node in PATH', async () => {
     const root = mkdtempSync(path.join(tmpdir(), 'astra-collaboration-'))
     const socketPath = path.join(root, 'collaboration.sock')
     const server = new ConversationCollaborationServer(socketPath, async (request) => ({
@@ -170,18 +171,38 @@ describe('conversation collaboration', () => {
     try {
       await server.start()
       const cli = await ensureCollaborationCli(root)
+      const sessionFile = await writeCollaborationSession(root, {
+        originConversationId: 'conversation-a',
+        socketPath,
+        sessionToken: 'test-session-token',
+      })
       const environment = {
         ...process.env,
-        ASTRA_DESKTOP_COLLABORATION_SOCKET: socketPath,
-        ASTRA_DESKTOP_CONVERSATION_ID: 'conversation-a',
-        ASTRA_DESKTOP_COLLABORATION_TOKEN: 'test-session-token',
+        PATH: '/var/empty',
+        ASTRA_DESKTOP_COLLABORATION_SESSION: sessionFile,
+        ASTRA_DESKTOP_COLLABORATION_SOCKET: '',
+        ASTRA_DESKTOP_CONVERSATION_ID: '',
+        ASTRA_DESKTOP_COLLABORATION_TOKEN: '',
       }
-      const listed = JSON.parse((await execute(process.execPath, [cli, 'list'], { env: environment, encoding: 'utf8' })).stdout)
+      expect(statSync(sessionFile).mode & 0o777).toBe(0o600)
+      expect(statSync(cli).mode & 0o777).toBe(0o700)
+      expect(readFileSync(cli, 'utf8')).not.toContain('test-session-token')
+
+      const listed = JSON.parse((await execute(cli, ['list'], { env: environment, encoding: 'utf8' })).stdout)
       expect(listed).toMatchObject({ origin: 'conversation-a', session: 'test-session-token', command: 'list', args: [] })
 
-      const sent = JSON.parse((await execute(process.execPath, [cli, 'send', 'conversation-b', 'Review the parser'], { env: environment, encoding: 'utf8' })).stdout)
-      expect(sent).toMatchObject({ command: 'send', args: ['conversation-b', 'Review the parser'] })
-      expect(sent.requestId).toBeTruthy()
+      const read = JSON.parse((await execute(cli, ['--request-id', 'request-1', 'read', 'conversation-b'], { env: environment, encoding: 'utf8' })).stdout)
+      expect(read).toMatchObject({ command: 'read', args: ['conversation-b'], requestId: 'request-1' })
+
+      await expect(execute(cli, ['list'], {
+        env: {
+          ...environment,
+          ASTRA_DESKTOP_COLLABORATION_SESSION: '',
+          ASTRA_DESKTOP_COLLABORATION_SOCKET: socketPath,
+          ASTRA_DESKTOP_CONVERSATION_ID: 'conversation-a',
+        },
+        encoding: 'utf8',
+      })).rejects.toMatchObject({ stderr: expect.stringContaining('缺少协作令牌') })
     } finally {
       await server.stop()
       rmSync(root, { recursive: true, force: true })

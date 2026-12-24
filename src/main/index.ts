@@ -83,7 +83,7 @@ import { activeWorkspaceConversationIds, applyWorkspaceMetadata, normalizeWorksp
 import { WorkspaceMemoryStore } from './workspace-memory'
 import { buildWorkspaceBriefing, conversationReference, readProjectKnowledge } from './workspace-briefing'
 import { buildWorkspaceConversationDigest, workspaceConversationDigestPrompt } from './workspace-conversation-digest'
-import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, MAX_COLLABORATION_INSTRUCTION_CHARS, parseRoleMemoryCommand, parseScheduleCommand, parseWorkspaceTemplateCommand, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
+import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, removeCollaborationSession, writeCollaborationSession, MAX_COLLABORATION_INSTRUCTION_CHARS, parseRoleMemoryCommand, parseScheduleCommand, parseWorkspaceTemplateCommand, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
 import { COLLABORATION_RESTART_INTERRUPT_REASON, collaborationRecoveryState, interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
 import { buildInfo } from './build-info'
 import { DesktopNotificationCenter } from './notification-center'
@@ -247,7 +247,7 @@ const TURN_STALL_TIMEOUT_MS = Number(process.env.ASTRA_DESKTOP_TURN_STALL_MS) ||
 const TURN_STALL_CHECK_MS = Number(process.env.ASTRA_DESKTOP_TURN_STALL_CHECK_MS) || 15_000
 const conversationCreations = new Map<string, Promise<Conversation>>()
 const liveProcesses = new Set<AstraProcess>()
-const collaborationSessions = new Map<string, { token: string; process: AstraProcess }>()
+const collaborationSessions = new Map<string, { token: string; process: AstraProcess; sessionFile: string }>()
 const pendingCollaborationDispatches = new Map<string, { originConversationId: string; operation: Promise<CollaborationTask> }>()
 const releasingCollaborationWorktrees = new Set<string>()
 const automationProcesses = new Map<string, AstraProcess>()
@@ -578,7 +578,10 @@ async function confirmCloseWithRunningTasks(taskCount: number): Promise<boolean>
 function releaseProcess(current: AstraProcess): void {
   liveProcesses.delete(current)
   for (const [conversationId, session] of collaborationSessions) {
-    if (session.process === current) collaborationSessions.delete(conversationId)
+    if (session.process === current) {
+      collaborationSessions.delete(conversationId)
+      void removeCollaborationSession(session.sessionFile).catch(() => undefined)
+    }
   }
   for (const [conversationId, process] of automationProcesses) {
     if (process === current) {
@@ -804,6 +807,13 @@ async function startProcess(
   const scoped = scheduled || Boolean(sandbox)
   const model = execution?.model || conversationModel(null, data.settings, models).model
   const collaborationToken = !scoped && conversationId && collaborationServer ? crypto.randomUUID() : ''
+  const collaborationSessionFile = collaborationToken
+    ? await writeCollaborationSession(app.getPath('userData'), {
+      originConversationId: conversationId,
+      socketPath: collaborationSocket,
+      sessionToken: collaborationToken,
+    })
+    : ''
   const extraDirectories = scoped ? [] : [attachmentRoot(), automationRoot()]
   await Promise.all(extraDirectories.map((directory) => mkdir(directory, { recursive: true })))
   const binDirectory = path.dirname(automationWrapperPath())
@@ -821,6 +831,7 @@ async function startProcess(
         ASTRA_DESKTOP_COLLABORATION_SOCKET: collaborationSocket,
         ASTRA_DESKTOP_COLLABORATION_CLI: collaborationCli,
         ASTRA_DESKTOP_COLLABORATION_TOKEN: collaborationToken,
+        ASTRA_DESKTOP_COLLABORATION_SESSION: collaborationSessionFile,
       } : {}),
     },
   }, scoped ? {} : {
@@ -832,11 +843,12 @@ async function startProcess(
     await current.start()
     await requireRuntimeAuth(revision)
     liveProcesses.add(current)
-    if (collaborationToken) collaborationSessions.set(conversationId, { token: collaborationToken, process: current })
+    if (collaborationToken) collaborationSessions.set(conversationId, { token: collaborationToken, process: current, sessionFile: collaborationSessionFile })
     if (!scoped && conversationId) automationProcesses.set(conversationId, current)
     return current
   } catch (error) {
     await stopProcessInstance(current)
+    await removeCollaborationSession(collaborationSessionFile).catch(() => undefined)
     throw error
   }
 }
