@@ -370,7 +370,8 @@ input.on('line', (line) => {
       return
     }
     const titleDelay = prompt.includes('[conversation-title]') ? Number(process.env.ASTRA_FAKE_TITLE_DELAY_MS || 0) : 0
-    const delay = titleDelay || (prompt.includes('[hold-title]') ? 10_000 : prompt.includes('[brief-hold]') ? 3_000 : prompt.includes('[hold]') ? 60_000 : Number(process.env.ASTRA_FAKE_TURN_DELAY_MS || 40))
+    const updateRecovery = prompt.includes('Astra Desktop 在应用更新前暂停了这次任务')
+    const delay = updateRecovery ? 40 : titleDelay || (prompt.includes('[hold-title]') ? 10_000 : prompt.includes('[brief-hold]') ? 3_000 : prompt.includes('[hold]') ? 60_000 : Number(process.env.ASTRA_FAKE_TURN_DELAY_MS || 40))
     setTimeout(() => {
       if (prompt.includes('[conversation-title]') && prompt.includes('[title-delta]')) {
         send({ jsonrpc: '2.0', method: 'item/agentMessage/delta', params: { delta: responseText } })
