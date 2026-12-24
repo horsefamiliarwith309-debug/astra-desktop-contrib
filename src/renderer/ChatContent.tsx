@@ -262,7 +262,7 @@ function SubagentStep({
   )
 }
 
-function RunSteps({
+export function RunSteps({
   steps,
   streaming,
   status,
@@ -312,6 +312,7 @@ function RunSteps({
   const unsuccessful = status === 'failed' || status === 'interrupted'
   const startedAt = Math.min(...steps.map((step) => new Date(step.startedAt).getTime()))
   const endedAt = streaming ? now : Math.max(...steps.map((step) => new Date(step.completedAt || step.startedAt).getTime()))
+  const duration = formatDuration(endedAt - startedAt)
   const editedFiles = new Set(steps.filter((step) => step.kind === 'edit' && step.status === 'completed').map((step) => step.detail || step.id)).size
   const current = [...steps].reverse().find((step) => step.status === 'running')
   const tones = subagentToneAssignments(directSubagents(subagents ?? [], conversationId))
@@ -320,7 +321,7 @@ function RunSteps({
       <button className="run-steps-header" type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
         <span className="run-steps-chevron">{expanded ? <DownOutlined /> : <RightOutlined />}</span>
         {running ? <LoadingOutlined className="run-steps-spinner" spin /> : unsuccessful || failed > 0 ? <CloseCircleFilled className="run-steps-failed" /> : <CheckCircleFilled className="run-steps-done" />}
-        <strong>{running ? ui`正在执行 · ${formatDuration(endedAt - startedAt)}` : unsuccessful ? status === 'failed' ? ui("任务失败") : ui("任务已停止") : failed > 0 ? ui`执行结束 · ${failed} 个步骤失败` : ui`执行完成 · ${formatDuration(endedAt - startedAt)}`}</strong>
+        <strong>{running ? ui`正在执行 · ${duration}` : unsuccessful ? `${status === 'failed' ? ui("任务失败") : ui("任务已停止")} · ${duration}` : failed > 0 ? `${ui`执行结束 · ${failed} 个步骤失败`} · ${duration}` : ui`执行完成 · ${duration}`}</strong>
         <span className="run-steps-count">{ui("步骤") + " "}{completed}/{steps.length}</span>
       </button>
       <div className="run-steps-body">
