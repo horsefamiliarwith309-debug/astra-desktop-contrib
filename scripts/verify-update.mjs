@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -20,7 +20,7 @@ if (!appPathInput || !feedDir || !expectedVersion || !acceptanceRoot) {
 }
 const appPath = await realpath(appPathInput)
 const scenario = process.argv[2] ?? 'blocked'
-if (!['blocked', 'clean', 'rollback', 'publisher'].includes(scenario)) throw new Error(`Unknown update acceptance scenario: ${scenario}`)
+if (!['blocked', 'clean', 'rollback', 'publisher', 'recovery'].includes(scenario)) throw new Error(`Unknown update acceptance scenario: ${scenario}`)
 const preview = process.env.ASTRA_UPDATE_ACCEPTANCE_PREVIEW === '1'
 const previewRepository = '/test-owner/astra-desktop'
 const previewFeedPath = `${previewRepository}/releases/latest/download`
@@ -263,21 +263,27 @@ async function waitForInstallerCleanup() {
 
 try {
   if ((await appPids()).length > 0) throw new Error('验收应用已有实例在运行，已停止以避免覆盖。')
-  const taskFixture = [
-    '--env', `ASTRA_DESKTOP_BIN=${fileURLToPath(new URL('../tests/fixtures/fake-astra.mjs', import.meta.url))}`,
-    '--env', `PATH=${path.dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
-    '--env', 'ASTRA_FAKE_TURN_DELAY_MS=10000',
-  ]
-  await execute('open', ['-n', '-a', appPath,
-    '--env', `HOME=${homeDir}`,
-    '--env', `ASTRA_LOCAL_STATE_ROOT=${stateDir}`,
-    '--env', `ASTRA_DESKTOP_UPDATE_FEED_URL=${feedUrl}`,
-    ...taskFixture,
-    '--args', `--remote-debugging-port=${debuggingPort}`, `--user-data-dir=${electronDir}`,
-  ])
+  const acceptanceApp = spawn(path.join(appPath, 'Contents', 'MacOS', 'Astra Desktop'), [
+    `--remote-debugging-port=${debuggingPort}`, `--user-data-dir=${electronDir}`,
+  ], {
+    detached: true,
+    stdio: 'ignore',
+    env: {
+      ...process.env,
+      HOME: homeDir,
+      ASTRA_LOCAL_STATE_ROOT: stateDir,
+      ASTRA_DESKTOP_UPDATE_FEED_URL: feedUrl,
+      ASTRA_DESKTOP_BIN: fileURLToPath(new URL('../tests/fixtures/fake-astra.mjs', import.meta.url)),
+      PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
+      ASTRA_FAKE_TURN_DELAY_MS: '10000',
+      ASTRA_FAKE_TURN_LOG: path.join(evidenceDir, 'turns.jsonl'),
+    },
+  })
+  acceptanceApp.unref()
   const initialTarget = await waitForTarget()
   let client = await connect(initialTarget)
   await client.waitFor('Boolean(document.querySelector(".desktop-shell") && window.astraDesktop)', '工作台未加载。')
+  await client.waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => Boolean(snapshot.astraVersion) && ['signed_in', 'not_configured'].includes(snapshot.auth.state))`, 'fake Astra 未就绪。')
   if (await client.evaluate('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.fileAccess.showGuide)')) {
     await client.clickButton('稍后设置', '.file-access-dismiss')
     await client.waitFor('!document.querySelector(".file-access-dismiss")?.offsetWidth', '文稿权限引导尚未关闭。')
@@ -341,6 +347,7 @@ try {
     await client.clickButton('确认更新并重启', '[role="dialog"] button')
   }
   let checksumFailure
+  let recoveryConversationId = ''
   if (scenario === 'blocked') {
     await confirmUpdate()
     await client.waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.update?.phase === "error")', '损坏更新包未被拒绝。')
@@ -354,7 +361,22 @@ try {
     corruptUpdate = false
     const draft = '一键更新验收用未发送草稿'
     const composer = 'textarea.composer-input'
-    await client.waitFor(`Boolean(document.querySelector(${JSON.stringify(composer)}))`, '输入框未加载。')
+    await client.waitFor(`(() => {
+      const input = document.querySelector(${JSON.stringify(composer)})
+      return Boolean(input && !input.disabled && !input.closest('.desktop-shell[inert]'))
+    })()`, '输入框未就绪。', 10_000).catch(async (error) => {
+      const diagnostic = await client.evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => ({
+        auth: snapshot.auth,
+        authRevision: snapshot.authRevision,
+        astraVersion: snapshot.astraVersion,
+        activeConversationId: snapshot.settings.activeConversationId,
+        input: (() => {
+          const element = document.querySelector(${JSON.stringify(composer)})
+          return { disabled: element?.disabled, inert: Boolean(element?.closest('.desktop-shell[inert]')) }
+        })(),
+      }))`)
+      throw new Error(`${error.message} ${JSON.stringify(diagnostic)}`)
+    })
     await client.evaluate(`document.querySelector(${JSON.stringify(composer)}).focus()`)
     await client.send('Input.insertText', { text: draft })
     await client.waitFor(`document.querySelector(${JSON.stringify(composer)}).value === ${JSON.stringify(draft)}`, '未写入验收草稿。')
@@ -368,18 +390,16 @@ try {
       input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteContentBackward' }))
     })()`)
     await client.waitFor(`document.querySelector(${JSON.stringify(composer)}).value === ''`, '未清空验收草稿。')
-    await client.evaluate(`window.astraDesktop.sendMessage('一键更新验收任务')`)
+  }
+  if (scenario === 'recovery') {
+    await client.evaluate(`window.astraDesktop.sendMessage('[hold] 一键更新验收任务')`)
     await client.waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.runningConversationIds.length === 1)', '测试任务未运行。')
+    recoveryConversationId = await client.evaluate('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.runningConversationIds[0])')
     await confirmUpdate()
-    await client.waitFor(`document.body.textContent.includes('请等待本机任务和收尾操作完成后再安装更新')`, '运行中的任务没有阻止重启。')
-    if ((await appPids())[0] !== initialPids[0]) throw new Error('运行中的任务被更新打断。')
-    await client.waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.runningConversationIds.length === 0)', '测试任务未结束。')
-    // The terminal notification precedes subprocess shutdown and the final queued-message drain.
-    await delay(800)
   }
 
   const zipRequestsBeforeClick = requests.filter((request) => request.file.endsWith('.zip')).length
-  await confirmUpdate()
+  if (scenario !== 'recovery') await confirmUpdate()
   if (scenario === 'publisher') {
     await client.waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.update?.canInstall && Boolean(snapshot.update.error))', '临时签名的更新未被正式验证策略拒绝。')
     const failed = await client.evaluate('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.update.error)')
@@ -407,6 +427,32 @@ try {
     } else {
       await client.waitFor('window.astraDesktop.getSnapshot().then((snapshot) => snapshot.update?.phase === "up-to-date")', '重启后未继承更新源或未恢复为最新版本。')
     }
+    let recoveryTurnCount = 0
+    if (scenario === 'recovery') {
+      await client.waitFor(`window.astraDesktop.getSnapshot().then((snapshot) => {
+        const conversation = snapshot.conversations.find((item) => item.id === ${JSON.stringify(recoveryConversationId)})
+        return conversation?.messages.some((message) => message.role === 'assistant' && message.status === 'completed')
+      })`, '更新后没有自动续跑并完成原会话任务。')
+      const recovered = await client.evaluate(`window.astraDesktop.getSnapshot().then((snapshot) => ({
+        activeConversationId: snapshot.settings.activeConversationId,
+        conversation: snapshot.conversations.find((item) => item.id === ${JSON.stringify(recoveryConversationId)}),
+      }))`)
+      const messages = recovered.conversation?.messages || []
+      if (recovered.activeConversationId !== recoveryConversationId) throw new Error('更新重启后没有回到原会话。')
+      if (messages.filter((message) => message.role === 'user' && message.text === '[hold] 一键更新验收任务').length !== 1) {
+        throw new Error('更新恢复重复写入了原用户消息。')
+      }
+      if (!messages.some((message) => message.role === 'assistant' && message.status === 'interrupted')) {
+        throw new Error('更新前的中断状态和部分会话内容没有保留。')
+      }
+      const turns = (await readFile(path.join(evidenceDir, 'turns.jsonl'), 'utf8')).trim().split(/\r?\n/)
+        .filter(Boolean).map((line) => JSON.parse(line))
+        .filter((entry) => entry.threadId === (recovered.conversation?.runtimeId || recovered.conversation?.id))
+      recoveryTurnCount = turns.length
+      if (recoveryTurnCount !== 2 || !turns[1]?.text.includes('Astra Desktop 在应用更新前暂停了这次任务')) {
+        throw new Error(`原线程的续跑次数或续跑提示不正确：${JSON.stringify(turns)}`)
+      }
+    }
     if (scenario === 'blocked' && requests.filter((request) => request.file.endsWith('.zip')).length !== zipRequestsBeforeClick) {
       throw new Error('安装已下载的包时重复请求了 ZIP。')
     }
@@ -415,7 +461,10 @@ try {
     const pids = await appPids()
     if (pids.length !== 1) throw new Error(`升级后验收实例数量异常：${pids.length}`)
     const { stdout: command } = await execute('ps', ['-ww', '-p', String(pids[0]), '-o', 'command='])
-    if (!command.includes(`--user-data-dir=${electronDir}`) || !command.includes(`--remote-debugging-port=${debuggingPort}`)) throw new Error('升级重启未保留隔离目录和验收端口参数。')
+    const expectedElectronDir = await realpath(electronDir)
+    if (!command.includes(`--user-data-dir=${expectedElectronDir}`) || !command.includes(`--remote-debugging-port=${debuggingPort}`)) {
+      throw new Error(`升级重启未保留隔离目录和验收端口参数：${command}`)
+    }
     if (pids[0] === initialPids[0]) throw new Error('旧实例没有退出。')
     await client.screenshot('update-restarted-1440', 1440, 900)
 
@@ -431,7 +480,9 @@ try {
       keyboardConfirmationVerified: true,
       checksumFailure,
       verifiedDraftBlocking: scenario === 'blocked',
-      verifiedRunningTaskBlocking: scenario === 'blocked',
+      verifiedRunningTaskRecovery: scenario === 'recovery',
+      recoveryConversationId: scenario === 'recovery' ? recoveryConversationId : undefined,
+      recoveryTurnCount: scenario === 'recovery' ? recoveryTurnCount : undefined,
       preservedLocalSettings: true,
       verifiedRollback: scenario === 'rollback',
       installerCleanupVerified: true,

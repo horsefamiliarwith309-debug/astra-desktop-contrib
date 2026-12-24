@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { countRunningTasks, pauseRunningTurns } from '../src/main/turn-shutdown'
+import { collectInterruptedTurns, countRunningTasks, pauseRunningTurns } from '../src/main/turn-shutdown'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -64,11 +64,12 @@ describe('pauseRunningTurns', () => {
     expect(paused).toBe(true)
   })
 
-  it('waits for a starting task to become active and then interrupts it', async () => {
+  it('collects and interrupts a starting task that becomes active while pausing', async () => {
     vi.useFakeTimers()
-    const turn = { id: 'starting' }
+    const turn = { id: 'starting', conversationId: 'conversation-starting' }
     const activeTurns = new Map<string, typeof turn>()
     const startingTurns = new Set([turn.id])
+    const recoveryTurns = new Map<string, typeof turn>()
     const interruptTurn = vi.fn().mockImplementation(async () => {
       activeTurns.delete(turn.id)
       startingTurns.delete(turn.id)
@@ -78,7 +79,7 @@ describe('pauseRunningTurns', () => {
       activeTurns,
       startingTurns,
       settlements: new Set(),
-      interruptTurn,
+      interruptTurn: collectInterruptedTurns(recoveryTurns, interruptTurn),
       pollMs: 10,
     })
     await vi.advanceTimersByTimeAsync(25)
@@ -88,6 +89,7 @@ describe('pauseRunningTurns', () => {
     await vi.advanceTimersByTimeAsync(10)
     await pausing
     expect(interruptTurn).toHaveBeenCalledWith(turn)
+    expect(recoveryTurns.get(turn.conversationId)).toBe(turn)
   })
 
   it('fails instead of exiting while a task is still running', async () => {

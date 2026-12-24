@@ -196,6 +196,7 @@ export type ChatMessage = {
   interruptionDeferred?: boolean
   guidance?: { turnId: string; status: LiveGuidanceStatus }
   queuedFollowUpToTurnId?: string
+  updateRecoveryTurnId?: string
   changes?: WorkspaceChangeSet
   checkpointIds?: string[]
   conversationReferences?: ConversationReference[]

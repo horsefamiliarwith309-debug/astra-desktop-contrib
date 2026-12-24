@@ -24,7 +24,8 @@ import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoi
 import { AppCloseGuard } from './app-close-guard'
 import { activeRunRetryPolicy, describeTurnError, isActiveRunError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
 import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnect } from './turn-reconnect'
-import { countRunningTasks, pauseRunningTurns } from './turn-shutdown'
+import { collectInterruptedTurns, countRunningTasks, pauseRunningTurns } from './turn-shutdown'
+import { isQueuedUpdateRecovery, queueUpdateRecovery, UPDATE_RECOVERY_PROMPT, updateRecoveryConversationIds, type UpdateRecoveryTurn } from './update-recovery'
 import { cliError, findExecutable, loginAstra, logoutMoi, moiCliArgs, moiDeploymentUrl, readAuth, readModels, readSupportedVersion, refreshCredentials, runCli, startThreadWithAuthRecovery, supportsMoiCliGeneration } from './cli'
 import { DesktopStore } from './store'
 import { removeWorkspaceConversations } from './workspace-conversations'
@@ -204,6 +205,7 @@ interface ActiveTurn {
   workspaceId: string
   threadId: string
   turnId: string
+  userMessageId: string
   process: AstraProcess
   lastActivityAt: number
   quiet: boolean
@@ -522,7 +524,7 @@ function runningTaskCount(): number {
 }
 
 function hasActiveUpdateOperations(): boolean {
-  return Boolean(authChange || authTasksRunning() || oauthFlows.size)
+  return Boolean(authChange || oauthFlows.size)
 }
 
 function trackTurnSettlement(settlement: Promise<void>): void {
@@ -1785,7 +1787,7 @@ async function handleNotification(conversationId: string, current: AstraProcess,
       }
     }
     if (outcome === 'completed' || (outcome === 'failed' && returnedGuidanceQueued)
-      || (outcome === 'interrupted' && conversation.messages.some(isQueuedInterjection))) {
+      || (outcome === 'interrupted' && conversation.messages.some((message) => isQueuedInterjection(message) || isQueuedUpdateRecovery(message)))) {
       await drainQueuedMessages(conversationId).catch(() => undefined)
     }
     return
@@ -2625,14 +2627,16 @@ async function interruptTurnForQuit(active: ActiveTurn): Promise<void> {
   }
 }
 
-async function pauseTasksForQuit(): Promise<void> {
+async function pauseTasksForQuit(recoveryTurns?: Map<string, ActiveTurn>): Promise<void> {
   pausingForQuit = true
   try {
     await pauseRunningTurns({
       activeTurns,
       startingTurns,
       settlements: turnSettlements,
-      interruptTurn: interruptTurnForQuit,
+      interruptTurn: recoveryTurns
+        ? collectInterruptedTurns(recoveryTurns, interruptTurnForQuit)
+        : interruptTurnForQuit,
     })
     for (const current of workProcesses.values()) current.process.kill()
     workProcesses.clear()
@@ -2640,6 +2644,22 @@ async function pauseTasksForQuit(): Promise<void> {
     pausingForQuit = false
     throw error
   }
+}
+
+async function queueTurnsForUpdateRecovery(turns: readonly UpdateRecoveryTurn[]): Promise<void> {
+  let changed = false
+  for (const turn of turns) {
+    const conversation = store.getCurrent().conversations.find((item) => item.id === turn.conversationId)
+    if (!conversation || !queueUpdateRecovery(conversation, turn, auth.session?.generation)) continue
+    await conversationPersistence.save(conversation)
+    changed = true
+  }
+  if (changed) await store.save()
+}
+
+async function drainUpdateRecoveryTasks(): Promise<void> {
+  const ids = updateRecoveryConversationIds(store.getCurrent().conversations)
+  await Promise.allSettled(ids.map((conversationId) => drainQueuedMessages(conversationId)))
 }
 
 async function cancelCollaborationTask(taskId: string): Promise<CollaborationTask> {
@@ -3330,7 +3350,9 @@ async function startTurn(
         ? collaborationInstructionPrompt(collaborationTask, origin?.title || '来源对话')
         : continuationTask
           ? collaborationContinuationPrompt(continuationTask, continuationTarget?.title || '目标对话', prompt)
-          : prompt || (queuedMessage?.conversationReferences?.length ? '请根据引用的对话摘要接续工作。' : '请阅读这些文件，总结关键内容。')
+          : queuedMessage?.updateRecoveryTurnId
+            ? UPDATE_RECOVERY_PROMPT
+            : prompt || (queuedMessage?.conversationReferences?.length ? '请根据引用的对话摘要接续工作。' : '请阅读这些文件，总结关键内容。')
       if (queuedMessage?.replaceActiveTask) {
         requestText = `用户已切换到一项独立的新任务。请只处理下面的请求，等用户明确要求再恢复上一项任务。\n\n${requestText}`
       }
@@ -3411,7 +3433,8 @@ async function startTurn(
       }
 
       const priorMessages = conversation.messages.filter((message) => (
-        message.id !== pendingUserMessageId && message.id !== assistantMessage?.id && isAdmittedConversationMessage(message)
+        (message.id !== pendingUserMessageId || Boolean(queuedMessage?.updateRecoveryTurnId))
+        && message.id !== assistantMessage?.id && isAdmittedConversationMessage(message)
       ))
       const priorConversation = { ...conversation, messages: priorMessages }
       const useRestartHistory = bound.restartedRuntime && priorMessages.length > 0 && !importedHistorySeed && !branchSeed && !sideTaskParent
@@ -3479,6 +3502,7 @@ async function startTurn(
       workspaceId: conversation.workspaceId,
       threadId,
       turnId,
+      userMessageId: pendingUserMessageId!,
       process: acceptedProcess,
       lastActivityAt: Date.now(),
       quiet: false,
@@ -4688,7 +4712,10 @@ function desktopCommands(): DesktopCommands {
             restart.once('error', reject)
             restart.once('exit', (code, signal) => reject(new Error(`安装进程在准备完成前退出（${code ?? signal}）。`)))
           })
-          if (hasActiveUpdateOperations()) throw new Error('请等待本机任务和收尾操作完成后再安装更新。')
+          const recoveryTurns = new Map<string, ActiveTurn>()
+          await pauseTasksForQuit(recoveryTurns)
+          await queueTurnsForUpdateRecovery([...recoveryTurns.values()])
+          if (hasActiveUpdateOperations()) throw new Error('请等待账号切换或授权完成后再安装更新。')
           restart.send('commit')
           restart.unref()
           app.quit()
@@ -4699,6 +4726,8 @@ function desktopCommands(): DesktopCommands {
       } catch (error) {
         console.error('Astra Desktop 无法准备更新：', error)
         service.installationFailed(error)
+        pausingForQuit = false
+        await drainUpdateRecoveryTasks()
         throw error
       }
     },
@@ -5675,6 +5704,7 @@ if (!singleInstanceLock) {
     }
     await refreshCliConnection()
     await recoverCollaborationTasksAfterRestart()
+    await drainUpdateRecoveryTasks()
     await scheduledTaskService?.start()
     await broadcast()
     if (updateReadyPath) await writeFile(updateReadyPath, `${process.pid}:${app.getVersion()}`, { flag: 'wx', mode: 0o600 })
