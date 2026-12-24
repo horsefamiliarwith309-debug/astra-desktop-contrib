@@ -226,7 +226,7 @@ function SubagentStep({
   const [expanded, setExpanded] = useState(status === 'running')
   const previousStatusRef = useRef(status)
   const name = metadata?.name || step.detail?.replace(/^Spawn agent:\s*/i, '') || step.title
-  const statusLabel = status === 'running' ? ui("运行中") : status === 'completed' ? ui("已完成") : status === 'failed' ? ui("失败") : ui("已停止")
+  const statusLabel = status === 'running' ? ui("运行中") : status === 'paused' ? ui("已暂停") : status === 'completed' ? ui("已完成") : status === 'failed' ? ui("失败") : ui("已停止")
 
   useEffect(() => {
     if (previousStatusRef.current === status) return

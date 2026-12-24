@@ -12,6 +12,7 @@ function statusLabel(status: SubagentStatus): string {
   if (status === 'running') return ui("运行中")
   if (status === 'completed') return ui("已完成")
   if (status === 'failed') return ui("失败")
+  if (status === 'paused') return ui("已暂停 · 可继续")
   return ui("已停止")
 }
 
@@ -118,7 +119,7 @@ export function SubagentActivityRail({
                 }}>{ui("引用结果到主会话")}</Button>
               </div>
             )}
-            {onOpenRetry && (status === 'running' || status === 'failed' || status === 'stopped') && (
+            {onOpenRetry && (status === 'running' || status === 'paused' || status === 'failed' || status === 'stopped') && (
               <SubagentActions key={selected.id} child={selected} canControl={Boolean(controllableIds?.includes(selected.id))}
                 retryTarget={retryTargets?.[selected.id]}
                 onAct={(action) => window.astraDesktop.actOnSubagent(parentConversationId, selected.id, action)} onOpen={onOpenRetry} />

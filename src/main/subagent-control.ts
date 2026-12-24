@@ -11,7 +11,7 @@ const CREDENTIAL_LIMIT = 32 * 1024
 const API_TIMEOUT_MS = 20_000
 
 type SubagentCommand = Exclude<SubagentAction, { action: 'retry' }>
-export type SubagentReceipt = 'accepted' | 'stopping' | 'stopped'
+export type SubagentReceipt = 'accepted' | 'paused' | 'resumed' | 'stopping' | 'stopped'
 
 async function astraBearer(executable: string, session: MoiSession): Promise<string> {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'astra-subagent-credential-'))
@@ -109,10 +109,16 @@ export async function controlSubagent(input: {
     }
     return response.json().catch(() => { throw new Error('Astra 未返回有效的子智能体操作回执。') })
   }
+  const activeStatuses = ['running', 'pending', 'waiting_input', 'waiting_approval', 'resuming']
   const observed = await request(runUrl, 'GET')
+  const expectedStatuses = command.action === 'resume'
+    ? ['paused']
+    : command.action === 'terminate' ? [...activeStatuses, 'paused'] : activeStatuses
   if (!observed || observed.run_id !== runId || observed.session_id !== sessionId || observed.parent_run_id !== parentRunId
-    || !['running', 'pending', 'waiting_input', 'waiting_approval', 'resuming'].includes(observed.status)) {
-    throw new Error('无法确认所选子智能体仍在原会话中运行。')
+    || !expectedStatuses.includes(observed.status)) {
+    throw new Error(command.action === 'resume'
+      ? '无法确认所选子智能体已在原会话中暂停。'
+      : '无法确认所选子智能体仍在原会话中运行。')
   }
   if (command.action === 'guide') {
     const receipt = await request(`${runUrl}/intents`, 'POST', {
@@ -123,6 +129,20 @@ export async function controlSubagent(input: {
       throw new Error('Astra 未返回有效的子智能体操作回执。')
     }
     return 'accepted'
+  }
+  if (command.action === 'stop') {
+    const receipt = await request(`${runUrl}/pause`, 'POST')
+    if (receipt?.run_id !== runId || receipt.status !== 'paused' || receipt.previous_status !== observed.status) {
+      throw new Error('Astra 未返回有效的子智能体暂停回执。')
+    }
+    return 'paused'
+  }
+  if (command.action === 'resume') {
+    const receipt = await request(`${runUrl}/resume`, 'POST')
+    if (receipt?.run_id !== runId || !['running', 'resuming'].includes(receipt.status) || receipt.previous_status !== 'paused') {
+      throw new Error('Astra 未返回有效的子智能体恢复回执。')
+    }
+    return 'resumed'
   }
   const receipt = await request(runUrl, 'DELETE')
   if (receipt?.run_id !== runId || typeof receipt.execution_settled !== 'boolean') {

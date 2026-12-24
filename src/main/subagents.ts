@@ -276,6 +276,7 @@ export function subagentStatus(value: string): SubagentStatus {
   const status = value.toLowerCase()
   if (['completed', 'complete', 'succeeded', 'success', 'finished'].includes(status)) return 'completed'
   if (['failed', 'error', 'errored'].includes(status)) return 'failed'
+  if (status === 'paused') return 'paused'
   if (['cancelled', 'canceled', 'stopped', 'interrupted'].includes(status)) return 'stopped'
   return 'running'
 }
@@ -351,7 +352,7 @@ export function applySubagentStatusToParentStep(parent: Conversation, subagent: 
   if (!step) return false
   const status = subagent.subagent.status === 'completed'
     ? 'completed'
-    : subagent.subagent.status === 'running'
+    : subagent.subagent.status === 'running' || subagent.subagent.status === 'paused'
       ? 'running'
       : 'failed'
   if (step.status === status) return false

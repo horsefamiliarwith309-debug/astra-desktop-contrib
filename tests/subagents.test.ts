@@ -130,6 +130,7 @@ describe('Astra subagent inspection', () => {
   it('maps Astra run statuses to desktop subagent statuses', () => {
     expect(subagentStatus('completed')).toBe('completed')
     expect(subagentStatus('failed')).toBe('failed')
+    expect(subagentStatus('paused')).toBe('paused')
     expect(subagentStatus('cancelled')).toBe('stopped')
     expect(subagentStatus('running')).toBe('running')
   })
@@ -181,6 +182,26 @@ describe('Astra subagent inspection', () => {
     child.subagent!.status = 'completed'
     expect(applySubagentStatusToParentStep(parent, child, '2026-11-27T00:00:03Z')).toBe(true)
     expect(parent.messages[0].steps?.[0]).toMatchObject({ status: 'completed', durationMs: 3000 })
+  })
+
+  it('keeps a paused child resumable instead of marking the parent step failed', () => {
+    const parent: Conversation = {
+      ...subagent(),
+      id: 'parent',
+      messages: [{
+        id: 'assistant', role: 'assistant', text: '', createdAt: '2026-11-27T00:00:00Z', status: 'streaming', tools: [],
+        steps: [{
+          id: 'step-1', kind: 'subagent', title: '子智能体', status: 'failed', startedAt: '2026-11-27T00:00:00Z',
+          completedAt: '2026-11-27T00:00:02Z', durationMs: 2000, toolName: 'agent',
+        }],
+      }],
+    }
+    const child = subagent()
+    child.subagent!.status = 'paused'
+    expect(applySubagentStatusToParentStep(parent, child, '2026-11-27T00:00:03Z')).toBe(true)
+    expect(parent.messages[0].steps?.[0].status).toBe('running')
+    expect(parent.messages[0].steps?.[0].completedAt).toBeUndefined()
+    expect(parent.messages[0].steps?.[0].durationMs).toBeUndefined()
   })
 
   it('links a parent run step to its subagent conversation', () => {

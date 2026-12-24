@@ -132,7 +132,7 @@ export interface WorkspaceInstructions {
 export type MessageRole = 'user' | 'assistant' | 'system'
 export type ToolStatus = 'running' | 'completed' | 'failed'
 export type RunStepKind = 'thinking' | 'read' | 'search' | 'command' | 'edit' | 'web' | 'tool' | 'message' | 'subagent'
-export type SubagentStatus = 'running' | 'completed' | 'failed' | 'stopped'
+export type SubagentStatus = 'running' | 'paused' | 'completed' | 'failed' | 'stopped'
 
 export interface RunStep {
   id: string
@@ -737,10 +737,12 @@ export type SubagentHandoff = {
 export type SubagentAction =
   | { action: 'guide'; intentId: string; text: string }
   | { action: 'stop' }
+  | { action: 'resume' }
+  | { action: 'terminate' }
   | { action: 'retry'; scope: 'read-only' | 'worktree' }
 
 export type SubagentActionResult =
-  | { status: 'accepted' | 'stopping' | 'stopped' }
+  | { status: 'accepted' | 'paused' | 'resumed' | 'stopping' | 'stopped' }
   | { status: 'retried'; conversationId: string }
 
 export type SubagentMetadata = {

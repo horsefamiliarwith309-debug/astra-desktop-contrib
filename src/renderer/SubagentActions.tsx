@@ -46,17 +46,38 @@ export function SubagentActions({ child, canControl, retryTarget, onAct, onOpen 
     }
   }
 
+  const terminateButton = (
+    <Popconfirm
+      title={ui("彻底终止此子智能体？")}
+      description={ui("终止后不能继续原运行，只能使用原任务指令单独重跑。")}
+      okText={ui("彻底终止")}
+      cancelText={ui("取消")}
+      okButtonProps={{ danger: true }}
+      onConfirm={() => execute({ action: 'terminate' })}
+    >
+      <Button danger loading={busy === 'terminate'} disabled={Boolean(busy) || receipt === 'stopping'}>{ui("彻底终止")}</Button>
+    </Popconfirm>
+  )
+
   return (
     <div className="subagent-actions">
       {status === 'running' && !canControl && <span role="status">{ui("尚无法控制此子智能体。")}</span>}
+      {status === 'paused' && !canControl && <span role="status">{ui("当前无法继续此子智能体，请确认原会话和 Astra 登录状态。")}</span>}
       {status === 'running' && canControl && (
         <>
           <Button disabled={Boolean(busy) || receipt === 'stopping'} onClick={() => setGuiding((value) => !value)}>
             {ui("补充指令")}
           </Button>
-          <Popconfirm title={ui("停止此子智能体？")} onConfirm={() => execute({ action: 'stop' })}>
-            <Button danger loading={busy === 'stop'} disabled={busy === 'guide' || receipt === 'stopping'}>{ui("停止")}</Button>
+          <Popconfirm
+            title={ui("停止后可继续此子智能体？")}
+            description={ui("将暂停原运行，保留上下文、执行记录和工作区状态。")}
+            okText={ui("停止")}
+            cancelText={ui("取消")}
+            onConfirm={() => execute({ action: 'stop' })}
+          >
+            <Button loading={busy === 'stop'} disabled={Boolean(busy) || receipt === 'stopping'}>{ui("停止（可继续）")}</Button>
           </Popconfirm>
+          {terminateButton}
           {guiding && (
             <form className="subagent-action-form" onSubmit={(event) => {
               event.preventDefault()
@@ -66,11 +87,20 @@ export function SubagentActions({ child, canControl, retryTarget, onAct, onOpen 
               void execute({ action: 'guide', intentId: intent.current.id, text: clean })
             }}>
               <label>{ui("补充指令")}<Input.TextArea rows={3} maxLength={8000} value={text} onChange={(event) => setText(event.target.value)} /></label>
-              <Button htmlType="submit" type="primary" loading={busy === 'guide'} disabled={!text.trim() || busy === 'stop'}>
+              <Button htmlType="submit" type="primary" loading={busy === 'guide'} disabled={!text.trim() || Boolean(busy)}>
                 {ui("发送给此子智能体")}
               </Button>
             </form>
           )}
+        </>
+      )}
+      {status === 'paused' && canControl && (
+        <>
+          <Button type="primary" loading={busy === 'resume'} disabled={Boolean(busy)} onClick={() => void execute({ action: 'resume' })}>
+            {ui("继续工作")}
+          </Button>
+          {terminateButton}
+          <span>{ui("已保留原上下文和工作记录，将继续原运行。")}</span>
         </>
       )}
       {retryTarget ? (
@@ -88,7 +118,7 @@ export function SubagentActions({ child, canControl, retryTarget, onAct, onOpen 
                     { value: 'worktree', label: ui("可写 · 独立 Git worktree") },
                   ]} />
                 </label>
-                <p>{ui("使用原任务指令启动独立协作会话。")}</p>
+                <p>{ui("使用原任务指令启动独立协作会话，不会恢复原运行。")}</p>
                 <Button type="primary" loading={busy === 'retry'} onClick={() => void execute({ action: 'retry', scope })}>
                   {ui("确认重跑")}
                 </Button>
@@ -98,8 +128,10 @@ export function SubagentActions({ child, canControl, retryTarget, onAct, onOpen 
         ) : <span>{ui("原任务指令不可用，无法重跑。")}</span>
       )}
       {receipt === 'accepted' && <span role="status">{ui("Astra 已受理补充指令。")}</span>}
-      {receipt === 'stopping' && <span role="status">{ui("Astra 已受理停止请求，等待运行结束。")}</span>}
-      {receipt === 'stopped' && <span role="status">{ui("子智能体已停止。")}</span>}
+      {receipt === 'paused' && <span role="status">{ui("子智能体已暂停，可继续原任务。")}</span>}
+      {receipt === 'resumed' && <span role="status">{ui("Astra 已恢复原子智能体运行。")}</span>}
+      {receipt === 'stopping' && <span role="status">{ui("Astra 已受理终止请求，等待运行结束。")}</span>}
+      {receipt === 'stopped' && <span role="status">{ui("子智能体已彻底终止。")}</span>}
       {failure && <Alert className="subagent-action-form" showIcon type="error" title={failure} />}
     </div>
   )
