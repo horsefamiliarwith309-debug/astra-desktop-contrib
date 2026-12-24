@@ -82,6 +82,7 @@ import { applyWorkspacePolicy, DESKTOP_WORKSPACES, isAllowedWorkspacePath, works
 import { activeWorkspaceConversationIds, applyWorkspaceMetadata, normalizeWorkspaceName, orderWorkspaces } from './workspace-metadata'
 import { WorkspaceMemoryStore } from './workspace-memory'
 import { buildWorkspaceBriefing, conversationReference, readProjectKnowledge } from './workspace-briefing'
+import { buildWorkspaceConversationDigest, workspaceConversationDigestPrompt } from './workspace-conversation-digest'
 import { collaborationContinuationPrompt, collaborationInstructionPrompt, collaborationInstructions, conversationListItem, conversationReadout, ConversationCollaborationServer, ensureCollaborationCli, MAX_COLLABORATION_INSTRUCTION_CHARS, parseRoleMemoryCommand, parseScheduleCommand, parseWorkspaceTemplateCommand, referencedConversationsPrompt, validateCollaborationDispatch, type CollaborationRequest } from './conversation-collaboration'
 import { COLLABORATION_RESTART_INTERRUPT_REASON, collaborationRecoveryState, interruptRecoveredConversationRuntime, planCollaborationRecovery } from './collaboration-recovery'
 import { buildInfo } from './build-info'
@@ -3251,6 +3252,14 @@ async function startTurn(
       return references.length ? referencedConversationsPrompt(references, text) : text
     }
     const workspace = workspaceForConversation(conversation)
+    const workspaceDigest = (conversation.source ?? 'astra') === 'astra'
+      && workspace.conversationContextMode === 'digest'
+      && !conversation.sideTask && !conversation.subagent && !conversation.scheduledTaskId
+      && !effectiveExecution.scheduledRunId && !collaborationTask && !continuationTask
+      && !delegatedAgent && !conversation.delegatedWorkspace
+      ? buildWorkspaceConversationDigest(conversation, workspace, data.conversations.filter(visibleConversation))
+      : undefined
+    const withWorkspaceDigest = (text: string) => workspaceDigest ? workspaceConversationDigestPrompt(workspaceDigest, text) : text
     changeBaseline = await captureWorkspaceTree(workspace.path).catch(() => null)
     if (changeBaseline) startingTurnBaselines.set(conversationId, changeBaseline)
     if (collaborationTask && conversation.delegatedWorkspace?.mode === 'worktree') {
@@ -3332,6 +3341,7 @@ async function startTurn(
         tools: [],
         steps: [],
         model: effectiveExecution.model,
+        ...(workspaceDigest ? { workspaceDigestSources: workspaceDigest.sources } : {}),
       }
       conversation.messages.push(assistantMessage)
       onMessageRecorded?.()
@@ -3406,7 +3416,7 @@ async function startTurn(
         }
         return withReferences(requestText)
       }
-      const turnText = withFilePrompt(promptWithHistory(), attachments)
+      const turnText = withFilePrompt(withWorkspaceDigest(promptWithHistory()), attachments)
       if (scheduledRunId) {
         assertScheduledRunActive(scheduledRunId)
         if (!finishAdmission) {

@@ -39,16 +39,34 @@ import { groupConsecutiveToolSteps } from './run-step-groups'
 import { guidanceStatusLabel } from './interjection-feedback'
 import { directSubagents, subagentTone, subagentToneAssignments } from './subagent-activity'
 
-export function MessageReferences({ references }: { references: ChatMessage['conversationReferences'] }) {
-  if (!references?.length) return null
+export function MessageReferences({
+  references,
+  workspaceDigestSources,
+}: {
+  references: ChatMessage['conversationReferences']
+  workspaceDigestSources?: ChatMessage['workspaceDigestSources']
+}) {
   return (
-    <div className="message-reference-tags" aria-label={ui("消息引用的对话")}>
-      {references.map((reference) => (
-        <span key={reference.conversationId} title={reference.title} className="reference-chip">
-          <HistoryOutlined />{reference.title}
-        </span>
-      ))}
-    </div>
+    <>
+      {Boolean(references?.length) && (
+        <div className="message-reference-tags" aria-label={ui("消息引用的对话")}>
+          {references!.map((reference) => (
+            <span key={reference.conversationId} title={reference.title} className="reference-chip">
+              <HistoryOutlined />{reference.title}
+            </span>
+          ))}
+        </div>
+      )}
+      {Boolean(workspaceDigestSources?.length) && (
+        <div className="message-reference-tags" aria-label={ui("本轮工作区摘要来源")}>
+          {workspaceDigestSources!.map((source) => (
+            <span key={source.conversationId} title={`${source.title} · ${source.sourceUpdatedAt}`} className="reference-chip workspace-digest-chip">
+              <HistoryOutlined />{source.title}
+            </span>
+          ))}
+        </div>
+      )}
+    </>
   )
 }
 
@@ -552,7 +570,7 @@ export const MessageView = memo(function MessageView({
     return (
       <article className="user-message" id={`message-${message.id}`} data-message-id={message.id}>
         <div className="user-message-content">
-          <MessageReferences references={message.conversationReferences} />
+          <MessageReferences references={message.conversationReferences} workspaceDigestSources={message.workspaceDigestSources} />
           {message.attachments && message.attachments.length > 0 && (
             <div className="message-attachments" aria-label={ui("消息附件")}>
               {message.attachments.map((attachment) => attachment.url && (attachment.kind === 'image' || !attachment.kind) ? (
@@ -588,6 +606,7 @@ export const MessageView = memo(function MessageView({
       <div className="assistant-avatar"><AstraMark size={19} /></div>
       <div className="assistant-body">
         <div className="assistant-name">{agentName || 'Astra'}</div>
+        <MessageReferences references={message.conversationReferences} workspaceDigestSources={message.workspaceDigestSources} />
         {message.steps && message.steps.length > 0 ? (
           <RunSteps steps={message.steps} streaming={message.status === 'streaming'} status={message.status} conversationId={conversationId} subagents={subagents} onOpenLink={handleOpenLink} baseDirectory={baseDirectory} onLinkAction={onLinkAction} />
         ) : message.tools.length > 0 && (

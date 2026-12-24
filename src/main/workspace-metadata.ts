@@ -35,6 +35,12 @@ export function applyWorkspaceMetadata(workspace: Workspace, input: WorkspaceMet
     if (typeof input.instructionsEnabled !== 'boolean') throw new Error('工作区指令状态无效。')
     updated.instructionsEnabled = input.instructionsEnabled
   }
+  if (input.conversationContextMode !== undefined) {
+    if (input.conversationContextMode !== 'off' && input.conversationContextMode !== 'digest') {
+      throw new Error('其他对话摘要模式无效。')
+    }
+    updated.conversationContextMode = input.conversationContextMode
+  }
   if (input.emoji !== undefined) {
     const emoji = normalizeWorkspaceEmoji(input.emoji)
     if (emoji) updated.emoji = emoji

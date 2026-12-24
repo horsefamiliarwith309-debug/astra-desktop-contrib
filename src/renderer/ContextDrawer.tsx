@@ -2,7 +2,7 @@ import { getUiLanguage, ui } from '@shared/ui-language'
 import { useEffect, useMemo, useState } from 'react'
 import { App as AntApp, Alert, Button, Drawer, Empty, Progress, Select, Switch, Tooltip } from 'antd'
 import { CheckCircleOutlined, ClockCircleOutlined, FileTextOutlined, SaveOutlined } from '@ant-design/icons'
-import type { Conversation, ModelInfo, Workspace, WorkspaceInstructions } from '@shared/types'
+import type { Conversation, ModelInfo, Workspace, WorkspaceConversationContextMode, WorkspaceInstructions } from '@shared/types'
 
 type ContextDrawerProps = {
   open: boolean
@@ -68,6 +68,12 @@ export function ContextDrawer({
   const [instructionsSaving, setInstructionsSaving] = useState(false)
   const [instructionsError, setInstructionsError] = useState('')
   const [compactConfirming, setCompactConfirming] = useState(false)
+  const [conversationContextMode, setConversationContextMode] = useState<WorkspaceConversationContextMode>(workspace?.conversationContextMode ?? 'off')
+  const [contextModeSaving, setContextModeSaving] = useState(false)
+
+  useEffect(() => {
+    setConversationContextMode(workspace?.conversationContextMode ?? 'off')
+  }, [workspace?.id, workspace?.conversationContextMode])
 
   useEffect(() => {
     if (!open || !workspace) return
@@ -109,6 +115,20 @@ export function ContextDrawer({
   const hasWorkspaceInstructions = instructionsEnabled && Boolean(instructions?.exists && instructions.content.trim())
   const instructionChanged = instructions?.content !== instructionsDraft
     || (instructions?.enabled ?? true) !== instructionsEnabled
+
+  const changeConversationContextMode = async (mode: WorkspaceConversationContextMode) => {
+    if (!workspace) return
+    setContextModeSaving(true)
+    try {
+      const updated = await window.astraDesktop.updateWorkspace(workspace.id, { conversationContextMode: mode })
+      setConversationContextMode(updated.conversationContextMode ?? 'off')
+      message.success(ui("其他对话摘要设置已保存，下一次新轮次生效"))
+    } catch (cause) {
+      message.error(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setContextModeSaving(false)
+    }
+  }
 
   const saveInstructions = async () => {
     if (!workspace) return
@@ -202,6 +222,22 @@ export function ContextDrawer({
           ))}
           {includedFiles.length === 0 && !hasWorkspaceInstructions && <Empty className="context-empty" description={ui("当前请求没有显式文件")} />}
           <div className="context-note">{ui("清单来自桌面端请求附件和启用的工作区指令；工具运行中读取的项目文件不会由当前 App Server 协议回传为独立清单。")}</div>
+        </section>
+
+        <section className="context-section">
+          <div className="context-section-heading">
+            <h3>{ui("其他对话摘要")}</h3>
+            <Switch
+              checked={conversationContextMode === 'digest'}
+              disabled={!workspace || workspace.available === false || contextModeSaving}
+              loading={contextModeSaving}
+              checkedChildren={ui("摘要")}
+              unCheckedChildren={ui("关闭")}
+              onChange={(checked) => void changeConversationContextMode(checked ? 'digest' : 'off')}
+              aria-label={ui("启用其他对话摘要索引")}
+            />
+          </div>
+          <div className="context-note">{ui("仅包含当前工作区的普通对话，不包含归档、定时或委派对话；下一次新轮次生效。")}</div>
         </section>
 
         <section className="context-section">
