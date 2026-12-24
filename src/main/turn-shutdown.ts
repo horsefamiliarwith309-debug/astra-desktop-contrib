@@ -13,6 +13,16 @@ export function countRunningTasks(conversationIds: readonly string[], workProces
   return conversationIds.length + workProcesses.size
 }
 
+export function collectInterruptedTurns<T extends { conversationId: string }>(
+  collected: Map<string, T>,
+  interruptTurn: (turn: T) => Promise<void>,
+): (turn: T) => Promise<void> {
+  return async (turn) => {
+    collected.set(turn.conversationId, turn)
+    await interruptTurn(turn)
+  }
+}
+
 export async function pauseRunningTurns<T>({
   activeTurns,
   startingTurns,

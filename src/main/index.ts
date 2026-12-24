@@ -24,7 +24,7 @@ import { shouldCreateStepCheckpoint, stepCheckpointLabel } from './task-checkpoi
 import { AppCloseGuard } from './app-close-guard'
 import { activeRunRetryPolicy, describeTurnError, isActiveRunError, isIntentionalInterruption, withActiveRunRetry } from './turn-recovery'
 import { isTransientConnectionError, MAX_RECONNECT_ATTEMPTS, observeWithReconnect } from './turn-reconnect'
-import { countRunningTasks, pauseRunningTurns } from './turn-shutdown'
+import { collectInterruptedTurns, countRunningTasks, pauseRunningTurns } from './turn-shutdown'
 import { isQueuedUpdateRecovery, queueUpdateRecovery, UPDATE_RECOVERY_PROMPT, updateRecoveryConversationIds, type UpdateRecoveryTurn } from './update-recovery'
 import { cliError, findExecutable, loginAstra, logoutMoi, moiCliArgs, moiDeploymentUrl, readAuth, readModels, readSupportedVersion, refreshCredentials, runCli, startThreadWithAuthRecovery, supportsMoiCliGeneration } from './cli'
 import { DesktopStore } from './store'
@@ -2627,14 +2627,16 @@ async function interruptTurnForQuit(active: ActiveTurn): Promise<void> {
   }
 }
 
-async function pauseTasksForQuit(): Promise<void> {
+async function pauseTasksForQuit(recoveryTurns?: Map<string, ActiveTurn>): Promise<void> {
   pausingForQuit = true
   try {
     await pauseRunningTurns({
       activeTurns,
       startingTurns,
       settlements: turnSettlements,
-      interruptTurn: interruptTurnForQuit,
+      interruptTurn: recoveryTurns
+        ? collectInterruptedTurns(recoveryTurns, interruptTurnForQuit)
+        : interruptTurnForQuit,
     })
     for (const current of workProcesses.values()) current.process.kill()
     workProcesses.clear()
@@ -4710,9 +4712,9 @@ function desktopCommands(): DesktopCommands {
             restart.once('error', reject)
             restart.once('exit', (code, signal) => reject(new Error(`安装进程在准备完成前退出（${code ?? signal}）。`)))
           })
-          const recoveryTurns: UpdateRecoveryTurn[] = [...activeTurns.values()]
-          await pauseTasksForQuit()
-          await queueTurnsForUpdateRecovery(recoveryTurns)
+          const recoveryTurns = new Map<string, ActiveTurn>()
+          await pauseTasksForQuit(recoveryTurns)
+          await queueTurnsForUpdateRecovery([...recoveryTurns.values()])
           if (hasActiveUpdateOperations()) throw new Error('请等待账号切换或授权完成后再安装更新。')
           restart.send('commit')
           restart.unref()
