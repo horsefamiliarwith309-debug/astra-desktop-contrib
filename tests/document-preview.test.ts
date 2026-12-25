@@ -1,8 +1,8 @@
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { isPathInside, readDocumentPreview, supportsDocumentPreview } from '../src/main/document-preview'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { documentPreviewBytes, isPathInside, readDocumentPreview, readRemoteDocumentPreview, supportsDocumentPreview } from '../src/main/document-preview'
 
 const roots: string[] = []
 
@@ -13,6 +13,7 @@ async function workspace() {
 }
 
 afterEach(async () => {
+  vi.unstubAllGlobals()
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
@@ -138,5 +139,54 @@ describe('document preview', () => {
   it('checks path boundaries without prefix false positives', () => {
     expect(isPathInside('/workspace', '/workspace/docs/file.md')).toBe(true)
     expect(isPathInside('/workspace', '/workspace-other/file.md')).toBe(false)
+  })
+
+  it('reads a remote markdown document and preserves its decoded name', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('# 远程验收\n'))
+    vi.stubGlobal('fetch', fetchMock)
+    const href = 'https://example.com/generated/%E9%AA%8C%E6%94%B6.md?download=1'
+    const document = await readRemoteDocumentPreview(href)
+    expect(document).toMatchObject({
+      name: '验收.md',
+      path: href,
+      kind: 'markdown',
+      content: '# 远程验收\n',
+      mimeType: 'text/markdown',
+    })
+    expect(documentPreviewBytes(document).toString('utf8')).toBe('# 远程验收\n')
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(fetchMock.mock.calls[0][0]).toEqual(new URL(href))
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ redirect: 'follow' })
+  })
+
+  it('reads remote CSV bytes for the spreadsheet viewer and save-as', async () => {
+    const csv = 'name,value\nalpha,1\n'
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(csv)))
+    const document = await readRemoteDocumentPreview('https://example.com/generated/data.csv')
+    expect(document).toMatchObject({ name: 'data.csv', kind: 'viewer', mimeType: 'text/csv' })
+    expect(documentPreviewBytes(document)).toEqual(Buffer.from(csv))
+  })
+
+  it('rejects an oversized remote document from its declared length', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('ignored', {
+      headers: { 'content-length': '2000001' },
+    })))
+    await expect(readRemoteDocumentPreview('https://example.com/generated/large.json')).rejects.toThrow('文档超过 2 MB')
+  })
+
+  it('stops reading a streamed remote document once it exceeds the limit', async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(2_000_001))
+        controller.close()
+      },
+    })
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body)))
+    await expect(readRemoteDocumentPreview('https://example.com/generated/large.js')).rejects.toThrow('文档超过 2 MB')
+  })
+
+  it('surfaces remote HTTP failures for the right-hand error state', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('missing', { status: 404 })))
+    await expect(readRemoteDocumentPreview('https://example.com/generated/missing.html')).rejects.toThrow('HTTP 404')
   })
 })

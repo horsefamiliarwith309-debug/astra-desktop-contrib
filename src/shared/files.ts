@@ -77,6 +77,17 @@ export function classifyFile(name: string, mimeType = ''): { mimeType: string; k
   return null
 }
 
+export function isPreviewableRemoteDocument(value: string): boolean {
+  try {
+    const url = new URL(value)
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) return false
+    const kind = classifyFile(decodeURIComponent(url.pathname))?.kind
+    return kind === 'text' || kind === 'document' || kind === 'image'
+  } catch {
+    return false
+  }
+}
+
 export function maxBytesForFile(name: string, mimeType = ''): number {
   return classifyFile(name, mimeType)?.kind === 'image' ? MAX_IMAGE_BYTES : MAX_FILE_BYTES
 }

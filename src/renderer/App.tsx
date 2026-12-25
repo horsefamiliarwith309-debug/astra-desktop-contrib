@@ -83,7 +83,7 @@ import { DocumentPanel } from './DocumentPanel'
 import { ProjectQuickOpen } from './ProjectQuickOpen'
 import { SubagentActivityRail } from './SubagentActivityRail'
 import { conversationMentionAt } from './conversation-mentions'
-import { isExternalLink, resolveDocumentPath, type LinkAction, type LinkActionContext } from './links'
+import { isExternalLink, resolveDocumentPreviewTarget, type LinkAction, type LinkActionContext } from './links'
 import { buildConversationGroups, buildRecentConversationItems, buildScheduledConversationItems, buildWorkspaceConversationItems, conversationBranchDepth, recentConversationDate } from './conversation-groups'
 import { UsageDashboard } from './UsageDashboard'
 import { WorkspaceAppearanceModal } from './WorkspaceAppearanceModal'
@@ -1882,13 +1882,10 @@ function WorkspaceApp({ resolvedMode, onAppearanceChange, onUiLanguageChange }: 
   }, [closeDocument])
 
   const openLink = useCallback((href: string, baseDirectory = '', revealReference?: ComposerPreviewReference) => {
-    if (isExternalLink(href)) {
-      void execute(() => window.astraDesktop.openExternal(href))
-      return
-    }
-    const filePath = resolveDocumentPath(href, baseDirectory)
+    const filePath = resolveDocumentPreviewTarget(href, baseDirectory)
     if (!filePath) {
-      message.error(ui("无法识别这个链接。"))
+      if (isExternalLink(href)) void execute(() => window.astraDesktop.openExternal(href))
+      else message.error(ui("无法识别这个链接。"))
       return
     }
     const requestId = ++documentRequestRef.current

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { classifyFile } from '@shared/files'
+import { classifyFile, isPreviewableRemoteDocument } from '@shared/files'
 import type { DocumentPreview } from '@shared/types'
 import { compileLatexPreview, type LatexPreviewOptions } from './latex-preview'
 
@@ -107,4 +107,69 @@ export async function readDocumentPreview(workspacePath: string, value: string, 
     mimeType: definition.mimeType,
     ...latex,
   }
+}
+
+function documentSizeError(maxBytes: number): Error {
+  return new Error(`文档超过 ${maxBytes === MAX_VIEWER_BYTES ? '20 MB' : '2 MB'}，暂不支持内嵌预览。`)
+}
+
+async function readRemoteDocumentBytes(url: URL, maxBytes: number): Promise<Buffer> {
+  let response: Response
+  try {
+    response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(15_000) })
+  } catch {
+    throw new Error('远程文档加载失败，请检查链接或网络后重试。')
+  }
+  if (!response.ok) throw new Error(`远程文档加载失败（HTTP ${response.status}）。`)
+  if (Number(response.headers.get('content-length') || 0) > maxBytes) throw documentSizeError(maxBytes)
+  if (!response.body) {
+    const buffer = Buffer.from(await response.arrayBuffer())
+    if (buffer.byteLength > maxBytes) throw documentSizeError(maxBytes)
+    return buffer
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => undefined)
+      throw documentSizeError(maxBytes)
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks, size)
+}
+
+export async function readRemoteDocumentPreview(value: string): Promise<DocumentPreview> {
+  if (!isPreviewableRemoteDocument(value)) throw new Error('该链接不是支持内嵌预览的文档。')
+  const url = new URL(value)
+  const name = path.posix.basename(decodeURIComponent(url.pathname))
+  const kind = previewKind(name)
+  if (!kind) throw new Error('该文件类型暂不支持内嵌预览。')
+  const definition = classifyFile(name)!
+  const maxBytes = kind === 'viewer' ? MAX_VIEWER_BYTES : MAX_TEXT_BYTES
+  const buffer = await readRemoteDocumentBytes(url, maxBytes)
+  if (kind === 'viewer') {
+    return {
+      name,
+      path: url.href,
+      content: '',
+      kind,
+      truncated: false,
+      dataUrl: `data:${definition.mimeType};base64,${buffer.toString('base64')}`,
+      mimeType: definition.mimeType,
+    }
+  }
+  return { name, path: url.href, content: buffer.toString('utf8'), kind, truncated: false, mimeType: definition.mimeType }
+}
+
+export function documentPreviewBytes(document: DocumentPreview): Buffer {
+  if (document.dataUrl) {
+    const separator = document.dataUrl.indexOf(',')
+    if (separator >= 0) return Buffer.from(document.dataUrl.slice(separator + 1), 'base64')
+  }
+  return Buffer.from(document.content, 'utf8')
 }

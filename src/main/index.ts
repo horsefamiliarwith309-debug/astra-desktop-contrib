@@ -1,5 +1,6 @@
 import { isUiLanguage, setUiLanguage, ui } from '@shared/ui-language'
 import { MAX_CONVERSATION_REFERENCES, MAX_FILE_ATTACHMENTS } from '@shared/constants'
+import { isPreviewableRemoteDocument } from '@shared/files'
 import { shouldNotifyTurnResult } from '@shared/notifications'
 import { app, BrowserWindow, clipboard, dialog, powerMonitor, protocol, shell } from 'electron'
 import electronUpdater from 'electron-updater'
@@ -50,7 +51,7 @@ import { AutomationService } from './automation-service'
 import { MainWindowLifecycle } from './main-window-lifecycle'
 import { verifyLocalUi } from './local-ui-verification'
 import { DesktopAutomationDriver } from './desktop-driver'
-import { readDocumentPreview, resolveDocumentFile, supportsDocumentPreview } from './document-preview'
+import { documentPreviewBytes, readDocumentPreview, readRemoteDocumentPreview, resolveDocumentFile, supportsDocumentPreview } from './document-preview'
 import type { DocumentPreviewOptions } from './document-preview'
 import { searchProjectFiles } from './project-file-search'
 import { copyWorkspaceDocument, documentDownloadName, documentOpenCommand, readWorkspaceDocumentContent } from './document-actions'
@@ -5288,9 +5289,10 @@ function desktopCommands(): DesktopCommands {
       return null
     },
     readDocument: (filePath) => {
+      const value = String(filePath)
+      if (isPreviewableRemoteDocument(value)) return readRemoteDocumentPreview(value)
       const workspace = activeDocumentWorkspace()
       if (workspace.available === false) throw new Error('项目目录不存在。')
-      const value = String(filePath)
       const root = isAttachmentPath(value) ? attachmentRoot() : workspace.path
       return readDocumentPreview(root, value, documentPreviewOptions())
     },
@@ -5317,20 +5319,27 @@ function desktopCommands(): DesktopCommands {
     },
     saveDocumentAs: async (filePath, displayName) => {
       const value = String(filePath)
-      const attachment = isAttachmentPath(value)
-      const workspace = activeDocumentWorkspace()
-      const resolved = attachment ? value : await resolveDocumentFile(workspace.path, value)
+      const remote = isPreviewableRemoteDocument(value)
+      const attachment = !remote && isAttachmentPath(value)
+      const workspacePath = remote ? '' : activeDocumentWorkspace().path
+      const resolved = remote || attachment ? value : await resolveDocumentFile(workspacePath, value)
+      const sourceName = remote ? new URL(value).pathname : resolved
       const result = await dialog.showSaveDialog(window!, {
         title: '另存为',
         buttonLabel: '保存',
-        defaultPath: path.join(app.getPath('downloads'), documentDownloadName(resolved, typeof displayName === 'string' ? displayName : undefined)),
+        defaultPath: path.join(app.getPath('downloads'), documentDownloadName(sourceName, typeof displayName === 'string' ? displayName : undefined)),
       })
       if (result.canceled || !result.filePath) return null
+      if (remote) {
+        const document = await readRemoteDocumentPreview(value)
+        await writeFile(result.filePath, documentPreviewBytes(document))
+        return result.filePath
+      }
       if (attachment) {
         await copyFile(resolved, result.filePath)
         return result.filePath
       }
-      return copyWorkspaceDocument(workspace.path, resolved, result.filePath)
+      return copyWorkspaceDocument(workspacePath, resolved, result.filePath)
     },
     readDocumentContent: (filePath) => readWorkspaceDocumentContent(activeDocumentWorkspace().path, String(filePath)),
     revealDocument: async (filePath) => {

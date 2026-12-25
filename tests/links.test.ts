@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isExternalLink, resolveDocumentPath } from '../src/renderer/links'
+import { isExternalLink, resolveDocumentPath, resolveDocumentPreviewTarget } from '../src/renderer/links'
 
 describe('chat links', () => {
   it('recognizes HTTP links', () => {
@@ -22,5 +22,20 @@ describe('chat links', () => {
   it('ignores anchors and external links for document preview', () => {
     expect(resolveDocumentPath('#section', '/workspace')).toBeNull()
     expect(resolveDocumentPath('https://example.com', '/workspace')).toBeNull()
+  })
+
+  it('routes remote documents to the right-hand preview', () => {
+    for (const extension of ['html', 'md', 'csv', 'json', 'js', 'pdf', 'png']) {
+      const href = `https://example.com/generated/report.${extension}?download=1#preview`
+      expect(resolveDocumentPreviewTarget(href, '/workspace'), extension).toBe(href)
+    }
+    expect(resolveDocumentPreviewTarget('https://example.com/docs/%E9%AA%8C%E6%94%B6.md', '/workspace')).toBe('https://example.com/docs/%E9%AA%8C%E6%94%B6.md')
+  })
+
+  it('keeps ordinary web pages and credentialed URLs on the external-link path', () => {
+    expect(resolveDocumentPreviewTarget('https://example.com/docs', '/workspace')).toBeNull()
+    expect(resolveDocumentPreviewTarget('https://example.com/download', '/workspace')).toBeNull()
+    expect(resolveDocumentPreviewTarget('https://user:secret@example.com/report.md', '/workspace')).toBeNull()
+    expect(resolveDocumentPreviewTarget('docs/local.md', '/workspace')).toBe('/workspace/docs/local.md')
   })
 })

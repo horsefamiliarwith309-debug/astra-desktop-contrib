@@ -1,4 +1,4 @@
-import { classifyFile } from '@shared/files'
+import { classifyFile, isPreviewableRemoteDocument } from '@shared/files'
 
 export type LinkAction = 'open-file' | 'preview-app' | 'choose-application' | 'save-as' | 'copy-path' | 'copy-content' | 'reveal' | 'open-external' | 'open-embedded' | 'copy-link'
 
@@ -19,6 +19,12 @@ export function isExternalLink(href: string): boolean {
   } catch {
     return false
   }
+}
+
+export function resolveDocumentPreviewTarget(href: string, baseDirectory: string): string | null {
+  if (isPreviewableRemoteDocument(href)) return href
+  if (isExternalLink(href)) return null
+  return resolveDocumentPath(href, baseDirectory)
 }
 
 export function resolveDocumentPath(href: string, baseDirectory: string): string | null {
